@@ -152,15 +152,10 @@
       <div class="version-id">${esc(v.id)}</div>
       <div class="version-tags">
         <span class="badge ${window.U.typeClass(v.type)}">${esc(window.U.typeName(v.type))}</span>
-        ${v.installed ? window.Components.badge('已安装', 'badge-installed') : ''}
       </div>
       <div class="version-date">${esc(window.U.formatDate(v.releaseTime || v.time))}</div>
       <div class="version-actions">
         <button class="btn btn-ghost btn-sm" data-act="row-loaders" data-base="${attr(v.id)}" title="为 ${attr(v.id)} 安装 Fabric / Forge / NeoForge / Quilt / OptiFine">模组加载器</button>
-        ${v.installed
-          ? `<button class="btn btn-primary btn-sm" data-act="launch-version" data-id="${attr(v.id)}">启动</button>
-             <button class="btn btn-ghost btn-sm" data-act="open-version-folder" data-id="${attr(v.id)}">打开</button>`
-          : ''}
         <button class="btn btn-soft btn-sm" data-act="install-version" data-id="${attr(v.id)}" ${installing ? 'disabled' : ''}>${installing ? `安装中 ${s.install.percent || 0}%` : '安装'}</button>
       </div>
     </div>`;

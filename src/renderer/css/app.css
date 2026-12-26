@@ -1741,12 +1741,16 @@ select.input option { background: #fff; color: #222; }
 }
 
 @media (max-width: 1000px) {
-  .sidebar { width: 200px; flex-basis: 200px; }
   .content { padding-left: 18px; padding-right: 18px; }
   .mod-grid, .loader-grid { grid-template-columns: 1fr; }
   .home-shortcuts { grid-template-columns: 1fr 1fr; }
   .bedrock-grid { grid-template-columns: 1fr; }
   .version-date { display: none; }
+}
+
+/* 仅极窄窗口才收窄侧栏（默认窗口 ~922px 使用原版 220px，避免主题包按 220px 设计的侧栏被压缩） */
+@media (max-width: 860px) {
+  .sidebar { width: 200px; flex-basis: 200px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2239,10 +2243,20 @@ html.ui-solid.has-bg-image .sidebar { background: var(--solid-side); backdrop-fi
   animation-delay: var(--wv-delay, 0s);
   will-change: transform;
 }
+/* 主题包的全局 animation: none 不应破坏弹幕滚动：用更高优先级保留滚动（界面动画关闭 / 减少动态效果仍会停用） */
+html:not(.no-anim) .world-version-track {
+  animation-name: wvMarquee !important;
+  animation-duration: var(--wv-duration, 48s) !important;
+  animation-timing-function: linear !important;
+  animation-iteration-count: infinite !important;
+}
 .wv-group { display: flex; flex-wrap: nowrap; gap: 8px; padding-right: 8px; flex: 0 0 auto; }
 .wv-rep { display: contents; }
 .world-version-row:hover .world-version-track,
 .world-version-row:focus-within .world-version-track { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  html:not(.no-anim) .world-version-track { animation: none !important; }
+}
 @keyframes wvMarquee {
   from { transform: translateX(0); }
   to { transform: translateX(-50%); }
