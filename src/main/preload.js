@@ -1,0 +1,151 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
+
+function on(channel, callback) {
+  const listener = (_event, payload) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld('api', {
+  app: {
+    info: () => invoke('app:info'),
+    minimize: () => ipcRenderer.send('win:minimize'),
+    close: () => ipcRenderer.send('win:close'),
+  },
+  system: {
+    memoryTune: (opts) => invoke('system:memory-tune', opts),
+  },
+  settings: {
+    get: () => invoke('settings:get'),
+    set: (patch) => invoke('settings:set', patch),
+    pickBgImage: () => invoke('settings:pick-bg-image'),
+    pickBrandIcon: () => invoke('settings:pick-brand-icon'),
+    bgLuminance: (url) => invoke('settings:bg-luminance', url),
+  },
+  theme: {
+    list: () => invoke('theme:list'),
+    active: () => invoke('theme:active'),
+    apply: (id) => invoke('theme:apply', id),
+    import: () => invoke('theme:import'),
+    remove: (id) => invoke('theme:remove', id),
+    openFolder: () => invoke('theme:open-folder'),
+    setWindowShape: (opts) => invoke('theme:window-shape', opts),
+    setDarkIcon: (dark) => invoke('theme:set-dark-icon', Boolean(dark)),
+  },
+  dialog: {
+    directory: (defaultPath) => invoke('dialog:directory', defaultPath),
+    file: (opts) => invoke('dialog:file', opts),
+    skin: () => invoke('dialog:skin'),
+  },
+  java: {
+    list: (force) => invoke('java:list', force),
+    download: (major) => invoke('java:download', major),
+    version: (p) => invoke('java:version', p),
+    onProgress: (cb) => on('java:progress', cb),
+  },
+  versions: {
+    manifest: (opts) => invoke('versions:manifest', opts),
+    installed: () => invoke('versions:installed'),
+    install: (id) => invoke('versions:install', id),
+    delete: (id) => invoke('versions:delete', id),
+    openFolder: (id) => invoke('versions:open-folder', id),
+    verify: (id) => invoke('versions:verify', id),
+    upgradePlan: (payload) => invoke('versions:upgrade-plan', payload),
+    upgrade: (payload) => invoke('versions:upgrade', payload),
+    components: (id) => invoke('versions:components', id),
+    installFabricApi: (id) => invoke('versions:install-fabric-api', id),
+    removeFabricApi: (id) => invoke('versions:remove-fabric-api', id),
+    folders: () => invoke('versions:folders'),
+    addFolder: (dirPath, opts) => invoke('versions:add-folder', { dirPath, create: Boolean(opts && opts.create) }),
+    removeFolder: (dirPath) => invoke('versions:remove-folder', dirPath),
+    importPack: () => invoke('versions:import-pack'),
+    onProgress: (cb) => on('install:progress', cb),
+  },
+  install: {
+    cancel: () => invoke('install:cancel'),
+  },
+  loaders: {
+    versions: (gameVersion, loader) => invoke('loaders:versions', { gameVersion, loader }),
+    install: (payload) => invoke('loaders:install', payload),
+  },
+  terracotta: {
+    status: () => invoke('terracotta:status'),
+    download: () => invoke('terracotta:download'),
+    start: () => invoke('terracotta:start'),
+    stop: () => invoke('terracotta:stop'),
+    state: () => invoke('terracotta:api', 'state'),
+    create: (room, player) => invoke('terracotta:api', 'create', { room, player }),
+    join: (room, player) => invoke('terracotta:api', 'join', { room, player }),
+    reset: () => invoke('terracotta:api', 'reset'),
+    onProgress: (cb) => on('terracotta:progress', cb),
+  },
+  auth: {
+    accounts: () => invoke('auth:accounts'),
+    microsoftStart: () => invoke('auth:microsoft-start'),
+    microsoftCancel: () => invoke('auth:microsoft-cancel'),
+    microsoftBrowser: () => invoke('auth:microsoft-browser'),
+    microsoftBrowserCancel: () => invoke('auth:microsoft-browser-cancel'),
+    authlib: (payload) => invoke('auth:authlib', payload),
+    offline: (name) => invoke('auth:offline', name),
+    setActive: (id) => invoke('auth:set-active', id),
+    remove: (id) => invoke('auth:remove', id),
+    refresh: (id) => invoke('auth:refresh', id),
+    skinUpload: (payload) => invoke('auth:skin-upload', payload),
+    skinReset: () => invoke('auth:skin-reset'),
+    capes: () => invoke('auth:capes'),
+    capeSet: (capeId) => invoke('auth:cape-set', capeId),
+    onEvent: (cb) => on('auth:event', cb),
+  },
+  news: {
+    get: (force) => invoke('news:get', force),
+  },
+  modrinth: {
+    search: (opts) => invoke('modrinth:search', opts),
+    project: (id) => invoke('modrinth:project', id),
+    versions: (id, opts) => invoke('modrinth:versions', id, opts),
+    install: (payload) => invoke('modrinth:install', payload),
+    installed: () => invoke('modrinth:installed'),
+    delete: (filename) => invoke('modrinth:delete', filename),
+    onProgress: (cb) => on('mod:progress', cb),
+  },
+  curseforge: {
+    status: () => invoke('curseforge:status'),
+    search: (opts) => invoke('curseforge:search', opts),
+    project: (id) => invoke('curseforge:project', id),
+    versions: (id, opts) => invoke('curseforge:versions', id, opts),
+    install: (payload) => invoke('curseforge:install', payload),
+  },
+  bedrock: {
+    detect: () => invoke('bedrock:detect'),
+    latest: () => invoke('bedrock:latest'),
+    openFolder: (p) => invoke('bedrock:open-folder', p),
+    launch: () => invoke('bedrock:launch'),
+    download: () => invoke('bedrock:download'),
+    runInstaller: () => invoke('bedrock:run-installer'),
+    versions: (opts) => invoke('bedrock:versions', opts),
+    downloadVersion: (payload) => invoke('bedrock:download-version', payload),
+    onProgress: (cb) => on('bedrock:progress', cb),
+    onVersionProgress: (cb) => on('bedrock:version-progress', cb),
+    importContent: () => invoke('bedrock:import-content'),
+  },
+  game: {
+    launch: (payload) => invoke('game:launch', payload),
+    stop: (id) => invoke('game:stop', id),
+    onEvent: (cb) => on('game:event', cb),
+  },
+  worlds: {
+    list: () => invoke('worlds:list'),
+    open: (p) => invoke('worlds:open', p),
+    delete: (p) => invoke('worlds:delete', p),
+  },
+  shell: {
+    external: (url) => invoke('shell:external', url),
+    open: (p) => invoke('shell:open', p),
+    openLogs: () => invoke('logs:open'),
+    openGameDir: () => invoke('game-dir:open'),
+  },
+});

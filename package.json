@@ -1,0 +1,28 @@
+{
+  "name": "spruce-launcher",
+  "productName": "云杉启动器",
+  "version": "BETA1.7",
+  "homepage": "https://fuhua0209.top",
+  "description": "Minecraft Java 启动器 · 支持 Fabric/Forge/NeoForge/Quilt、微软正版与 Authlib 登录、Modrinth / CurseForge 模组下载、基岩版与服务器一键加入",
+  "main": "src/main/main.js",
+  "author": "FunnyBoxCute",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "shot": "electron . --screenshot",
+    "test:core": "electron tools/test-core.js",
+    "test:offline": "node tools/test-offline.js",
+    "test:fabric": "electron tools/test-fabric.js",
+    "test:forge": "electron tools/test-forge.js"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16"
+  },
+  "devDependencies": {
+    "electron": "44.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

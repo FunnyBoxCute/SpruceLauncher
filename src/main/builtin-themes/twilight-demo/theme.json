@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "id": "twilight-demo",
+  "name": "暮色紫夜（示例）",
+  "version": "1.0.0",
+  "author": "云杉启动器",
+  "description": "深色紫调示例主题：附带背景图、标题图标、隐藏部分外观选项与自定义 CSS。",
+  "colors": {
+    "--green": "#6a5ae6",
+    "--green-deep": "#5747d6",
+    "--green-dark": "#d2cbff",
+    "--green-soft": "#a99fff",
+    "--sand": "#12131f",
+    "--cream": "#1e2138",
+    "--cream-bright": "#2a2e4d",
+    "--olive": "#5a5fc4",
+    "--olive-deep": "#474ba6",
+    "--ink": "#eef0ff",
+    "--ink-2": "#cfd3f4",
+    "--ink-3": "#9a9fc9",
+    "--title-bg": "#191b2e",
+    "--bg-color": "#12131f",
+    "--solid-side": "#1a1c2e",
+    "--glass-side": "rgba(26, 28, 46, 0.78)",
+    "--glass-title": "rgba(24, 26, 44, 0.86)",
+    "--glass-surface": "rgba(34, 37, 62, 0.62)",
+    "--glass-surface-soft": "rgba(34, 37, 62, 0.40)",
+    "--glass-surface-strong": "rgba(40, 44, 72, 0.78)",
+    "--glass-pop": "rgba(28, 30, 48, 0.95)",
+    "--glass-hover": "rgba(70, 74, 118, 0.65)",
+    "--glass-pill": "rgba(32, 35, 58, 0.82)",
+    "--glass-input": "rgba(255, 255, 255, 0.08)",
+    "--glass-input-focus": "rgba(255, 255, 255, 0.14)",
+    "--glass-border": "rgba(160, 162, 235, 0.24)",
+    "--glass-border-soft": "rgba(160, 162, 235, 0.12)",
+    "--line": "rgba(255, 255, 255, 0.10)"
+  },
+  "background": {
+    "image": "bg.png",
+    "opacity": 0.42,
+    "blur": 2,
+    "dim": 0.56,
+    "dimColor": "#0b0c16",
+    "size": "cover",
+    "position": "center",
+    "repeat": "no-repeat"
+  },
+  "images": {
+    "logo": "logo.png"
+  },
+  "appearance": {
+    "hide": [
+      "bgImage",
+      "builtinBg",
+      "bgOpacity",
+      "resetScale"
+    ],
+    "labels": {
+      "bgColor": "自定义主色"
+    }
+  },
+  "css": ".titlebar, .titlebar-brand { color: #eef0ff; }\n/* 深色主题：统一面板、卡片与表单的描边和底色，避免残留亮色边框 */\n.panel, .settings-card, .quick-card, .contact-card, .loader-card, .mod-card, .feature-card, .is-card, .bedrock-hero {\n  background: rgba(28, 31, 52, 0.78);\n  border-color: rgba(160, 162, 235, 0.20);\n  box-shadow: none;\n}\n.quick-card:hover, .contact-card:hover { background: rgba(40, 44, 72, 0.86); border-color: rgba(160, 162, 235, 0.36); }\n.version-row { background: rgba(36, 39, 66, 0.66); }\n.version-row:hover { background: rgba(52, 56, 92, 0.78); }\n.theme-item { background: rgba(36, 39, 66, 0.55); }\n.input, .cselect-btn { background: rgba(255, 255, 255, 0.07); border-color: rgba(160, 162, 235, 0.24); color: #eef0ff; }\n.input:focus, .cselect.open .cselect-btn { border-color: rgba(140, 128, 255, 0.75); background: rgba(255, 255, 255, 0.10); }\n.cselect-menu { background: #1b1d31; box-shadow: 0 16px 38px rgba(5, 6, 16, 0.45), inset 0 0 0 1px rgba(160, 162, 235, 0.20); }\n.cselect-opt:hover { background: rgba(124, 108, 240, 0.20); }\n.btn-ghost { border-color: rgba(160, 162, 235, 0.26); color: #dfe2ff; }\n.btn-ghost:hover:not(:disabled) { background: rgba(124, 108, 240, 0.18); }\n.java-row { background: rgba(255, 255, 255, 0.05); }\n.java-row:hover { background: rgba(255, 255, 255, 0.10); }\n.java-row.selected { background: rgba(124, 108, 240, 0.18); box-shadow: inset 0 0 0 1px rgba(160, 162, 235, 0.40); }\n.java-radio { border-color: rgba(160, 162, 235, 0.45); }\n.path-text { background: rgba(255, 255, 255, 0.08); color: #eef0ff; }\n",
+  "window": {
+    "corners": "rounded",
+    "radius": 14
+  },
+  "windowControls": {
+    "color": "#eef0ff",
+    "hoverColor": "#ffffff",
+    "hoverBg": "rgba(255, 255, 255, 0.16)"
+  },
+  "welcome": {
+    "title": "欢迎来到深色主题",
+    "text": "这里是一个默认主题内容awa"
+  }
+}

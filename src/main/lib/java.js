@@ -1,0 +1,259 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+const P = require('./paths');
+const H = require('./http');
+const Cancel = require('./cancel');
+const { getConfig } = require('./store');
+
+let cache = null;
+let cacheTime = 0;
+const CACHE_TTL = 10 * 60 * 1000;
+
+function cacheFile() {
+  return path.join(P.cacheDir(), 'java.json');
+}
+
+function readDiskCache() {
+  try {
+    const data = JSON.parse(fs.readFileSync(cacheFile(), 'utf8'));
+    if (!data || !Array.isArray(data.list)) return null;
+    if (Date.now() - Number(data.time || 0) > CACHE_TTL) return null;
+    return data.list;
+  } catch {
+    return null;
+  }
+}
+
+function writeDiskCache(list) {
+  try {
+    P.ensureDir(P.cacheDir());
+    fs.writeFileSync(cacheFile(), JSON.stringify({ time: Date.now(), list }));
+  } catch { /* ignore */ }
+}
+
+function parseVersion(text) {
+  const m = /(?:java|openjdk) version "([^"]+)"/i.exec(text);
+  if (!m) return null;
+  const raw = m[1];
+  const parts = raw.split(/[._+-]/);
+  let major = parseInt(parts[0], 10);
+  if (major === 1) major = parseInt(parts[1], 10);
+  return { raw, major };
+}
+
+function execVersion(javaPath) {
+  return new Promise((resolve) => {
+    execFile(javaPath, ['-version'], { timeout: 12000, windowsHide: true }, (err, stdout, stderr) => {
+      const out = `${stdout || ''}\n${stderr || ''}`;
+      const v = parseVersion(out);
+      if (!v) {
+        resolve(null);
+        return;
+      }
+      const lower = out.toLowerCase();
+      let vendor = 'Java';
+      if (lower.includes('temurin') || lower.includes('adoptium')) vendor = 'Eclipse Temurin';
+      else if (lower.includes('zulu')) vendor = 'Zulu';
+      else if (lower.includes('corretto')) vendor = 'Amazon Corretto';
+      else if (lower.includes('microsoft')) vendor = 'Microsoft OpenJDK';
+      else if (lower.includes('bellsoft') || lower.includes('liberica')) vendor = 'Liberica';
+      else if (lower.includes('oracle')) vendor = 'Oracle';
+      resolve({ path: javaPath, version: v.raw, major: v.major, vendor });
+    });
+  });
+}
+
+function addCandidate(list, p) {
+  if (!p) return;
+  try {
+    if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+      if (!list.includes(p)) list.push(p);
+    }
+  } catch { /* ignore */ }
+}
+
+function javaExeIn(dir) {
+  if (!dir) return null;
+  const isWin = process.platform === 'win32';
+  const p = path.join(dir, 'bin', isWin ? 'java.exe' : 'java');
+  try {
+    if (fs.existsSync(p)) return p;
+  } catch { /* ignore */ }
+  return null;
+}
+
+function scanDirs(base, list, depth = 2, filter) {
+  try {
+    if (!fs.existsSync(base)) return;
+    const entries = fs.readdirSync(base, { withFileTypes: true });
+    for (const e of entries) {
+      const full = path.join(base, e.name);
+      if (e.isDirectory()) {
+        if (filter && !filter(e.name)) continue;
+        const exe = javaExeIn(full);
+        if (exe) addCandidate(list, exe);
+        else if (depth > 1) scanDirs(full, list, depth - 1, filter);
+      }
+    }
+  } catch { /* ignore */ }
+}
+
+function candidatePaths() {
+  const list = [];
+  const isWin = process.platform === 'win32';
+  addCandidate(list, process.env.JAVA_HOME && javaExeIn(process.env.JAVA_HOME));
+
+  const cfg = (() => { try { return require('./store').getConfig(); } catch { return {}; } })();
+
+  // 启动器自己下载的 JRE
+  scanDirs(path.join(P.dataRoot(), 'java'), list, 3);
+
+  if (isWin) {
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const local = process.env.LOCALAPPDATA || '';
+    const roaming = process.env.APPDATA || '';
+    const bases = [
+      path.join(pf, 'Java'), path.join(pf, 'Eclipse Adoptium'), path.join(pf, 'Eclipse Foundation'),
+      path.join(pf, 'Microsoft'), path.join(pf, 'BellSoft'), path.join(pf, 'Zulu'),
+      path.join(pf, 'Amazon Corretto'), path.join(pf86, 'Java'),
+      path.join(local, 'Programs', 'Eclipse Adoptium'), path.join(local, 'Programs', 'Java'),
+      path.join(local, 'Programs', 'Microsoft'), path.join(local, 'Programs', 'BellSoft'),
+      path.join(roaming, '.minecraft', 'runtime'),
+      path.join(roaming, '.spruce', 'java'),
+      path.join(P.dataRoot(), 'java'),
+    ];
+    for (const b of bases) scanDirs(b, list, 3);
+    // Mojang 官方启动器 runtime 目录结构 runtime/java-runtime-xxx/windows-x64/bin
+    const mcRuntime = path.join(roaming, '.minecraft', 'runtime');
+    try {
+      if (fs.existsSync(mcRuntime)) {
+        for (const rt of fs.readdirSync(mcRuntime)) {
+          for (const arch of fs.readdirSync(path.join(mcRuntime, rt))) {
+            const exe = javaExeIn(path.join(mcRuntime, rt, arch));
+            if (exe) addCandidate(list, exe);
+          }
+        }
+      }
+    } catch { /* ignore */ }
+    if (cfg.javaPath) addCandidate(list, cfg.javaPath);
+  } else {
+    const bases = ['/usr/lib/jvm', '/usr/java', '/opt/java', '/opt/jdk', path.join(process.env.HOME || '', '.sdkman', 'candidates', 'java')];
+    for (const b of bases) scanDirs(b, list, 3);
+    if (process.env.JAVA_HOME) addCandidate(list, javaExeIn(process.env.JAVA_HOME));
+    if (cfg.javaPath) addCandidate(list, cfg.javaPath);
+  }
+  return list;
+}
+
+async function detect(force = false) {
+  if (!force && cache && Date.now() - cacheTime < CACHE_TTL) return cache;
+  if (!force) {
+    const disk = readDiskCache();
+    if (disk) {
+      cache = disk;
+      cacheTime = Date.now();
+      return cache;
+    }
+  }
+  const list = candidatePaths();
+  const results = [];
+  for (const p of list) {
+    const v = await execVersion(p);
+    if (v) {
+      v.recommended = v.major >= 21;
+      results.push(v);
+    }
+  }
+  results.sort((a, b) => b.major - a.major);
+  cache = results;
+  cacheTime = Date.now();
+  writeDiskCache(results);
+  return results;
+}
+
+async function pick(requiredMajor) {
+  const list = await detect();
+  if (!list.length) return null;
+  const exact = list.find((j) => j.major === requiredMajor);
+  if (exact) return exact;
+  const req = requiredMajor || 8;
+  // 旧版本（Java 8）对高版本 JDK 兼容性很差，必须使用 Java 8
+  if (req <= 8) return null;
+  const higher = list.filter((j) => j.major >= req).sort((a, b) => a.major - b.major)[0];
+  return higher || null;
+}
+
+async function downloadJava(major, { onProgress } = {}) {
+  const osName = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux';
+  const apiOs = process.platform === 'darwin' ? 'mac' : osName;
+  const arch = process.arch === 'arm64' ? 'aarch64' : 'x64';
+  const config = getConfig();
+  const preferMirror = ['bmclapi', 'smart'].includes(config.downloadSource);
+  const dir = P.ensureDir(path.join(P.dataRoot(), 'java', `temurin-${major}`));
+  const zipPath = path.join(P.dataRoot(), 'java', `temurin-${major}.zip`);
+
+  const fetchAdoptium = async () => {
+    const api = `https://api.adoptium.net/v3/assets/latest/${major}/hotspot?architecture=${arch}&image_type=jre&os=${apiOs}&vendor=eclipse`;
+    const assets = await H.json(api);
+    if (!Array.isArray(assets) || !assets.length) throw new Error(`找不到适用于 Java ${major} 的运行时`);
+    const pkg = assets[0].binary && assets[0].binary.package;
+    if (!pkg || !pkg.link) throw new Error('该平台没有可用的 JRE 压缩包');
+    return { link: pkg.link, sha256: pkg.checksum || '', label: 'Adoptium 官方' };
+  };
+  // 清华 TUNA Adoptium 镜像：无需 API，直接列目录取对应 zip
+  const fetchTuna = async () => {
+    const base = `https://mirrors.tuna.tsinghua.edu.cn/Adoptium/${major}/jre/${arch}/${osName}/`;
+    const html = await H.text(base, { retries: 1, timeout: 15000 });
+    const names = [...String(html).matchAll(/href="(OpenJDK[^"]+?\.zip)"/g)].map((m) => m[1]);
+    if (!names.length) throw new Error('TUNA 镜像没有找到对应的 JRE 压缩包');
+    names.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+    return { link: `${base}${encodeURIComponent(names[0])}`, sha256: '', label: '清华 TUNA 镜像' };
+  };
+
+  const sources = preferMirror ? [fetchTuna, fetchAdoptium] : [fetchAdoptium, fetchTuna];
+  let lastErr;
+  let downloaded = false;
+  for (const resolve of sources) {
+    try {
+      const pkg = await resolve();
+      await H.download(pkg.link, zipPath, {
+        sha256: pkg.sha256 || undefined,
+        onProgress: (p) => onProgress && onProgress({ ...p, phase: 'download', source: pkg.label }),
+      });
+      downloaded = true;
+      break;
+    } catch (err) {
+      if (Cancel.isCancelled() || Cancel.isCancelError(err)) throw Cancel.makeError();
+      lastErr = err;
+    }
+  }
+  if (!downloaded) throw new Error(`Java ${major} 下载失败：${lastErr ? lastErr.message : '没有可用下载源'}`);
+  const AdmZip = require('adm-zip');
+  const zip = new AdmZip(zipPath);
+  onProgress && onProgress({ done: 0, total: 1, phase: 'extract' });
+  zip.extractAllTo(dir, true);
+  onProgress && onProgress({ done: 1, total: 1, phase: 'extract' });
+  // 下载完成后立即清空检测结果缓存，保证随后的 pick/detect 能识别新装的 Java
+  module.exports.clearCache();
+  try { fs.rmSync(zipPath, { force: true }); } catch { /* ignore */ }
+  const isWin = process.platform === 'win32';
+  const direct = path.join(dir, 'bin', isWin ? 'java.exe' : 'java');
+  if (fs.existsSync(direct)) return { path: direct, major, version: String(major) };
+  // zip 内通常有一层目录
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) {
+      const p = path.join(dir, e.name, 'bin', isWin ? 'java.exe' : 'java');
+      if (fs.existsSync(p)) return { path: p, major, version: String(major) };
+    }
+  }
+  throw new Error('JRE 解压完成但未找到 java 可执行文件');
+}
+
+module.exports = {
+  detect, pick, downloadJava, execVersion,
+  clearCache: () => { cache = null; cacheTime = 0; try { fs.rmSync(cacheFile(), { force: true }); } catch { /* ignore */ } },
+};

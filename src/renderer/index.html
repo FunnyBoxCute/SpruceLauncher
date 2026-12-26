@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: file: spruce-asset:; font-src 'self'; connect-src 'self' https:; media-src 'self' spruce-asset: file: blob:">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>云杉启动器</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="app-frame" id="appFrame">
+    <div class="theme-bg-layer" id="themeBgLayer" aria-hidden="true"></div>
+    <video class="bg-video-layer" id="bgVideo" autoplay loop muted playsinline preload="auto" aria-hidden="true"></video>
+    <div class="bg-video-veil" id="bgVideoVeil" aria-hidden="true"></div>
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-brand">
+        <button class="brand-icon-btn" id="brandHome" title="回到主菜单" aria-label="回到主菜单">
+          <img class="brand-icon" id="brandIcon" src="assets/icon.png" alt="">
+        </button>
+        <span class="brand-name" id="brandName">云杉启动器</span>
+      </div>
+      <div class="titlebar-drag"></div>
+      <div class="window-controls">
+        <button class="win-btn" id="btnMin" aria-label="最小化" title="最小化">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+        </button>
+        <button class="win-btn win-close" id="btnClose" aria-label="关闭" title="关闭">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="titlebar-resizer" id="titlebarResizer" role="separator" aria-orientation="horizontal" title="拖动调整标题栏高度，双击恢复默认"></div>
+    </header>
+
+    <div class="app-body">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-pane sidebar-nav" id="sidebarNav">
+          <button class="account-chip" id="accountChip" title="账号管理">
+            <span class="avatar" id="chipAvatar"><span class="avatar-letter">?</span></span>
+            <span class="account-meta">
+              <span class="account-name" id="chipName">未登录</span>
+              <span class="account-type" id="chipType"></span>
+            </span>
+            <span class="chip-chevron" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="13" height="13"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </button>
+
+          <nav class="nav" id="nav">
+            <span class="nav-indicator" id="navIndicator"></span>
+            <button class="nav-item" data-page="worlds">
+              <span class="nav-icon" data-icon="globe"></span><span>世界管理</span>
+            </button>
+            <button class="nav-item" data-page="downloads">
+              <span class="nav-icon" data-icon="download"></span><span>下载</span>
+            </button>
+            <button class="nav-item" data-page="multiplayer">
+              <span class="nav-icon" data-icon="users"></span><span>多人联机</span>
+            </button>
+            <button class="nav-item" data-page="contact">
+              <span class="nav-icon" data-icon="send"></span><span>联系我们</span>
+            </button>
+          </nav>
+
+          <div class="sidebar-footer">
+            <button class="nav-item" data-page="settings">
+              <span class="nav-icon" data-icon="settings"></span><span>设置</span>
+            </button>
+          </div>
+        </div>
+        <div class="sidebar-pane sidebar-versions" id="versionSidebar" aria-label="版本任务栏"></div>
+        <div class="sidebar-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击恢复默认"></div>
+      </aside>
+
+      <main class="content">
+        <div class="page-stack" id="pageStack"></div>
+        <div class="install-screen" id="installScreen" aria-hidden="true"></div>
+        <button type="button" class="install-mini" id="installMini" hidden></button>
+
+        <div class="play-dock" id="playDock">
+          <div class="version-picker" id="versionPicker">
+            <button class="version-btn" id="versionBtn" title="打开版本管理">
+              <span class="version-btn-text" id="versionBtnText">选择版本</span>
+            </button>
+          </div>
+          <button class="play-btn" id="playBtn">
+            <span class="play-power" id="playPower" data-icon="power" data-icon-size="20" aria-hidden="true"></span>
+            <span class="play-text">
+              <span class="play-title" id="playTitle">启动游戏</span>
+              <span class="play-sub" id="playSub">尚未选择版本</span>
+            </span>
+          </button>
+        </div>
+        <div class="toast-root" id="toastRoot"></div>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-root" id="modalRoot"></div>
+
+  <script src="js/icons.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/components.js"></script>
+  <script src="js/pages.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

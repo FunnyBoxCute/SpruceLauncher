@@ -1,0 +1,455 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const P = require('./paths');
+const H = require('./http');
+const { getConfig } = require('./store');
+
+const MANIFEST_URL = 'https://launchermeta.mojang.com/mc/game/version_manifest_v2.json';
+const manifestCacheFile = () => path.join(P.cacheDir(), 'version_manifest_v2.json');
+const manifestTimeFile = () => path.join(P.cacheDir(), 'version_manifest_v2.time');
+
+let memManifest = null;
+let memTime = 0;
+
+// 仅读取本地清单缓存（不联网、不校验新鲜度），供启动首屏快速扫描已安装版本使用
+function getCachedManifest() {
+  if (memManifest) return memManifest;
+  try {
+    const file = manifestCacheFile();
+    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch { /* ignore */ }
+  return null;
+}
+
+async function getManifest({ force = false } = {}) {
+  if (!force && memManifest && Date.now() - memTime < 5 * 60 * 1000) return memManifest;
+  const file = manifestCacheFile();
+  try {
+    if (!force && fs.existsSync(file)) {
+      const age = Date.now() - fs.statSync(file).mtimeMs;
+      if (age < 5 * 60 * 1000) {
+        memManifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+        memTime = Date.now();
+        return memManifest;
+      }
+    }
+  } catch { /* ignore */ }
+  try {
+    const data = await H.json(MANIFEST_URL);
+    P.ensureDir(P.cacheDir());
+    fs.writeFileSync(file, JSON.stringify(data));
+    try { fs.writeFileSync(manifestTimeFile(), String(Date.now())); } catch { /* ignore */ }
+    memManifest = data;
+    memTime = Date.now();
+    return data;
+  } catch (err) {
+    if (fs.existsSync(file)) {
+      memManifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+      memTime = Date.now();
+      return memManifest;
+    }
+    throw err;
+  }
+}
+
+function versionDir(versionId) {
+  return P.versionDir(getConfig().gameDir, versionId);
+}
+
+function versionJsonFile(versionId) {
+  return path.join(versionDir(versionId), `${versionId}.json`);
+}
+
+function readVersionJson(versionId) {
+  const file = versionJsonFile(versionId);
+  if (!fs.existsSync(file)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function saveVersionJson(versionId, data) {
+  const dir = P.ensureDir(versionDir(versionId));
+  fs.writeFileSync(path.join(dir, `${versionId}.json`), JSON.stringify(data, null, 2));
+  return path.join(dir, `${versionId}.json`);
+}
+
+async function getVersion(versionId, { force = false } = {}) {
+  const cached = readVersionJson(versionId);
+  if (cached && !force) return cached;
+  const manifest = await getManifest();
+  const entry = manifest.versions.find((v) => v.id === versionId);
+  if (!entry) throw new Error(`找不到版本 ${versionId}`);
+  const data = await H.json(entry.url);
+  data._manifestUrl = entry.url;
+  data._releaseTime = entry.releaseTime;
+  data._type = entry.type;
+  saveVersionJson(versionId, data);
+  return data;
+}
+
+function osName() {
+  if (process.platform === 'win32') return 'windows';
+  if (process.platform === 'darwin') return 'osx';
+  return 'linux';
+}
+
+function ruleMatches(rule, features = {}) {
+  if (rule.os) {
+    if (rule.os.name && rule.os.name !== osName()) return false;
+    if (rule.os.arch) {
+      const arch = process.arch === 'x64' ? 'x86_64' : process.arch === 'ia32' ? 'x86' : process.arch;
+      if (rule.os.arch !== arch && rule.os.arch !== process.arch) return false;
+    }
+    if (rule.os.version) {
+      try {
+        if (!new RegExp(rule.os.version).test(process.getSystemVersion())) return false;
+      } catch { /* ignore */ }
+    }
+  }
+  if (rule.features) {
+    for (const [k, v] of Object.entries(rule.features)) {
+      if (Boolean(features[k]) !== Boolean(v)) return false;
+    }
+  }
+  return true;
+}
+
+function allowed(rules, features = {}) {
+  if (!rules || !rules.length) return true;
+  let result = false;
+  for (const rule of rules) {
+    if (ruleMatches(rule, features)) result = rule.action === 'allow';
+  }
+  return result;
+}
+
+function mergeVersions(parent, child) {
+  const out = { ...parent, ...child };
+  out.libraries = [...(parent.libraries || []), ...(child.libraries || [])];
+  const pa = parent.arguments || {};
+  const ca = child.arguments || {};
+  if (parent.arguments || child.arguments) {
+    out.arguments = {
+      jvm: [...(pa.jvm || []), ...(ca.jvm || [])],
+      game: [...(pa.game || []), ...(ca.game || [])],
+    };
+  }
+  if (!child.minecraftArguments && parent.minecraftArguments) out.minecraftArguments = parent.minecraftArguments;
+  if (!child.assetIndex && parent.assetIndex) out.assetIndex = parent.assetIndex;
+  if (!child.assets && parent.assets) out.assets = parent.assets;
+  if (!child.downloads && parent.downloads) out.downloads = parent.downloads;
+  if (!child.javaVersion && parent.javaVersion) out.javaVersion = parent.javaVersion;
+  if (!child.jar && parent.jar) out.jar = parent.jar;
+  out.id = child.id;
+  out.inheritsFrom = child.inheritsFrom;
+  return out;
+}
+
+function resolveChain(versionId) {
+  const chain = [];
+  let id = versionId;
+  for (let i = 0; i < 12; i += 1) {
+    const json = readVersionJson(id);
+    if (!json) break;
+    chain.unshift({ id, json });
+    if (!json.inheritsFrom) break;
+    id = json.inheritsFrom;
+  }
+  if (!chain.length) throw new Error(`版本 ${versionId} 未安装或文件损坏`);
+  return chain;
+}
+
+function resolveMerged(versionId) {
+  const chain = resolveChain(versionId);
+  let merged = chain[0].json;
+  for (let i = 1; i < chain.length; i += 1) merged = mergeVersions(merged, chain[i].json);
+  merged.id = versionId;
+  merged._chain = chain.map((c) => c.id);
+  return merged;
+}
+
+function detectLoader(json, id) {
+  const main = String(json.mainClass || '').toLowerCase();
+  const low = String(id || '').toLowerCase();
+  if (low.includes('neoforge') || main.includes('neoforge')) return 'neoforge';
+  if (low.includes('cleanroom') || main.includes('cleanroom')) return 'cleanroom';
+  if (low.includes('quilt') || main.includes('quilt')) return 'quilt';
+  if (low.includes('fabric') || main.includes('fabric')) return 'fabric';
+  if (low.includes('forge') || main.includes('forge')) return 'forge';
+  if (low.includes('liteloader') || main.includes('liteloader')) return 'liteloader';
+  if (low.includes('optifine') || main.includes('optifine')) return 'optifine';
+  // 合并导出的 json（如 NeoForge 21.x 与 Forge 共用 BootstrapLauncher）从库坐标进一步识别
+  const libs = (json.libraries || []).map((l) => String((l && l.name) || '').toLowerCase());
+  if (libs.some((n) => n.startsWith('net.neoforged:'))) return 'neoforge';
+  if (libs.some((n) => n.startsWith('com.cleanroommc:'))) return 'cleanroom';
+  if (libs.some((n) => n.startsWith('org.quiltmc:quilt-loader'))) return 'quilt';
+  if (libs.some((n) => n.startsWith('net.fabricmc:fabric-loader'))) return 'fabric';
+  if (libs.some((n) => n.startsWith('net.minecraftforge:forge:'))) return 'forge';
+  if (libs.some((n) => n.startsWith('com.mumfrey:liteloader'))) return 'liteloader';
+  if (libs.some((n) => n.startsWith('optifine:'))) return 'optifine';
+  return 'vanilla';
+}
+
+function parseLoaderVersion(id, loader) {
+  const s = String(id);
+  if (loader === 'fabric') {
+    const m = /fabric-loader-([^-]+(?:-[^-]+)*)-[^-]+$/.exec(s);
+    return m ? m[1] : '';
+  }
+  if (loader === 'quilt') {
+    const m = /quilt-loader-([^-]+)-[^-]+$/.exec(s);
+    return m ? m[1] : '';
+  }
+  if (loader === 'neoforge') {
+    const m = /neoforge-([^-]+(?:-[^-]+)*)$/.exec(s);
+    return m ? m[1] : s;
+  }
+  if (loader === 'forge') {
+    const m = /forge-(.+)$/.exec(s);
+    return m ? m[1] : s;
+  }
+  if (loader === 'cleanroom') {
+    const m = /cleanroom-(.+)$/i.exec(s);
+    return m ? m[1] : s;
+  }
+  if (loader === 'liteloader') {
+    const m = /liteloader-(.+)$/i.exec(s);
+    return m ? m[1] : s;
+  }
+  if (loader === 'optifine') {
+    const m = /OptiFine_([A-Za-z0-9_]+)/i.exec(s);
+    if (m) return m[1].replace(/_/g, ' ').trim();
+    return s;
+  }
+  return '';
+}
+
+const versionTokenRe = /^(\d+\.\d+(?:\.\d+)?(?:-(?:pre|rc)\d+)?)(?![\d.])/;
+
+function leadingVersionToken(s) {
+  const m = String(s || '').trim().match(versionTokenRe);
+  return m ? m[1] : '';
+}
+
+function isPlausibleGameVersion(v, manifestIds = null) {
+  if (!v) return false;
+  if (manifestIds) return manifestIds.has(v);
+  return Boolean(leadingVersionToken(v)) || /^(?:b\d|a\d|rd-|c\d|Infdev|Indev)/.test(v);
+}
+
+// 同步快速推断基础 MC 版本（不联网）：处理 inheritsFrom 链、库坐标、文件夹名前缀
+function inferGameVersionFast(id, json, manifestIds = null, readParent = null) {
+  if (!json) return '';
+  if (json.type === 'old_beta' || json.type === 'old_alpha') return id;
+  const valid = (v) => isPlausibleGameVersion(v, manifestIds);
+  let cur = json;
+  let guard = 0;
+  const visited = new Set([id]);
+  while (cur && cur.inheritsFrom && guard < 10) {
+    guard += 1;
+    const parentId = String(cur.inheritsFrom);
+    if (visited.has(parentId)) break;
+    visited.add(parentId);
+    if (valid(parentId)) return parentId;
+    const pToken = leadingVersionToken(parentId);
+    if (pToken && valid(pToken)) return pToken;
+    cur = readParent ? readParent(parentId) : readVersionJson(parentId);
+  }
+  for (const lib of json.libraries || []) {
+    const name = String((lib && lib.name) || '');
+    let m = name.match(/^(?:com\.mojang:minecraft|net\.minecraft:client):([^:]+)$/);
+    if (m && valid(m[1])) return m[1];
+    m = name.match(/^net\.minecraftforge:forge:([^-:]+)-/);
+    if (m && valid(m[1])) return m[1];
+  }
+  const token = leadingVersionToken(id);
+  if (token && valid(token)) return token;
+  if (valid(id)) return id;
+  return '';
+}
+
+const shaCacheFile = () => path.join(P.cacheDir(), 'game-version-sha1.json');
+let shaCacheMem = null;
+function loadShaCache() {
+  if (shaCacheMem) return shaCacheMem;
+  try { shaCacheMem = JSON.parse(fs.readFileSync(shaCacheFile(), 'utf8')) || {}; }
+  catch { shaCacheMem = {}; }
+  return shaCacheMem;
+}
+
+// 本地原版版本 json 里的 client.jar sha1 → 版本号（不联网即可识别同目录下未改名的整合/Forge 实例）
+function localClientShaMap(root, manifestIds = null) {
+  const map = new Map();
+  try {
+    for (const d of fs.readdirSync(root)) {
+      if (manifestIds && !manifestIds.has(d)) continue;
+      const f = path.join(root, d, `${d}.json`);
+      if (!fs.existsSync(f)) continue;
+      try {
+        const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+        const sha = j.downloads && j.downloads.client && j.downloads.client.sha1;
+        const gv = inferGameVersionFast(d, j, manifestIds);
+        if (sha && gv) map.set(sha, gv);
+      } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+  return map;
+}
+
+// 对合并导出、没有 inheritsFrom 的版本档案（例如 Forge 独立 json 或自定义中文名版本），
+// 用客户端 jar 的 sha1 精确还原真实 MC 版本，避免把档案名当成游戏版本传给 Modrinth。
+async function enrichGameVersions(installed, manifest, opts = {}) {
+  if (!Array.isArray(installed) || !installed.length) return installed || [];
+  const offline = Boolean(opts && opts.offline);
+  const root = P.versionsDir(getConfig().gameDir);
+  const manifestIds = manifest && manifest.versions ? new Set(manifest.versions.map((v) => v.id)) : null;
+  const localSha = localClientShaMap(root, manifestIds);
+  const shaCache = loadShaCache();
+
+  const pendingSha = new Map();
+  for (const item of installed) {
+    const json = readVersionJson(item.id);
+    if (!json) continue;
+    const quick = inferGameVersionFast(item.id, json, manifestIds);
+    if (quick) { item.gameVersion = quick; continue; }
+    const sha = json.downloads && json.downloads.client && json.downloads.client.sha1;
+    if (sha && localSha.has(sha)) { item.gameVersion = localSha.get(sha); continue; }
+    if (sha && shaCache[sha] && typeof shaCache[sha] === 'string' && (!manifestIds || manifestIds.has(shaCache[sha]))) {
+      item.gameVersion = shaCache[sha];
+      continue;
+    }
+    if (sha && shaCache[`miss:${sha}`]) continue;
+    if (sha) {
+      if (!pendingSha.has(sha)) pendingSha.set(sha, []);
+      pendingSha.get(sha).push(item);
+    }
+  }
+
+  const remaining = new Set(pendingSha.keys());
+  if (!offline && remaining.size && manifest && Array.isArray(manifest.versions)) {
+    const byTimeDesc = (a, b) => String(b.releaseTime || '').localeCompare(String(a.releaseTime || ''));
+    const releases = manifest.versions
+      .filter((v) => v.type === 'release')
+      .sort(byTimeDesc);
+    // 只查正式版与近期快照（自定义档案基本来自正式版），避免扫 800+ 历史快照导致长时间阻塞
+    const recentSnapshots = manifest.versions
+      .filter((v) => v.type === 'snapshot')
+      .sort(byTimeDesc)
+      .slice(0, 40);
+    let dirty = false;
+
+    for (const group of [releases, recentSnapshots]) {
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < group.length && remaining.size) {
+          const entry = group[cursor++];
+          try {
+            const data = await H.json(entry.url, { timeout: 8000, retries: 0 });
+            const sha = data.downloads && data.downloads.client && data.downloads.client.sha1;
+            if (sha) {
+              shaCache[sha] = entry.id;
+              dirty = true;
+              if (remaining.has(sha) && pendingSha.has(sha)) {
+                for (const it of pendingSha.get(sha)) it.gameVersion = entry.id;
+                remaining.delete(sha);
+              }
+            }
+          } catch { /* ignore single fetch failure */ }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(10, group.length) }, () => worker()));
+      if (!remaining.size) break;
+    }
+    // 本轮完整跑完仍未匹配到的 sha 记录负缓存，下次不再为此空扫网络
+    for (const sha of remaining) shaCache[`miss:${sha}`] = Date.now();
+    if (remaining.size) dirty = true;
+    if (dirty) {
+      // 防止缓存无限增长，只保留最近 3000 条键
+      const keys = Object.keys(shaCache);
+      if (keys.length > 3000) for (const k of keys.slice(0, keys.length - 3000)) delete shaCache[k];
+      try { P.ensureDir(P.cacheDir()); fs.writeFileSync(shaCacheFile(), JSON.stringify(shaCache)); } catch { /* ignore */ }
+    }
+    // 离线兜底：把缓存中已有的映射应用到仍未解析的项
+    for (const sha of remaining) {
+      if (shaCache[sha] && pendingSha.has(sha)) {
+        for (const it of pendingSha.get(sha)) it.gameVersion = shaCache[sha];
+      }
+    }
+  }
+  return installed;
+}
+
+function listInstalled() {
+  const root = P.versionsDir(getConfig().gameDir);
+  if (!fs.existsSync(root)) return [];
+  const out = [];
+  const shaCache = loadShaCache();
+  const localSha = localClientShaMap(root);
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const id = entry.name;
+    const json = readVersionJson(id);
+    if (!json) continue;
+    const loader = detectLoader(json, id);
+    const jarFile = path.join(root, id, `${json.jar || id}.jar`);
+    const hasJar = fs.existsSync(jarFile);
+    const inheritedJar = json.inheritsFrom
+      ? path.join(root, json.inheritsFrom, `${json.jar || json.inheritsFrom}.jar`)
+      : null;
+    const installed = hasJar || Boolean(inheritedJar && fs.existsSync(inheritedJar));
+    let modifiedAt = 0;
+    try { modifiedAt = fs.statSync(path.join(root, id, `${id}.json`)).mtimeMs; } catch { /* ignore */ }
+    const clientSha = json.downloads && json.downloads.client && json.downloads.client.sha1;
+    const gameVersion = inferGameVersionFast(id, json)
+      || (clientSha && (localSha.get(clientSha) || shaCache[clientSha]))
+      || json.inheritsFrom
+      || id;
+    out.push({
+      id,
+      gameVersion,
+      loader,
+      loaderVersion: parseLoaderVersion(id, loader),
+      type: json.type || 'release',
+      mainClass: json.mainClass || '',
+      javaMajor: json.javaVersion ? json.javaVersion.majorVersion : null,
+      installed,
+      modifiedAt,
+      path: path.join(root, id),
+    });
+  }
+  out.sort((a, b) => b.modifiedAt - a.modifiedAt);
+  return out;
+}
+
+function isInstalled(versionId) {
+  const json = readVersionJson(versionId);
+  if (!json) return false;
+  const dir = versionDir(versionId);
+  if (fs.existsSync(path.join(dir, `${versionId}.jar`))) return true;
+  if (json.inheritsFrom) {
+    const parent = readVersionJson(json.inheritsFrom);
+    if (parent && fs.existsSync(path.join(versionDir(json.inheritsFrom), `${json.inheritsFrom}.jar`))) return true;
+  }
+  if (json.downloads && json.downloads.client) return fs.existsSync(path.join(dir, `${versionId}.jar`));
+  return false;
+}
+
+function deleteVersion(versionId) {
+  const dir = versionDir(versionId);
+  if (!dir.startsWith(P.versionsDir(getConfig().gameDir))) throw new Error('非法版本路径');
+  if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  return true;
+}
+
+module.exports = {
+  MANIFEST_URL, getManifest, getCachedManifest, getVersion, readVersionJson, saveVersionJson,
+  versionDir, versionJsonFile, listInstalled, enrichGameVersions, inferGameVersionFast,
+  isInstalled, deleteVersion,
+  resolveChain, resolveMerged, detectLoader, parseLoaderVersion,
+  allowed, ruleMatches, osName, mergeVersions,
+};

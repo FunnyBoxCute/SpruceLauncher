@@ -1,2 +1,212 @@
-# SpruceLauncher
-A modorn Minecraft Lanuncher
+# 云杉启动器 · Spruce Launcher
+
+Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **BETA1.7**。
+
+## 功能一览
+
+| 模块 | 状态 | 说明 |
+| --- | --- | --- |
+| 游戏版本下载 | ✅ | 正式版 / 快照与预发布 / 远古版本均可筛选下载，已安装版本仍会显示并可重新安装；支持 Mojang 官方、BMCLAPI 与智能多源 |
+| 模组加载器 | ✅ | Fabric / Quilt 官方 meta 合并；Forge / NeoForge / OptiFine / Cleanroom 调用官方安装器（无头）自动安装；LiteLoader 按官方核心与依赖合成版本，支持 1.5.2–1.12.2 的对应版本 |
+| 版本升级 / 重装 | ✅ | 已安装版本可升级到其他游戏版本、安装或更换加载器、移除加载器或重装当前版本；可选保留升级前的版本，并将模组自动升级到兼容版本；遇到无法兼容的模组或存档时先提示冲突，由你决定「不升级」或「删除并继续升级」。版本列表每行保持单行简洁显示（已安装版本不再堆叠加载器徽标），仍可直接「安装」或「模组加载器」进行新安装 |
+| 版本组件管理 | ✅ | 每个版本可单独查看并管理 Minecraft 本体、Forge / NeoForge / Fabric / Quilt / OptiFine / LiteLoader / Cleanroom 与 Fabric API：安装、更换版本或移除 |
+| 下载源与镜像 | ✅ | 官方 / BMCLAPI / 智能多源三档；版本清单、依赖库、资源文件、Java、模组接口均可自动回退到备用镜像 |
+| 微软正版登录 | ✅ | 默认**内嵌登录窗口**（授权码流程），支持**邮箱验证码 / 免密码**与账号密码；设备码登录作备用 |
+| Authlib 外置登录 | ✅ | Yggdrasil 账号密码登录，自动下载并注入 authlib-injector |
+| 离线账号 | ✅ | 标准 OfflinePlayer UUID，可用于单机与离线服务器 |
+| 皮肤 / 披风 | ✅ | 微软正版账号右键头像更换皮肤与披风 |
+| Modrinth 资源下载 | ✅ | 五个分类菜单：**模组、整合包、资源包 / 材质包、光影、数据包**（见下文规则） |
+| CurseForge | ✅ | 配置 API Key 或兼容镜像地址后可搜索与安装模组（当前仅模组分类） |
+| 基岩版 | ✅ | 商店版检测与启动、官方安装程序下载、历史版本任意版本下载（MCAPPX 版本库 + Xbox CDN 镜像节点）、`.mcpack` / `.mcaddon` / `.mcworld` 内容导入 |
+| 世界管理 | ✅ | 按版本浏览存档、打开 / 删除目录，多行弹幕式版本标签（行数可在设置中调整） |
+| 多人联机 | ✅ | 服务器列表管理与一键加入、陶瓦联机（Terracotta）内置下载与一键启动 |
+| 主题系统 | ✅ | `.lanchtheme` 主题包导入与切换，规范见 [docs/主题制作说明.md](docs/主题制作说明.md) |
+
+### Modrinth 下载规则
+
+- **默认目标版本**：游戏版本筛选默认跟随启动器当前选中的版本，文件默认装进该选中版本的隔离实例目录（关闭版本隔离则为游戏根目录）；手动改过筛选后不再自动覆盖。
+- **默认排序**：默认排序选项为「默认排序」，没有关键词时请求不携带 `index` 参数，完全以 Modrinth 服务端默认排序返回；手动选「相关度 / 下载量 / 关注数 / 最新」后按所选排序，切换下拉框立即刷新。
+- **加载器筛选**：模组与整合包按所选加载器过滤；资源包、光影、数据包不使用 Fabric/Forge 加载器过滤。
+- **安装位置与方式**：
+
+| 分类 | Modrinth 类型 | 安装位置 / 方式 |
+| --- | --- | --- |
+| 模组 | `mod` | `<实例>/mods/`，自动下载必选依赖（可在详情弹窗关闭） |
+| 整合包 | `modpack` | 下载 `.mrpack` 后自动导入：创建独立版本实例、安装对应加载器、下载模组并解压覆盖文件，完成后自动选中该实例 |
+| 资源包 / 材质包 | `resourcepack` | `<实例>/resourcepacks/` |
+| 光影 | `shader` | `<实例>/shaderpacks/`（游戏内启用需已安装 Iris 或 OptiFine） |
+| 数据包 | `datapack` | 安装前弹窗选择目标存档，装入 `<存档>/datapacks/`（进世界执行 `/reload` 生效）；优先选择 `.zip` 文件；无本地存档时可保存到实例 `datapacks/` 目录 |
+
+### 下载源与镜像回退
+
+- **三档下载源**（设置 → 下载）：`官方源` 仅使用 Mojang / 官方地址；`BMCLAPI 镜像` 优先走 BMCLAPI 并回退官方；`智能多源` 官方优先，失败自动切换 BMCLAPI。
+- **依赖库与资源**：`libraries.minecraft.net` 的公共构件在官方失败时回退阿里云 / 腾讯云 Maven 镜像；版本清单、资源索引、客户端 jar 等按 BMCLAPI 规则映射。
+- **加载器与 OptiFine**：Fabric / Quilt meta 支持 BMCLAPI 回退；Forge / NeoForge 安装器支持 BMCLAPI 镜像；OptiFine 列表与安装包来自 BMCLAPI，安装时下载官方安装器并以无头方式调用 `optifine.Installer.doInstall` 为原版客户端打补丁。
+- **LiteLoader / Cleanroom**：LiteLoader 版本列表来自 BMCLAPI 接口（失败时回退官方 `versions.json`），核心 jar 与 Maven 依赖按 BMCLAPI → 官方 `dl.liteloader.com` / `repo.mumfrey.com` 顺序回退下载；Cleanroom 版本列表来自官方 GitHub Releases（失败时回退官方下载页），仅支持 Minecraft 1.12.2，需要 Java 25（本机没有时会自动下载 Temurin 25，也可在设置中手动指定）。
+- **大文件下载超时**：安装器与客户端等大文件采用「无数据流动才超时」的宽松判定，慢速网络下只要持续有数据就会继续下载，不会因总时长被中断。
+- **Java 运行时**：BMCLAPI / 智能多源优先使用清华 TUNA Adoptium 镜像，失败回退 Adoptium 官方，再回退另一侧。
+- **模组接口**：Modrinth 与 CurseForge（无需 API Key 时）官方接口失败会自动回退 MCIM 镜像；自填的 CurseForge API Key 只发送给原本配置的地址。
+- **基岩版历史版本**：版本数据来自 `mcappx.com`，安装包从 Xbox CDN 节点下载，可选三个中国大陆节点或全球节点，文件带 MD5 校验并保存到 `downloads/bedrock/`。
+
+### Java 运行时（按需下载）
+
+- 首次进入启动器**不会下载 Java**。
+- 启动游戏时若本机没有符合该游戏版本要求的 Java 环境，启动器会自动从 Adoptium 下载对应版本的 Temurin JRE，下载完成后自动继续启动；已装 Java 会优先复用。
+- 也可在「设置 → Java 运行时」提前下载其他版本或手动指定 `java.exe`。
+
+### 版本升级、重装与组件管理
+
+- **入口**：版本列表每行的「升级 / 重装」快捷按钮、版本设置里的「升级」「重装」，或组件页底部的操作；版本管理页同样提供升级入口。弹窗提供「安装或更换加载器」「重装当前版本」两个选项。
+- **升级游戏版本**：在「版本设置 → 组件与升级 → Minecraft → 更改版本」中选择目标版本（正式版 / 快照均可）→ 选择是否「保留升级前的版本」、是否「同时升级模组到兼容版本」→ 开始。原版的配置、资源包、光影、选项与可兼容存档会迁移到新版本；模组通过 Modrinth 文件哈希识别，当前已兼容的直接保留，不兼容的自动升级到支持目标版本的最新版本。
+- **安装或更换加载器**：为当前版本装上或更换 Forge / NeoForge / Fabric / Quilt / OptiFine / LiteLoader / Cleanroom，同样可保留旧版本与升级模组；「移除加载器」会回到对应的原版版本。
+- **冲突提示**：如果存档来自比目标更新的游戏版本，或模组无法识别、没有兼容目标版本的版本，会列出冲突清单并只提供「不升级」与「删除并继续升级」两种选择；删除只会作用于迁移后的新版本，保留旧版本时原文件不受影响（共享目录模式除外，会按提示直接删除冲突项）。
+- **重装当前版本**：重新校验并补全当前版本的游戏本体、依赖库与原生库，不会覆盖存档、配置和模组。
+- **版本组件管理**：`版本设置 → 组件管理` 中可以看到 Minecraft 本体与各加载器的安装状态，逐项安装、更换版本或移除；Fabric / Quilt 版本还可在此一键安装或移除 Fabric API。Cleanroom 仅对 1.12.2 可用，LiteLoader 仅对 1.5.2–1.12.2 的已支持版本显示可安装。
+
+## 安装与便携使用
+
+> 当前 `BETA1.7` 为测试版，同时提供安装程序、便携包与源码包。
+
+### 安装程序（推荐分享给别人）
+
+文件：`云杉启动器-BETA1.7-安装程序.exe`
+
+- 默认强制以管理员身份运行（`requireAdministrator` 清单 + `PrivilegesRequired=admin`），弹出 UAC 提权。
+- 默认安装到 `C:\Program Files\Spruce Launcher`，可在向导中自定义目录；安装向导右侧显示松树林与太阳图，内置自动卸载。
+- 安装目录含 `installed.flag`，用户数据（配置、账号、存档、资源包等）写入 `%APPDATA%\.spruce`，卸载不会误删个人游戏数据。
+- 桌面与开始菜单快捷方式使用松树与太阳图标（非 Electron 默认图标）。
+
+### 便携包（干净版 zip）
+
+解压 `云杉启动器-BETA1.7-干净版.zip` 后得到文件夹 `Spruce Launcher BETA1.7\`：
+
+- `Spruce Launcher BETA1.7.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
+- `runtime\`：Electron 运行库与应用代码，其中 `SpruceLauncher.exe` 已替换为松树与太阳图标。
+- 便携模式下数据默认存放在程序目录旁的 `.spruce\`（配置、账号等），不会污染 `%APPDATA%`。
+- 未签名程序首次运行可能触发 Windows SmartScreen，选择「更多信息 → 仍要运行」。
+- 源码包：`云杉启动器-BETA1.7-干净源码.zip`，解压后为 `spruce-launcher-BETA1.7\`。
+
+## 从源码运行
+
+需要 Node.js 20+（开发使用 Node 22）。唯一 npm 运行依赖为 `adm-zip`。
+
+```bash
+npm install
+npm start        # 启动；npm run dev 会打开 DevTools
+```
+
+若 Electron 二进制下载缓慢，可设置镜像后安装：
+
+```bash
+# Windows PowerShell
+$env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+npm install
+```
+
+测试脚本说明见 [tools/README.md](tools/README.md)。离线纯逻辑单元测试可直接运行 `node tools/test-offline.js`（或 `npm run test:offline`），不需要 Electron 与网络。
+
+> 构建产物说明：`src/main/lib/optifine-headless.jar` 是由 `tools/SpruceOptiFineInstaller.java` 编译的 OptiFine 无头安装入口（不含 OptiFine 代码），属于本地构建产物，未随源码提交；不安装 OptiFine 时不影响使用，需要时请按 `tools/README.md` 的说明自行编译。
+
+## 账号登录说明
+
+### 微软内嵌窗口登录（默认）
+
+1. 在账号页点「使用微软账号登录」，启动器内弹出独立会话的微软官方登录页（`login.live.com/oauth20_authorize.srf`），密码与验证码均在微软页面输入，启动器看不到也不保存。
+2. 支持邮箱验证码（免密码）、账号密码、两步验证等微软页面原生方式；登录后跳转到 `login.live.com/oauth20_desktop.srf?code=…`，主进程拦截授权码。
+3. 用授权码换取 MSA token → Xbox Live → XSTS → Minecraft Services → 玩家档案；令牌用 Windows DPAPI（Electron `safeStorage`）加密保存并自动刷新。
+
+公共客户端 ID 为 `00000000402b5328`（Minecraft 官方启动器长期使用的公共 ID）。如被微软调整，可在 `src/main/lib/msauth.js`（授权码流）与 `src/main/lib/auth.js`（设备码流）顶部替换为自己的应用 ID。
+
+### 设备码登录（备用）
+
+账号页「改用设备码登录」会在启动器生成 8 位代码并打开 `https://www.microsoft.com/link`。注意：微软的 `oauth20_connect.srf` 设备码流程**不支持**邮箱验证码 / 免密码登录，会返回 `invalid_grant`（`interaction_required`）；遇到该错误启动器会弹出指引，可一键改用内嵌登录窗口。
+
+### Authlib 外置登录
+
+服务器填 Yggdrasil 根地址（如 `https://littleskin.cn/api/yggdrasil`）。登录成功后在数据目录缓存 [authlib-injector](https://authlib-injector.yushi.moe/)（AGPL-3.0，运行时下载、不随安装包分发），启动参数加入 `-javaagent` 与预取 metadata；密码只用于当次登录请求，不写入磁盘。
+
+## 项目结构
+
+```
+src/
+├─ main/
+│  ├─ main.js              # Electron 主进程与 IPC
+│  ├─ preload.js           # contextBridge 接口
+│  └─ lib/
+│     ├─ paths.js          # 数据目录 / 安装版与便携版路径判断
+│     ├─ store.js          # 设置、账号（DPAPI 加密）与默认配置
+│     ├─ http.js           # 下载、校验、重试、镜像与并发控制
+│     ├─ java.js           # Java 检测、缓存与 Adoptium / TUNA JRE 下载
+│     ├─ mojang.js         # 版本清单与 inheritsFrom / rules 合并
+│     ├─ install.js        # 原版与 Forge / NeoForge / Fabric / Quilt / OptiFine / LiteLoader / Cleanroom 安装
+│     ├─ upgrade.js        # 版本升级 / 重装计划、冲突检测、数据迁移、组件信息与 Fabric API 管理
+│     ├─ launch.js         # 启动参数拼装、按需 Java 触发与进程管理
+│     ├─ auth.js           # 微软设备码登录、令牌链路、Authlib、离线
+│     ├─ msauth.js         # 内嵌微软授权码登录窗口（支持免密码）
+│     ├─ modrinth.js       # Modrinth 五类项目搜索与安装
+│     ├─ curseforge.js     # CurseForge v1 模组搜索与安装
+│     ├─ versionhub.js     # 版本文件夹管理与 .mrpack / .zip 整合包导入
+│     ├─ bedrock.js        # 基岩版检测、启动、官方安装包、历史版本下载与内容导入
+│     ├─ terracotta.js     # 陶瓦联机下载、一键启动与房间控制
+│     ├─ gameprefs.js      # 首次启动默认游戏选项
+│     ├─ theme.js          # .lanchtheme 主题导入与应用
+│     ├─ news.js           # Mojang 新闻源
+│     └─ cancel.js         # 可取消任务上下文
+└─ renderer/
+   ├─ index.html
+   ├─ css/app.css          # 设计令牌、组件样式与多行滚动动画
+   └─ js/                  # app.js（路由/状态/升级流程）、pages.js（模板）、components.js、icons.js、util.js
+
+tools/
+├─ installer/              # Inno Setup 5.6.1 安装脚本、中文 .islu、管理员清单补丁脚本
+├─ launcher-sfx/           # 轻量启动入口（调用同目录 runtime）的 Go 源码
+└─ test-*.js               # 核心下载 / 安装 / 启动链路测试脚本
+```
+
+## 界面设计
+
+- 主色 `#729E77`、侧栏 `#B2CAB5`、背景 `#CED0B8`、卡片 `#E5E6DA`、强调 `#959A66`，字体使用 Windows 自带微软雅黑（不内置大字体文件）。
+- 窗口自适应屏幕工作区（默认最大 `1120×720`），无外框白边；标题栏仅最小化与关闭按钮。
+- 界面遵循简洁文案风格：只保留标题与必要控件，不堆砌小字说明段落；提示统一走右下角 Toast 与安装进度面板。
+- 完整设计稿对照见 [docs/PPT-MAPPING.md](docs/PPT-MAPPING.md)。
+
+## 已知限制
+
+1. **CurseForge**：官方 API 不允许客户端硬编码 Key，需在界面填写自己的 Key 或可用的兼容镜像；扩展分类暂未开放。
+2. **Forge / NeoForge / Cleanroom 与整合包**：首次安装依赖官方安装器或整合包内文件下载，需要可用的 Java 与稳定网络；Cleanroom 安装器托管在 GitHub Releases，下载速度取决于网络环境，安装时需要 Java 25。
+3. **远古版本**：极早期版本部分原生库在 Mojang 仓库已失效（404），建议使用 1.12.2 及以上版本。
+4. **微软公共客户端 ID**：为社区共用公共 ID，若被微软回收需自行替换。
+5. **LiteLoader**：官方核心自 2017 年后未再更新，仅覆盖其已发布的 Minecraft 版本（部分版本只有 SNAPSHOT 快照构建）；现代版本（1.13+）请使用 Fabric / NeoForge。
+6. **模组升级识别**：升级模组依赖 Modrinth 文件哈希识别；无法识别（非 Modrinth 来源）或没有兼容目标版本的模组会作为冲突处理，由你决定是否删除或放弃升级。
+
+## 技术栈
+
+| 部分 | 语言 / 技术 | 位置 |
+| --- | --- | --- |
+| 启动器主程序 | JavaScript（Electron 44.9.0 / Node.js，依赖 `adm-zip`） | `src/main/`、`src/renderer/` |
+| 界面结构与样式 | HTML + CSS + SVG | `src/renderer/index.html`、`src/renderer/css/app.css` |
+| 可选单文件自解压壳 | Go 1.23+（标准库 `archive/zip`、`embed`） | `tools/launcher-sfx/` |
+| 安装向导与打包辅助 | Inno Setup 5.6.1 Unicode（Pascal Script）+ Python | `tools/installer/` |
+
+## 作者与官方渠道
+
+- 原作者 GitHub：[FunnyBoxCute](https://github.com/FunnyBoxCute)
+- 唯一官网：https://fuhua0209.top
+
+## 免责声明
+
+本项目为第三方 Minecraft 启动器，与 Mojang Studios / Microsoft 无隶属关系。请购买并使用正版 Minecraft。启动器不绕过正版验证；离线账号仅用于单机或允许离线登录的服务器。
+
+## 许可
+
+- 本项目代码：**GNU GPL-3.0-only**（强著佐权 / copyleft：分发修改版必须同样以 GPL-3.0 开源并提供对应源码，全文见 [LICENSE](LICENSE)）。
+- 第三方组件、构建工具、品牌素材归属及各自许可证全文：见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)（安装目录同时附带 `THIRD-PARTY-NOTICES.txt`）。
+- 安装向导右侧松树林与太阳图、应用图标与界面视觉均为作者原创 / 按设计稿重绘，版权归 FunnyBoxCute 所有。
+- Minecraft 及 Mojang Studios / Microsoft 相关名称与素材版权归其权利人；Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom 的名称与标识归各自项目或作者所有，仅用于标识兼容支持（OptiFine / LiteLoader / Cleanroom 图标为统一风格自绘标识）。
+- 第三方许可合规自查与运行时下载组件清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 第六节。
+
+
+## 默认背景
+
+- 默认背景：纯色（云杉 `#ced0b8`）；可在「设置 → 外观」更换纯色、静态图片、GIF/WebP 等动图或 MP4/WebM 视频作为背景（视频自动循环静音播放，最小化或切到后台时暂停）。内置动态壁纸「极光流体」在登录微软正版账号后解锁并出现在「内置背景」中；「深浅色模式」分段控件（带滑动胶囊动画）提供 浅色 / 深色 / 跟随系统 / 自由 四档，其中「自由」按背景明暗自动切换黑/白字，默认「浅色」。世界管理版本栏默认使用「经典」静态标签样式（可切换为多行弹幕滚动，两种模式均支持 1–10 行数选择）；「设置 → 标题栏」支持自定义左上角图标和名称（同步窗口/任务栏图标，可一键恢复默认）。
+

@@ -1,0 +1,290 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+const P = require('./paths');
+const M = require('./mojang');
+const J = require('./java');
+const I = require('./install');
+const Prefs = require('./gameprefs');
+const { getConfig, setConfig } = require('./store');
+
+const running = new Map();
+
+function flattenArguments(list, features) {
+  const out = [];
+  if (!Array.isArray(list)) return out;
+  for (const item of list) {
+    if (typeof item === 'string') {
+      out.push(item);
+    } else if (item && typeof item === 'object' && item.value !== undefined) {
+      if (M.allowed(item.rules, features)) {
+        if (Array.isArray(item.value)) out.push(...item.value.map(String));
+        else out.push(String(item.value));
+      }
+    }
+  }
+  return out;
+}
+
+function replaceAll(str, vars) {
+  return String(str).replace(/\$\{([^}]+)\}/g, (m, key) => (vars[key] !== undefined ? String(vars[key]) : ''));
+}
+
+function findJarVersion(chain) {
+  for (const item of chain) {
+    const json = item.json;
+    const jarId = json.jar || item.id;
+    const jarPath = path.join(P.versionDir(getConfig().gameDir, jarId), `${jarId}.jar`);
+    if (fs.existsSync(jarPath)) return { id: jarId, path: jarPath };
+  }
+  return null;
+}
+
+function buildClasspath(merged, libRoot, jarPath) {
+  const entries = [];
+  const seen = new Set();
+  for (const lib of merged.libraries || []) {
+    if (!M.allowed(lib.rules)) continue;
+    const rel = I.libraryPathForClasspath(lib);
+    if (!rel) continue;
+    const abs = path.join(libRoot, rel);
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    entries.push(abs);
+  }
+  if (jarPath) entries.push(jarPath);
+  return entries.join(path.delimiter);
+}
+
+function findLoggingFile(chain) {
+  for (const item of chain) {
+    const file = item.json.logging && item.json.logging.client && item.json.logging.client.file;
+    if (file && file.id) {
+      const p = path.join(getConfig().gameDir, 'assets', 'log_configs', file.id);
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return '';
+}
+
+async function launch(versionId, account, options = {}, onEvent = () => {}) {
+  if (!account) throw new Error('请先登录账号');
+  const cfg = getConfig();
+  const rootDir = cfg.gameDir;
+  const isolated = Boolean(cfg.versionIsolation) && Boolean(versionId);
+  const gameDir = isolated ? path.join(rootDir, 'versions', versionId) : rootDir;
+  if (isolated) {
+    for (const sub of ['', 'saves', 'mods', 'resourcepacks', 'config']) P.ensureDir(path.join(gameDir, sub));
+  }
+  // 首次启动（含新下载的版本）：默认语言中文并关闭垂直同步（每个版本只强制一次，之后尊重游戏内设置）
+  const vmMeta = ((cfg.versionMeta || {})[versionId]) || {};
+  const firstDefaults = !vmMeta.defaultsApplied;
+  Prefs.applyDefaultOptions(gameDir, versionId, { force: firstDefaults });
+  if (firstDefaults) {
+    try {
+      const vmeta = { ...(getConfig().versionMeta || {}) };
+      vmeta[versionId] = { ...(vmeta[versionId] || {}), defaultsApplied: true };
+      setConfig({ versionMeta: vmeta });
+    } catch { /* ignore */ }
+  }
+  const merged = M.resolveMerged(versionId);
+  const chain = M.resolveChain(versionId);
+  const javaMajor = merged.javaVersion ? merged.javaVersion.majorVersion : 8;
+  let javaInfo = null;
+  if (options.javaPath) {
+    javaInfo = await J.execVersion(options.javaPath);
+  }
+  if (!javaInfo) javaInfo = await J.pick(javaMajor);
+  if (!javaInfo) {
+    // 首次启动（或本机没有符合要求的 Java 环境）时自动下载对应版本 JRE，下载完成后继续启动
+    onEvent({ type: 'java-auto', phase: 'start', major: javaMajor });
+    const dl = await J.downloadJava(javaMajor, {
+      onProgress: (p) => onEvent({ type: 'java-auto', phase: 'progress', major: javaMajor, ...p }),
+    });
+    J.clearCache();
+    try { setConfig({ javaPath: dl.path }); } catch { /* ignore */ }
+    javaInfo = (await J.execVersion(dl.path)) || { path: dl.path, major: javaMajor, version: String(javaMajor) };
+    onEvent({ type: 'java-auto', phase: 'done', major: javaMajor });
+  }
+
+  const nativesDir = P.ensureDir(P.nativesDir(rootDir, versionId));
+  I.extractNatives(versionId, merged.libraries || []);
+  const jar = findJarVersion(chain);
+  if (!jar) throw new Error('客户端 jar 缺失，请重新安装该版本');
+  const classpath = buildClasspath(merged, P.librariesDir(rootDir), jar.path);
+  const loggingFile = findLoggingFile(chain);
+
+  const features = { is_demo_user: false, has_custom_resolution: false, has_quick_plays_support: false, is_quick_play_singleplayer: false, is_quick_play_multiplayer: false, is_quick_play_realms: false };
+  const vars = {
+    auth_player_name: account.name,
+    version_name: versionId,
+    game_directory: gameDir,
+    assets_root: P.assetsDir(rootDir),
+    assets_index_name: merged.assets || (merged.assetIndex && merged.assetIndex.id) || 'legacy',
+    auth_uuid: String(account.uuid || '').replace(/-/g, ''),
+    auth_access_token: account.accessToken || '0',
+    clientid: account.clientId || '',
+    auth_xuid: account.xuid || '',
+    user_type: account.type === 'microsoft' ? 'msa' : account.type === 'authlib' ? 'mojang' : 'legacy',
+    version_type: merged.type || 'release',
+    natives_directory: nativesDir,
+    launcher_name: 'SpruceLauncher',
+    launcher_version: require('../../../package.json').version,
+    classpath,
+    library_directory: P.librariesDir(rootDir),
+    classpath_separator: path.delimiter,
+    resolution_width: options.width || 854,
+    resolution_height: options.height || 480,
+    path: loggingFile,
+    user_properties: '{}',
+    auth_session: `token:${account.accessToken || '0'}:${String(account.uuid || '').replace(/-/g, '')}`,
+    game_assets: path.join(P.assetsDir(rootDir), 'virtual', 'legacy'),
+  };
+
+  // 多人联机：直接加入服务器（1.20+ quickPlayMultiplayer，旧版本回退 --server/--port）
+  const joinServer = options.server && options.server.address ? options.server : null;
+  if (joinServer) {
+    features.is_quick_play_multiplayer = true;
+    vars.quickPlayMultiplayer = `${joinServer.address}:${Number(joinServer.port) || 25565}`;
+  }
+
+  const jvmArgsRaw = flattenArguments(merged.arguments && merged.arguments.jvm, features);
+  const gameArgsRaw = flattenArguments(merged.arguments && merged.arguments.game, features);
+  let jvmArgs;
+  if (jvmArgsRaw.length) {
+    jvmArgs = jvmArgsRaw.map((a) => replaceAll(a, vars));
+  } else {
+    jvmArgs = [
+      `-Djava.library.path=${nativesDir}`,
+      `-Dminecraft.launcher.brand=${vars.launcher_name}`,
+      `-Dminecraft.launcher.version=${vars.launcher_version}`,
+      '-cp', classpath,
+    ];
+  }
+  let gameArgs;
+  if (gameArgsRaw.length) {
+    gameArgs = gameArgsRaw.map((a) => replaceAll(a, vars));
+  } else if (merged.minecraftArguments) {
+    gameArgs = merged.minecraftArguments.split(/\s+/).map((a) => replaceAll(a, vars));
+  } else {
+    gameArgs = [
+      '--username', vars.auth_player_name,
+      '--version', versionId,
+      '--gameDir', gameDir,
+      '--assetsDir', vars.assets_root,
+      '--assetIndex', vars.assets_index_name,
+      '--uuid', vars.auth_uuid,
+      '--accessToken', vars.auth_access_token,
+      '--userType', vars.user_type,
+      '--versionType', vars.version_type,
+    ];
+  }
+
+  if (joinServer && !gameArgs.includes('--quickPlayMultiplayer')) {
+    gameArgs.push('--server', joinServer.address, '--port', String(Number(joinServer.port) || 25565));
+  }
+
+  const memory = Math.max(1024, Number(options.memoryMb || cfg.memoryMb || 4096));
+  const extra = [
+    `-Xmx${memory}M`,
+    `-Xms${Math.min(1024, memory)}M`,
+    '-Dfile.encoding=UTF-8',
+    '-Djava.awt.headless=false',
+    '-Dlog4j2.formatMsgNoLookups=true',
+    '-Dminecraft.launcher.brand=SpruceLauncher',
+    `-Dminecraft.launcher.version=${vars.launcher_version}`,
+  ];
+  const authlibArgs = [];
+  if (account.type === 'authlib' && account.authlibInjector) {
+    authlibArgs.push(`-javaagent:${account.authlibInjector}=${account.authlibServer}`);
+    if (account.authlibPrefetched) {
+      authlibArgs.push(`-Dauthlibinjector.yggdrasil.prefetched=${account.authlibPrefetched}`);
+    }
+    authlibArgs.push('-Dauthlibinjector.side=client');
+  }
+  const args = [...extra, ...authlibArgs, ...jvmArgs, merged.mainClass || 'net.minecraft.client.main.Main', ...gameArgs];
+
+  const logDir = P.ensureDir(P.logsDir());
+  const logFile = path.join(logDir, `launch-${versionId.replace(/[^\w.-]/g, '_')}-${Date.now()}.log`);
+  const logStream = fs.createWriteStream(logFile, { flags: 'a' });
+  logStream.write(`# ${new Date().toISOString()}\n# Java: ${javaInfo.path} (${javaInfo.version})\n# Version: ${versionId}\n# Args: ${args.join(' ')}\n\n`);
+  onEvent({ type: 'spawn', command: javaInfo.path, args, logFile, java: javaInfo, versionId });
+  if (options.dryRun) {
+    logStream.write('# DRY RUN - not spawning\n');
+    logStream.end();
+    return { pid: null, logFile, versionId, java: javaInfo, args, dryRun: true };
+  }
+
+  const env = { ...process.env };
+  delete env.JAVA_TOOL_OPTIONS;
+  const child = spawn(javaInfo.path, args, {
+    cwd: gameDir,
+    env,
+    windowsHide: false,
+    detached: true,
+  });
+  running.set(versionId, child);
+
+  const forward = (kind) => (buf) => {
+    const text = buf.toString();
+    logStream.write(text);
+    onEvent({ type: 'log', kind, text, versionId });
+  };
+  child.stdout.on('data', forward('out'));
+  child.stderr.on('data', forward('err'));
+  child.on('error', (err) => {
+    if (child.spruceStopping) {
+      logStream.write('\n[已由启动器结束]\n');
+      logStream.end();
+      onEvent({ type: 'exit', code: 0, stopped: true, versionId, logFile });
+      running.delete(versionId);
+      return;
+    }
+    logStream.write(`\n[启动失败] ${err.stack || err.message}\n`);
+    onEvent({ type: 'exit', code: -1, error: err.message, versionId, logFile });
+    running.delete(versionId);
+  });
+  child.on('close', (code, signal) => {
+    const stopped = Boolean(child.spruceStopping);
+    logStream.write(`\n[进程结束] code=${code} signal=${signal}${stopped ? ' stopped-by-launcher' : ''}\n`);
+    logStream.end();
+    onEvent({ type: 'exit', code: stopped ? 0 : (code === null ? -1 : code), signal, stopped, versionId, logFile });
+    running.delete(versionId);
+  });
+
+  return { pid: child.pid, logFile, pidMapKey: versionId, java: javaInfo };
+}
+
+function stop(versionId) {
+  const child = running.get(versionId);
+  if (!child) return false;
+  child.spruceStopping = true;
+  try {
+    if (process.platform === 'win32') {
+      const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+      killer.on('error', () => { try { child.kill(); } catch { /* ignore */ } });
+    } else {
+      child.kill('SIGTERM');
+    }
+    return true;
+  } catch {
+    try { child.kill(); } catch { /* ignore */ }
+    return true;
+  }
+}
+
+function isRunning(versionId) {
+  return running.has(versionId);
+}
+
+function runningIds() {
+  return [...running.keys()];
+}
+
+function stopAll() {
+  for (const id of runningIds()) stop(id);
+}
+
+module.exports = { launch, stop, isRunning, runningIds, stopAll, buildClasspath, flattenArguments, replaceAll };

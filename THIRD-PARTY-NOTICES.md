@@ -1,0 +1,182 @@
+# 第三方许可与素材声明 · Third-Party Notices
+
+适用版本：云杉启动器（Spruce Launcher）BETA1.7
+
+本启动器自身源代码以 **GNU GPL-3.0-only** 授权，完整许可证见仓库根目录 [LICENSE](LICENSE)。
+以下列出随程序分发或由程序调用的第三方组件、工具与品牌素材及其许可归属。安装程序会在安装目录附带本声明的纯文本版 `THIRD-PARTY-NOTICES.txt`。
+
+---
+
+## 一、随程序分发的第三方组件
+
+### 1. Electron 44.9.0
+- 许可：MIT License
+- 版权：Copyright (c) Electron contributors；Copyright (c) 2013-2020 GitHub Inc.
+- 项目：https://www.electronjs.org/
+- 分发形式：Electron 运行时随 `runtime\` 分发；其 MIT 许可证见 `runtime/LICENSE`，Chromium / V8 / FFmpeg / Skia 等下层组件的许可汇总见 `runtime/LICENSES.chromium.html`（随包附带）。
+
+### 2. adm-zip 0.5.16
+- 许可：MIT License
+- 版权：Copyright (c) 2012 Another-D-Mention Software and other contributors
+- 项目：https://github.com/adm-zip/adm-zip
+- 分发形式：位于 `resources/app/node_modules/adm-zip/`，其许可证见同目录 `LICENSE`（随包附带）。
+
+### 3. Go 标准库
+- 许可：BSD 3-Clause License
+- 版权：Copyright (c) 2009 The Go Authors. All rights reserved.
+- 项目：https://go.dev/LICENSE
+- 分发形式：仅用于编译 `tools/launcher-sfx` 自解压启动壳（`Spruce Launcher BETA1.7.exe`），静态链接进二进制；不单独附带源文件。
+
+---
+
+## 二、安装程序与构建工具
+
+### 4. Inno Setup 5.6.1 (Unicode)
+- 许可：Inno Setup License（Jordan Russell，自定义免费许可，非 GPL / 非 OSI 认证开源协议；允许用于商业与再分发）
+- 版权：Copyright (C) 1997-2018 Jordan Russell. All rights reserved. Portions Copyright (C) 2000-2018 Martijn Laan. All rights reserved.
+- 项目：https://www.jrsoftware.org/isinfo.php
+- 分发形式：安装程序由 Inno Setup Compiler 生成，setup 存根二进制内含其版权信息；完整许可文本附于本文件第五节。
+
+### 5. rcedit（仅构建期使用）
+- 许可：MIT License
+- 用途：构建安装包时替换 `SpruceLauncher.exe` 的图标资源，不随成品分发。
+
+---
+
+## 三、运行时下载、不随安装包分发的组件
+
+| 组件 | 许可 | 说明 |
+|---|---|---|
+| authlib-injector | AGPL-3.0 | 用户使用外置登录时由程序从官方渠道下载，不随安装包打包；https://authlib-injector.yushi.moe/ |
+| Fabric / Quilt profile 与依赖 | 各自官方许可（Fabric 为 Apache-2.0，Quilt 以项目声明为准） | 从官方 meta 获取并下载，不随本程序打包 |
+| Forge / NeoForge 官方安装器 | 各自官方许可（Forge 安装器含 LGPL-2.1 等组件，NeoForge 以项目声明为准） | 安装对应加载器时从官方服务器下载并执行，其随附组件的许可文件由安装器自身携带 |
+| OptiFine 官方安装包 | 闭源免费软件（OptiFine 自有许可，不允许再分发） | 仅在用户选择安装 OptiFine 时由程序从 BMCLAPI 镜像下载到用户数据目录，并以本项目自研的无头入口（`tools/SpruceOptiFineInstaller.java` 编译为 `optifine-headless.jar`）调用其官方安装器为原版客户端打补丁；不随安装包分发 |
+| LiteLoader 官方核心与依赖 | 闭源（未声明开源许可，版权归原作者 Mumfrey 所有） | 仅在用户选择安装 LiteLoader 时由程序从官方 / BMCLAPI 镜像下载官方核心 jar 与 Maven 依赖到用户游戏目录；不随本程序打包或再分发 |
+| Cleanroom 官方安装器 | CleanroomMC License Version 1.0（visible-source / source-available；非 OSI 开源许可，禁止未经书面许可公开再分发） | 仅在用户选择安装 Cleanroom 时由程序从官方 GitHub Releases 下载官方安装器到用户数据目录，并以无头子命令（`client -d <游戏目录> --version <版本> --no-gui -y`）运行它完成安装；不随本程序打包或分发任何 Cleanroom 文件，不反编译、不修改其代码 |
+| Java 运行时 | 各自官方许可 | 使用系统已安装 Java，或由程序从 Mojang / Adoptium 官方渠道下载对应 JRE |
+
+---
+
+## 四、商标与素材归属
+
+以下名称与标志属于各自权利人，本项目仅用于标识兼容性与功能说明，不主张版权或商标权，且未对标志做修改：
+
+- **Minecraft** 及 Mojang Studios / Microsoft 相关名称与素材，版权与商标归 Mojang Studios / Microsoft 所有。本项目为第三方启动器，与官方无隶属或合作关系。
+- **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 的名称与相关标识（`src/renderer/assets/loaders/` 中的加载器图标仅用于标识兼容性，其中 OptiFine / LiteLoader / Cleanroom 图标为本项目按统一风格自绘的占位标识，不代表官方标志），版权与商标归各自项目或作者所有；本项目不主张任何权利，亦未对官方标志作修改。
+
+### 本项目原创素材（版权归作者 FunnyBoxCute）
+- 安装向导右侧松树林与太阳大图（`tools/installer/wizard-right.bmp`，由作者使用 Python 按 Win2K 风格原创生成的 `Win2K-松树林与太阳.png` 裁切缩放而来）。
+- 应用与安装程序图标（`src/renderer/assets/icon.png`、`build/icon.*`、`tools/installer/setup-icon.ico`），按设计稿同色系重绘。
+- 界面视觉设计依据作者的设计稿 `启动器.pptx` 实现（对应关系见 `docs/PPT-MAPPING.md`）。
+
+---
+
+## 五、第三方许可证全文
+
+### MIT License（适用于 Electron 与 adm-zip，各自版权行见第一节）
+
+> Permission is hereby granted, free of charge, to any person obtaining
+> a copy of this software and associated documentation files (the
+> "Software"), to deal in the Software without restriction, including
+> without limitation the rights to use, copy, modify, merge, publish,
+> distribute, sublicense, and/or sell copies of the Software, and to
+> permit persons to whom the Software is furnished to do so, subject to
+> the following conditions:
+>
+> The above copyright notice and this permission notice shall be
+> included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+> EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+> MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+> LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+> OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+> WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+### BSD 3-Clause License（适用于 Go 标准库）
+
+> Copyright (c) 2009 The Go Authors. All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions are
+> met:
+>
+>    * Redistributions of source code must retain the above copyright
+> notice, this list of conditions and the following disclaimer.
+>    * Redistributions in binary form must reproduce the above
+> copyright notice, this list of conditions and the following disclaimer
+> in the documentation and/or other materials provided with the
+> distribution.
+>    * Neither the name of Google Inc. nor the names of its
+> contributors may be used to endorse or promote products derived from
+> this software without specific prior written permission.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+> "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+> LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+> A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+> OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+> SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+> LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+> DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+> THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+> (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+> OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+### Inno Setup License（原文）
+
+> Inno Setup License
+> ==================
+>
+> Except where otherwise noted, all of the documentation and software included
+> in the Inno Setup package is copyrighted by Jordan Russell.
+>
+> Copyright (C) 1997-2018 Jordan Russell. All rights reserved.
+> Portions Copyright (C) 2000-2018 Martijn Laan. All rights reserved.
+>
+> This software is provided "as-is," without any express or implied warranty.
+> In no event shall the author be held liable for any damages arising from the
+> use of this software.
+>
+> Permission is granted to anyone to use this software for any purpose,
+> including commercial applications, and to alter and redistribute it,
+> provided that the following conditions are met:
+>
+> 1. All redistributions of source code files must retain all copyright
+>    notices that are currently in place, and this list of conditions without
+>    modification.
+>
+> 2. All redistributions in binary form must retain all occurrences of the
+>    above copyright notice and web site addresses that are currently in
+>    place (for example, in the About boxes).
+>
+> 3. The origin of this software must not be misrepresented; you must not
+>    claim that you wrote the original software. If you use this software to
+>    distribute a product, an acknowledgment in the product documentation
+>    would be appreciated but is not required.
+>
+> 4. Modified versions in source or binary form must be plainly marked as
+>    such, and must not be misrepresented as being the original software.
+>
+>
+> Jordan Russell
+> jr-2010 AT jrsoftware.org
+> http://www.jrsoftware.org/
+
+---
+
+## 六、许可合规自查结论（BETA1.7）
+
+| 检查项 | 结论 |
+|---|---|
+| 启动器自身源代码 | GNU GPL-3.0-only；每个发布包同时附带完整源码包（`spruce-launcher-BETA1.7/`）与 `LICENSE`，符合 GPL 系列许可要求 |
+| 随包分发的第三方二进制 / 代码 | Electron（MIT）、adm-zip（MIT）、Go 标准库构建的轻量启动入口（BSD-3-Clause）、Inno Setup 生成的安装程序存根（其许可允许再分发）；未打包任何 GPL / AGPL / LGPL 第三方代码 |
+| 构建工具 | Inno Setup 5.6.1（免费许可）、rcedit（MIT）等仅在构建期使用，不随成品分发 |
+| 运行时下载的第三方组件 | authlib-injector（AGPL-3.0）、Fabric / Quilt / Forge / NeoForge / OptiFine / LiteLoader / Cleanroom 的安装器、核心文件与依赖，均仅在用户主动安装或使用时下载到本机，不随安装包分发 |
+| 闭源 / 受限加载器处理 | OptiFine、LiteLoader 为闭源作品，Cleanroom 采用 CleanroomMC License Version 1.0（visible-source，非开源）；本项目仅下载并使用其官方或授权的镜像文件与官方安装器，不打包、不再分发其文件，不修改其代码；界面与声明中均已注明来源与归属 |
+| 新增加载器（LiteLoader / Cleanroom）接入方式 | LiteLoader：版本列表取自 BMCLAPI 接口（回退官方 `versions.json`），核心与依赖从官方 / BMCLAPI 镜像下载，再由本程序按公开格式写入版本 JSON 与启动参数；Cleanroom：版本列表取自官方 GitHub Releases API（回退官方下载页），本项目仅下载官方安装器并以无头子命令（`client -d <游戏目录> --version <版本> --no-gui -y`）调用其完成安装，不在本程序中内嵌、打包或分发其任何文件，不反编译、不修改其代码 |
+| 品牌与素材 | 界面视觉、应用图标与安装向导配图均为作者原创或按设计稿重绘；Minecraft 及各加载器名称仅用于兼容性说明，与官方无隶属或合作关系 |
+| 结论 | BETA1.7 未发现违反开源许可证或版权许可的功能实现；若未来需要将闭源加载器文件（OptiFine / LiteLoader 等）直接打包进发布物，须另行取得权利人许可 |
+
+如对以上声明或本程序使用的第三方组件有异议，请通过官网 https://fuhua0209.top 或原作者 GitHub 联系。

@@ -1,0 +1,12 @@
+﻿云杉启动器（Spruce Launcher）
+
+原作者 GitHub：FunnyBoxCute
+https://github.com/FunnyBoxCute
+唯一官网：https://fuhua0209.top
+
+开源协议：GNU GPL-3.0
+
+本程序为第三方 Minecraft 启动器，与 Mojang Studios、Microsoft 及 Minecraft 官方无任何隶属或合作关系。
+除上述渠道外，任何其他「官网」、群组、下载站或个人发布的安装包均与作者无关。
+
+单击“下一步”继续。

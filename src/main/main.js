@@ -1,0 +1,1127 @@
+'use strict';
+
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, screen, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { pathToFileURL } = require('url');
+
+const P = require('./lib/paths');
+const S = require('./lib/store');
+
+// 重型模块按需加载，减少启动时的主进程内存与 require 耗时
+const LIB_FILES = { J: 'java', M: 'mojang', Mem: 'memory', I: 'install', U: 'upgrade', L: 'launch', A: 'auth', MS: 'msauth', Modrinth: 'modrinth', Bedrock: 'bedrock', News: 'news', VH: 'versionhub', ET: 'terracotta', Th: 'theme' };
+const lib = (name) => require('./lib/' + (LIB_FILES[name] || name));
+
+const startedAt = Date.now();
+
+// 启动器不需要 3D 渲染，关闭硬件加速可以显著减少 GPU 进程与显存占用
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('renderer-process-limit', '1');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=192');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-domain-reliability');
+app.commandLine.appendSwitch('no-pings');
+app.commandLine.appendSwitch('in-process-gpu');
+app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2');
+app.commandLine.appendSwitch('disable-extensions');
+app.commandLine.appendSwitch('disable-breakpad');
+app.commandLine.appendSwitch('disable-crash-reporter');
+app.commandLine.appendSwitch('disable-sync');
+app.commandLine.appendSwitch('disable-default-apps');
+app.commandLine.appendSwitch('disable-features', 'MediaRouter,OptimizationHints,CalculateNativeWinOcclusion,Translate,BackForwardCache');
+
+// 兼容旧版自解压器传入的 SPRUCE_PORTABLE_DIR；直接便携模式下自动取 EXE 所在目录
+const PORTABLE_DIR = process.env.SPRUCE_PORTABLE_DIR || P.portableBase();
+if (PORTABLE_DIR) {
+  try {
+    const userData = path.join(PORTABLE_DIR, '.spruce', 'electron');
+    fs.mkdirSync(userData, { recursive: true });
+    app.setPath('userData', userData);
+  } catch { /* ignore */ }
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+}
+
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'spruce-asset',
+  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+}]);
+
+let win = null;
+let quitting = false;
+// 深色模式（白字）时窗口 / 任务栏使用深色专用应用图标，由渲染层在深浅切换时同步
+let windowIconDark = false;
+
+// 同步自定义标题栏名称与图标到窗口标题 / 任务栏图标（渲染层 Logo 由 applyBrand 同步）
+function applyWindowBrand(cfg) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    const c = cfg || S.getConfig();
+    const t = String(c.brandTitle || '').trim();
+    win.setTitle(t || `云杉启动器 ${app.getVersion()}`);
+    const defaultIcon = path.join(__dirname, `../renderer/assets/${windowIconDark ? 'icon-dark.png' : 'icon-app.png'}`);
+    let iconPath = defaultIcon;
+    const raw = String(c.brandIcon || '');
+    if (raw.startsWith('spruce-asset://')) {
+      try {
+        const u = new URL(raw);
+        const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+        if (u.hostname === 'cache' && rel.startsWith('brand/brand-icon.')) {
+          const base = path.resolve(P.cacheDir());
+          const cand = path.resolve(base, rel);
+          if (cand.startsWith(base + path.sep) && fs.existsSync(cand)) iconPath = cand;
+        }
+      } catch { /* ignore */ }
+    }
+    const img = nativeImage.createFromPath(iconPath);
+    if (!img.isEmpty()) win.setIcon(img);
+  } catch { /* ignore */ }
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+    win.webContents.send(channel, payload);
+  }
+}
+
+function defaultWindowSize() {
+  const area = screen.getPrimaryDisplay().workAreaSize;
+  // 默认窗口按原比例（约 1.554:1）缩小，小屏幕自动等比适配
+  const RATIO = 1120 / 720;
+  let height = Math.min(592, area.height - 60);
+  let width = Math.round(height * RATIO);
+  if (width > area.width - 80) {
+    width = area.width - 80;
+    height = Math.round(width / RATIO);
+  }
+  return { width, height };
+}
+
+// 主题声明的窗口外形：square 方角（默认）/ rounded 圆角（用窗口形状裁剪四角，不改变窗口不透明与缩放能力）
+let windowShape = { corners: 'square', radius: 0 };
+
+function applyWindowShape() {
+  if (!win || win.isDestroyed()) return;
+  try {
+    const r0 = Math.max(0, Math.min(28, Math.round(Number(windowShape.radius) || 0)));
+    if (windowShape.corners !== 'rounded' || !r0) {
+      win.setShape([]);
+      return;
+    }
+    const [w, h] = win.getContentSize();
+    if (w < 8 || h < 8) return;
+    const r = Math.min(r0, Math.floor(Math.min(w, h) / 2));
+    const inset = (i) => {
+      const dy = r - (i + 0.5);
+      return Math.max(0, Math.ceil(r - Math.sqrt(Math.max(0, r * r - dy * dy))));
+    };
+    const rects = [];
+    for (let i = 0; i < r; i++) {
+      const dx = inset(i);
+      const width = w - dx * 2;
+      if (width <= 0) continue;
+      rects.push({ x: dx, y: i, width, height: 1 });
+      rects.push({ x: dx, y: h - 1 - i, width, height: 1 });
+    }
+    if (h - 2 * r > 0) rects.push({ x: 0, y: r, width: w, height: h - 2 * r });
+    win.setShape(rects);
+  } catch { /* 平台不支持窗口形状时保持方角 */ }
+}
+
+function createWindow() {
+  const area = screen.getPrimaryDisplay().workAreaSize;
+  const def = defaultWindowSize();
+  let width = def.width;
+  let height = def.height;
+  // 上次调整过的窗口大小永久保留（重启后仍生效），超出当前屏幕时收回
+  const savedSize = S.getConfig().windowSize;
+  if (savedSize && Number(savedSize.width) >= 720 && Number(savedSize.height) >= 464) {
+    width = Math.max(720, Math.min(area.width, Math.round(Number(savedSize.width))));
+    height = Math.max(464, Math.min(area.height, Math.round(Number(savedSize.height))));
+  }
+
+  win = new BrowserWindow({
+    width,
+    height,
+    minWidth: 720,
+    minHeight: 464,
+    center: true,
+    frame: false,
+    maximizable: false,
+    // 窗口背景保持不透明；主题声明圆角时通过窗口形状裁剪，界面通透仍由页面样式实现
+    backgroundColor: '#ced0b8',
+    show: false,
+    autoHideMenuBar: true,
+    title: `云杉启动器 ${app.getVersion()}`,
+    icon: path.join(__dirname, '../renderer/assets/icon-app.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false,
+      webgl: false,
+      backgroundThrottling: true,
+      v8CacheOptions: 'code',
+      enableWebSQL: false,
+      devTools: process.argv.includes('--dev'),
+    },
+  });
+
+  win.webContents.session.setSpellCheckerEnabled(false);
+  win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  applyWindowBrand(S.getConfig());
+  win.once('ready-to-show', () => {
+    applyWindowBrand(S.getConfig());
+    win.show();
+    console.log(`[STARTUP] window ready in ${Date.now() - startedAt} ms`);
+  });
+
+  if (process.argv.includes('--metrics')) {
+    setTimeout(() => {
+      try {
+        const metrics = app.getAppMetrics().map((m) => `${m.type}${m.serviceName ? ':' + m.serviceName : ''}:${Math.round((m.memory && m.memory.workingSetSize || 0) / 1024)}MB`);
+        console.log(`[METRICS] ${metrics.join(' ')} | main rss ${Math.round(process.memoryUsage().rss / 1048576)}MB`);
+      } catch (err) { console.error('[METRICS] failed', err); }
+      app.quit();
+    }, 8000);
+  }
+
+  const shotArg = process.argv.find((a) => a.startsWith('--shot='));
+  if (process.argv.includes('--screenshot') || shotArg) {
+    win.webContents.on('console-message', (_event, level, message) => {
+      if (level >= 2) console.log('[renderer]', message);
+    });
+    win.webContents.on('did-fail-load', (_e, code, desc) => console.error('DID_FAIL_LOAD', code, desc));
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        try {
+          const shot = shotArg ? shotArg.slice('--shot='.length) : 'home';
+          const scripts = {
+            home: '',
+            downloads: "App.navigate('downloads',{tab:'versions'})",
+            loaders: "App.navigate('downloads',{tab:'loaders'})",
+            loaders_dbg: "try { var orig = App.navigate; App.navigate = function(p,o){ console.error('NAVCALL ' + p + ' :: ' + ((new Error()).stack||'').split('\\n').slice(1,4).join(' | ')); return orig.call(App,p,o); }; App.navigate('downloads',{tab:'loaders'}); console.error('LDBG ok'); } catch(e) { console.error('LDBG err ' + e.message); } 0",
+            mods: "App.navigate('downloads',{tab:'mods'})",
+            bedrock: "App.navigate('downloads',{tab:'bedrock'})",
+            settings: "App.navigate('settings')",
+            appearance: "App.navigate('settings'); setTimeout(()=>{const el=document.querySelector('.page-stack'); if(el) el.scrollTop=95;}, 1100)",
+            appearance_bg: "App.navigate('settings'); setTimeout(()=>{const el=document.querySelector('.page-stack'); if(el) el.scrollTop=780;}, 1000)",
+            reset_scale: "App.navigate('settings'); setTimeout(()=>{const el=document.querySelector('.page-stack'); if(el) el.scrollTop=780;}, 900); setTimeout(()=>{const b=document.querySelector('[data-act=\"reset-ui-scale\"]'); if(b) b.click(); console.error('RS_DBG clicked=' + Boolean(b));}, 1800); 0",
+            selects: "App.navigate('settings'); setTimeout(()=>{const el=document.querySelector('.page-stack'); if(el) el.scrollTop=560;}, 900); setTimeout(()=>{const b=document.querySelector('.setting-row .cselect-btn'); if(b) b.click();}, 1800)",
+            worlds: "App.navigate('worlds')",
+            contact: "App.navigate('contact')",
+            multiplayer: "App.navigate('multiplayer')",
+            account: "App.openAccountModal('microsoft')",
+            account_authlib: "App.openAccountModal('authlib')",
+            account_code: "App.openAccountModal('microsoft'); setTimeout(()=>{const b=document.querySelector('[data-aact=\"ms-start\"]'); if(b) b.click();}, 500)",
+            skin: "App.openSkinModal('skin')",
+            cape: "App.openSkinModal('cape')",
+            menu: "document.querySelector('#accountChip').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:150,clientY:90}))",
+            toast: "window.Components.toast({type:'success',title:'测试通知',text:'通知右侧现在有 X 可以单独关闭。',duration:0}); window.Components.toast({type:'info',title:'第二条通知',text:'所有通知都带关闭按钮。',duration:0}); 0",
+            versionmenu: "document.querySelector('#versionBtn').click(); 0",
+            versionhub: "App.openVersionHub(''); 0",
+            version_settings: "setTimeout(()=>App.openVersionSettings('26.1.2',{}), 300); 0",
+            install_screen: "App.navigate('downloads',{tab:'loaders'}); setTimeout(()=>{App.installUI.begin('loader',{title:'正在安装 Fabric 0.20.1',sub:'为 Minecraft 26.4.1 安装模组加载器'}); App.installUI.progress({stage:'libraries',percent:55,message:'下载依赖库'});}, 600); 0",
+            install_api: "App.navigate('downloads',{tab:'loaders'}); setTimeout(()=>{App.installUI.begin('loader',{title:'正在安装 Fabric 0.20.1',sub:'为 Minecraft 26.4.1 安装模组加载器'}); App.installUI.progress({stage:'libraries',percent:55,message:'下载依赖库'});}, 600); setTimeout(()=>App.installUI.modProgress({title:'Fabric API',phase:'download',received:420000,total:900000}), 1300); 0",
+            install_dock: "App.navigate('downloads',{tab:'loaders'}); setTimeout(()=>{App.installUI.begin('loader',{title:'正在安装 Fabric 0.20.1',sub:'为 Minecraft 26.4.1 安装模组加载器'}); App.installUI.progress({stage:'libraries',percent:55,message:'下载依赖库'});}, 600); setTimeout(()=>{App.state.installDocked = true; App.installUI.hide();}, 1300); 0",
+            install_done: "App.navigate('downloads',{tab:'loaders'}); setTimeout(()=>{App.installUI.begin('loader',{title:'正在安装 Fabric 0.20.1',sub:'为 Minecraft 26.4.1 安装模组加载器'}); App.installUI.progress({stage:'libraries',percent:55,message:'下载依赖库'});}, 600); setTimeout(()=>App.installUI.done({text:'已自动选择该版本，并装好 Fabric API（fabric-api-0.92.2+1.20.1.jar）。', launchId:'26.1.2'}), 1300); 0",
+            sidebar_resize: "App.openVersionHub(''); setTimeout(()=>{const r=document.querySelector('#sidebarResizer'); const s=document.querySelector('#sidebar'); const rect=r.getBoundingClientRect(); const x=rect.left+rect.width/2, y=rect.top+rect.height/2; const sw0=s.getBoundingClientRect().width; r.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:x,clientY:y,button:0,pointerId:1})); r.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:x+140,clientY:y,pointerId:1})); r.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:x+140,clientY:y,pointerId:1})); console.error('RESIZE_DBG x=' + x + ' rw=' + rect.width + ' startW=' + sw0 + ' after=' + s.getBoundingClientRect().width + ' dpr=' + window.devicePixelRatio + ' iw=' + window.innerWidth);}, 2200); 0",
+            titlebar_resize: "setTimeout(()=>{const r=document.querySelector('#titlebarResizer'); const b=document.querySelector('#titlebar'); const rect=r.getBoundingClientRect(); const x=rect.left+rect.width/2, y=rect.top+rect.height/2; r.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:x,clientY:y,button:0,pointerId:1})); r.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:x,clientY:y+26,pointerId:1})); r.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:x,clientY:y+26,pointerId:1})); console.error('TBD_DBG h=' + b.getBoundingClientRect().height);}, 500); 0",
+          };
+          if (scripts[shot]) {
+            await win.webContents.executeJavaScript(scripts[shot]);
+            await new Promise((r) => setTimeout(r, ['loaders', 'account_code', 'cape', 'mods'].includes(shot) ? 6500 : 3200));
+          }
+          const img = await win.webContents.capturePage();
+          fs.writeFileSync(path.join(process.cwd(), `screenshot-${shot}.png`), img.toPNG());
+          console.log('SCREENSHOT_SAVED', shot, img.getSize());
+        } catch (err) {
+          console.error('SCREENSHOT_FAILED', err);
+        }
+        app.quit();
+      }, 6500);
+    });
+  }
+  win.on('closed', () => { win = null; });
+
+  // 窗口尺寸变化后防抖写入配置，永久保留
+  let sizeSaveTimer = null;
+  let shapeTimer = null;
+  win.on('resize', () => {
+    if (windowShape.corners === 'rounded' && windowShape.radius) {
+      clearTimeout(shapeTimer);
+      shapeTimer = setTimeout(applyWindowShape, 40);
+    }
+    clearTimeout(sizeSaveTimer);
+    sizeSaveTimer = setTimeout(() => {
+      if (!win || win.isDestroyed() || win.isMinimized() || win.isMaximized() || win.isFullScreen()) return;
+      const [w, h] = win.getSize();
+      if (w < 720 || h < 464) return;
+      const def = defaultWindowSize();
+      if (Math.abs(w - def.width) <= 2 && Math.abs(h - def.height) <= 2) {
+        if (S.getConfig().windowSize) {
+          try { S.setConfig({ windowSize: null }); } catch { /* ignore */ }
+        }
+        return;
+      }
+      const prev = S.getConfig().windowSize;
+      if (prev && prev.width === w && prev.height === h) return;
+      try { S.setConfig({ windowSize: { width: w, height: h } }); } catch { /* ignore */ }
+    }, 320);
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    const current = win.webContents.getURL();
+    if (url !== current) e.preventDefault();
+  });
+  if (process.argv.includes('--dev')) win.webContents.openDevTools({ mode: 'detach' });
+}
+
+// ---------- 统一错误包装 ----------
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    try {
+      return await fn(event, ...args);
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      const e = new Error(msg);
+      if (err && err.code) e.code = err.code;
+      throw e;
+    }
+  });
+}
+
+function activeAccount() {
+  const state = S.loadAccounts();
+  return state.accounts.find((a) => a.id === state.activeId) || null;
+}
+
+function accountsPayload() {
+  const state = S.loadAccounts();
+  return {
+    accounts: state.accounts.map(S.publicAccount),
+    activeId: state.activeId,
+    active: S.publicAccount(activeAccount()),
+  };
+}
+
+function registerIpc() {
+  // 窗口
+  ipcMain.on('win:minimize', () => win && win.minimize());
+  ipcMain.on('win:close', () => win && win.close());
+
+  handle('app:info', async () => {
+    const cfg = S.getConfig();
+    return {
+      name: '云杉启动器',
+      version: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      dataRoot: P.dataRoot(),
+      gameDir: cfg.gameDir,
+      versionsDir: P.versionsDir(cfg.gameDir),
+      logsDir: P.logsDir(),
+    };
+  });
+
+  // 设置
+  handle('settings:get', async () => S.getConfig());
+  // 内存动态调优：按物理内存、当前可用内存与实例模组数实时给出推荐分配
+  handle('system:memory-tune', async (_e, opts = {}) => {
+    const cfg = S.getConfig();
+    return lib('Mem').tuneMemory({
+      gameDir: String((opts && opts.gameDir) || cfg.gameDir || ''),
+      versionId: String((opts && opts.versionId) || '').trim().slice(0, 200),
+    });
+  });
+  handle('settings:set', async (_e, patch) => {
+    const clean = { ...(patch || {}) };
+    if (clean.cornerRadius !== undefined) {
+      clean.cornerRadius = Math.max(0, Math.min(16, Math.round(Number(clean.cornerRadius) || 0)));
+    }
+    if (clean.bgColor !== undefined) {
+      const m = /^#?([0-9a-fA-F]{6})$/.exec(String(clean.bgColor || '').trim());
+      clean.bgColor = m ? `#${m[1].toLowerCase()}` : '#ced0b8';
+    }
+    if (clean.bgOpacity !== undefined) {
+      const n = Number(clean.bgOpacity);
+      clean.bgOpacity = Number.isFinite(n) ? Math.max(25, Math.min(85, Math.round(n))) : 58;
+    }
+    if (clean.acrylicEnabled !== undefined) {
+      clean.acrylicEnabled = Boolean(clean.acrylicEnabled);
+    }
+    if (clean.memoryAuto !== undefined) clean.memoryAuto = Boolean(clean.memoryAuto);
+    if (clean.downloadSource !== undefined && !['official', 'bmclapi', 'smart'].includes(clean.downloadSource)) {
+      clean.downloadSource = 'official';
+    }
+    if (clean.memoryMb !== undefined) {
+      const n = Number(clean.memoryMb);
+      clean.memoryMb = Number.isFinite(n) && n > 0 ? Math.max(512, Math.min(65536, Math.round(n))) : 2048;
+    }
+    if (clean.transparencyMode !== undefined && !['opaque', 'default', 'acrylic'].includes(clean.transparencyMode)) {
+      clean.transparencyMode = 'default';
+    }
+    if (clean.versionIsolation !== undefined) clean.versionIsolation = Boolean(clean.versionIsolation);
+    if (clean.onboarded !== undefined) clean.onboarded = Boolean(clean.onboarded);
+    if (clean.bgImage !== undefined) {
+      const v = String(clean.bgImage || '').trim();
+      clean.bgImage = /^(?:spruce-asset:[/][/]cache[/]bg[/][A-Za-z0-9._-]+([?]v=[0-9]+)?|builtin:geometry|builtin:aurora)$/.test(v) ? v.slice(0, 300) : '';
+    }
+    if (clean.bgImageName !== undefined) {
+      clean.bgImageName = String(clean.bgImageName || '').slice(0, 120);
+    }
+    if (clean.defaultEdition !== undefined && !['java', 'bedrock'].includes(clean.defaultEdition)) {
+      clean.defaultEdition = 'java';
+    }
+    if (clean.servers !== undefined) {
+      const list = Array.isArray(clean.servers) ? clean.servers : [];
+      clean.servers = list.slice(0, 50).map((s) => ({
+        name: String((s && s.name) || '').trim().slice(0, 40) || '未命名服务器',
+        address: String((s && s.address) || '').trim().slice(0, 253),
+        port: Math.max(1, Math.min(65535, Math.round(Number(s && s.port) || 25565))),
+      })).filter((s) => s.address);
+    }
+    if (clean.favoriteVersions !== undefined) {
+      const list = Array.isArray(clean.favoriteVersions) ? clean.favoriteVersions : [];
+      clean.favoriteVersions = [...new Set(list.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 200);
+    }
+    if (clean.versionMeta !== undefined) {
+      const src = clean.versionMeta && typeof clean.versionMeta === 'object' && !Array.isArray(clean.versionMeta) ? clean.versionMeta : {};
+      const out = {};
+      for (const [rawKey, rawVal] of Object.entries(src).slice(0, 200)) {
+        const key = String(rawKey || '').trim();
+        if (!key || !rawVal || typeof rawVal !== 'object') continue;
+        const item = {};
+        if (rawVal.alias !== undefined) item.alias = String(rawVal.alias || '').trim().slice(0, 40);
+        if (rawVal.note !== undefined) item.note = String(rawVal.note || '').trim().slice(0, 200);
+        if (rawVal.javaPath !== undefined) item.javaPath = String(rawVal.javaPath || '').trim().slice(0, 500);
+        if (rawVal.memoryMb !== undefined) {
+          const n = Number(rawVal.memoryMb);
+          item.memoryMb = Number.isFinite(n) && n > 0 ? Math.max(512, Math.min(65536, Math.round(n))) : 0;
+        }
+        if (rawVal.lastLaunched !== undefined) {
+          const n = Number(rawVal.lastLaunched);
+          if (Number.isFinite(n) && n > 0) item.lastLaunched = Math.round(n);
+        }
+        if (rawVal.defaultsApplied !== undefined) item.defaultsApplied = Boolean(rawVal.defaultsApplied);
+        if (Object.keys(item).length) out[key] = item;
+      }
+      clean.versionMeta = out;
+    }
+    if (clean.versionFolders !== undefined) {
+      const list = Array.isArray(clean.versionFolders) ? clean.versionFolders : [];
+      clean.versionFolders = list.slice(0, 20).map((f) => ({
+        path: String((f && f.path) || '').trim(),
+        label: String((f && f.label) || '').trim().slice(0, 60),
+      })).filter((f) => f.path);
+    }
+    if (clean.hasLaunched !== undefined) clean.hasLaunched = Boolean(clean.hasLaunched);
+    if (clean.versionSidebarWidth !== undefined) {
+      const n = Number(clean.versionSidebarWidth);
+      clean.versionSidebarWidth = Number.isFinite(n) && n >= 220 ? Math.min(460, Math.round(n)) : 0;
+    }
+    if (clean.toastDuration !== undefined) {
+      const n = Number(clean.toastDuration);
+      clean.toastDuration = Number.isFinite(n) && n > 0 ? Math.max(500, Math.min(20000, Math.round(n))) : 2000;
+    }
+    if (clean.versionLayout !== undefined && !['list', 'grid'].includes(clean.versionLayout)) {
+      clean.versionLayout = 'list';
+    }
+    if (clean.worldTabStyle !== undefined && !['static', 'marquee'].includes(clean.worldTabStyle)) {
+      clean.worldTabStyle = 'static';
+    }
+    if (clean.textColorMode !== undefined) {
+      const legacy = { off: 'light', black: 'light', white: 'dark' }[clean.textColorMode];
+      const m = legacy || clean.textColorMode;
+      clean.textColorMode = ['light', 'dark', 'system', 'auto'].includes(m) ? m : 'light';
+    }
+    if (clean.worldTabRows !== undefined) {
+      const r = Number(clean.worldTabRows);
+      clean.worldTabRows = Number.isFinite(r) ? Math.max(1, Math.min(10, Math.round(r))) : 2;
+    }
+    if (clean.themeNoticeMode !== undefined && !['default', 'always'].includes(clean.themeNoticeMode)) {
+      clean.themeNoticeMode = 'always';
+    }
+    if (clean.uiAnimations !== undefined) clean.uiAnimations = Boolean(clean.uiAnimations);
+    if (clean.liteMode !== undefined) clean.liteMode = Boolean(clean.liteMode);
+    if (clean.fireworkDanmaku !== undefined) clean.fireworkDanmaku = Boolean(clean.fireworkDanmaku);
+    if (clean.themeId !== undefined) {
+      clean.themeId = /^[a-z0-9_-]{1,40}$/.test(String(clean.themeId || '')) ? String(clean.themeId) : '';
+    }
+    if (clean.windowSize !== undefined) {
+      const ws = clean.windowSize && typeof clean.windowSize === 'object' ? clean.windowSize : null;
+      const w = Math.round(Number(ws && ws.width) || 0);
+      const h = Math.round(Number(ws && ws.height) || 0);
+      clean.windowSize = (w >= 720 && h >= 464) ? { width: Math.min(5000, w), height: Math.min(3000, h) } : null;
+    }
+    if (clean.titlebarHeight !== undefined) {
+      const n = Number(clean.titlebarHeight);
+      clean.titlebarHeight = Number.isFinite(n) && n >= 30 ? Math.min(110, Math.round(n)) : 0;
+    }
+    if (clean.brandTitle !== undefined) {
+      clean.brandTitle = String(clean.brandTitle || '').replace(/[\r\n<>]/g, '').trim().slice(0, 32);
+    }
+    if (clean.brandIcon !== undefined) {
+      const v = String(clean.brandIcon || '').trim();
+      clean.brandIcon = /^spruce-asset:\/\/cache\/brand\/brand-icon\.(png|jpe?g|webp|ico|bmp|gif)(\?v=\d+)?$/i.test(v) ? v : '';
+    }
+    if (clean.brandIconName !== undefined) {
+      clean.brandIconName = String(clean.brandIconName || '').slice(0, 120);
+    }
+    const cfg = S.setConfig(clean);
+    if (clean.brandTitle !== undefined || clean.brandIcon !== undefined) applyWindowBrand(cfg);
+    // 恢复默认大小：清空 windowSize 时把窗口尺寸还原为默认比例
+    if (Object.prototype.hasOwnProperty.call(patch || {}, 'windowSize') && !clean.windowSize) {
+      try {
+        const def = defaultWindowSize();
+        if (win && !win.isDestroyed()) win.setSize(def.width, def.height, true);
+      } catch { /* ignore */ }
+    }
+    P.ensureDir(cfg.gameDir);
+    return cfg;
+  });
+
+  // 深浅色模式切换：即时替换窗口 / 任务栏图标（深色模式使用深色专用图标，浅色恢复默认图标）
+  handle('theme:set-dark-icon', async (_e, dark) => {
+    const next = Boolean(dark);
+    if (next !== windowIconDark) {
+      windowIconDark = next;
+      applyWindowBrand(S.getConfig());
+    }
+    return windowIconDark;
+  });
+
+  // 主题接口：.lanchtheme（zip）主题包导入 / 列出 / 应用 / 删除
+  handle('theme:list', async () => lib('Th').listThemes());
+  handle('theme:active', async () => lib('Th').activeTheme());
+  handle('theme:apply', async (_e, id) => lib('Th').applyTheme(id));
+  handle('theme:import', async () => lib('Th').importTheme());
+  handle('theme:remove', async (_e, id) => lib('Th').removeTheme(id));
+  handle('theme:open-folder', async () => lib('Th').openThemeFolder());
+  handle('theme:window-shape', async (_e, opts = {}) => {
+    const payload = opts && typeof opts === 'object' ? opts : {};
+    windowShape = {
+      corners: payload.corners === 'rounded' ? 'rounded' : 'square',
+      radius: Math.max(0, Math.min(28, Math.round(Number(payload.radius) || 0))),
+    };
+    const bg = String(payload.bgColor || '');
+    if (/^#[0-9a-fA-F]{6}$/.test(bg) && win && !win.isDestroyed()) {
+      try { win.setBackgroundColor(bg); } catch { /* ignore */ }
+    }
+    applyWindowShape();
+    return { ...windowShape };
+  });
+
+  // 自定义标题栏图标：复制到 .spruce/cache/brand，同时刷新窗口/任务栏图标
+  handle('settings:pick-brand-icon', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择标题栏图标',
+      properties: ['openFile'],
+      filters: [
+        { name: '图标 / 图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico', 'bmp', 'gif'] },
+      ],
+    });
+    if (r.canceled || !r.filePaths.length) return { canceled: true };
+    const src = r.filePaths[0];
+    const ext = path.extname(src).toLowerCase();
+    if (!['.png', '.jpg', '.jpeg', '.webp', '.ico', '.bmp', '.gif'].includes(ext)) {
+      return { canceled: false, error: '支持 PNG / JPG / WebP / ICO / BMP / GIF 图标' };
+    }
+    try {
+      const dir = path.join(P.cacheDir(), 'brand');
+      P.ensureDir(dir);
+      for (const f of fs.readdirSync(dir)) {
+        if (f.startsWith('brand-icon.')) { try { fs.unlinkSync(path.join(dir, f)); } catch { /* ignore */ } }
+      }
+      fs.copyFileSync(src, path.join(dir, `brand-icon${ext}`));
+      return {
+        canceled: false,
+        fileName: path.basename(src),
+        url: `spruce-asset://cache/brand/brand-icon${ext}?v=${Date.now()}`,
+      };
+    } catch (err) {
+      return { canceled: false, error: err.message || '复制图标失败' };
+    }
+  });
+
+  // 选择自定义背景（静态图 / GIF·动图 / 视频）：复制到 .spruce/cache/bg，由 spruce-asset 协议提供给渲染层
+  // 计算背景图片平均亮度（0~1，供文字自动黑/白判断；视频返回 null 由渲染层采样视频帧）
+  handle('settings:bg-luminance', async (_e, url) => {
+    try {
+      const raw = String(url || '').trim();
+      let fp = null;
+      if (raw === 'builtin:aurora') {
+        fp = path.resolve(__dirname, '../renderer/assets/bg-aurora-thumb.jpg');
+      } else if (raw.startsWith('spruce-asset://')) {
+        const u = new URL(raw);
+        if (u.hostname !== 'cache') return null;
+        const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+        if (!/\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(rel)) return null;
+        const base = path.resolve(P.cacheDir());
+        const cand = path.resolve(base, rel);
+        if (cand !== base && !cand.startsWith(base + path.sep)) return null;
+        fp = cand;
+      } else {
+        return null;
+      }
+      if (!fp || !fs.existsSync(fp)) return null;
+      let img = nativeImage.createFromPath(fp);
+      if (img.isEmpty()) return null;
+      img = img.resize({ width: 32, height: 32 });
+      const bmp = img.getBitmap(); // BGRA
+      let sum = 0;
+      const n = bmp.length / 4;
+      for (let i = 0; i < bmp.length; i += 4) {
+        sum += (0.299 * bmp[i + 2] + 0.587 * bmp[i + 1] + 0.114 * bmp[i]) / 255;
+      }
+      return n ? sum / n : null;
+    } catch {
+      return null;
+    }
+  });
+
+  handle('settings:pick-bg-image', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择背景图片或视频',
+      properties: ['openFile'],
+      filters: [
+        { name: '全部背景媒体', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'apng', 'avif', 'mp4', 'webm', 'ogv', 'mov'] },
+        { name: '图片 / 动图', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'apng', 'avif'] },
+        { name: '视频', extensions: ['mp4', 'webm', 'ogv', 'mov'] },
+      ],
+    });
+    if (r.canceled || !r.filePaths.length) return { canceled: true };
+    const src = r.filePaths[0];
+    const ext = path.extname(src).toLowerCase();
+    const allowed = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.apng', '.avif', '.mp4', '.webm', '.ogv', '.mov'];
+    if (!allowed.includes(ext)) {
+      return { canceled: false, error: '支持 PNG / JPG / WebP / GIF / APNG 等图片动图，以及 MP4 / WebM 视频' };
+    }
+    try {
+      const dir = path.join(P.cacheDir(), 'bg');
+      P.ensureDir(dir);
+      for (const f of fs.readdirSync(dir)) {
+        try { fs.unlinkSync(path.join(dir, f)); } catch { /* ignore */ }
+      }
+      fs.copyFileSync(src, path.join(dir, `background${ext}`));
+      return {
+        canceled: false,
+        fileName: path.basename(src),
+        url: `spruce-asset://cache/bg/background${ext}?v=${Date.now()}`,
+      };
+    } catch (err) {
+      return { canceled: false, error: err.message || '复制背景图片失败' };
+    }
+  });
+
+  // 目录/文件选择
+  handle('dialog:directory', async (_e, defaultPath) => {
+    const r = await dialog.showOpenDialog(win, {
+      properties: ['openDirectory', 'createDirectory'],
+      defaultPath: defaultPath || S.getConfig().gameDir,
+    });
+    return r.canceled ? '' : r.filePaths[0];
+  });
+  handle('dialog:skin', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      properties: ['openFile'],
+      filters: [{ name: 'PNG 皮肤', extensions: ['png'] }],
+    });
+    if (r.canceled) return null;
+    return lib('A').readSkinFile(r.filePaths[0]);
+  });
+  handle('dialog:file', async (_e, opts = {}) => {
+    const r = await dialog.showOpenDialog(win, {
+      properties: ['openFile'],
+      defaultPath: opts.defaultPath,
+      filters: opts.filters || [{ name: '可执行文件', extensions: process.platform === 'win32' ? ['exe'] : ['*'] }],
+    });
+    return r.canceled ? '' : r.filePaths[0];
+  });
+
+  // Java
+  handle('java:list', async (_e, force) => lib('J').detect(Boolean(force)));
+  handle('java:download', async (_e, major) => lib('J').downloadJava(major, {
+    onProgress: (p) => send('java:progress', { major, ...p }),
+  }));
+  handle('java:version', async (_e, javaPath) => lib('J').execVersion(javaPath));
+
+  // 版本
+  handle('versions:manifest', async (_e, opts = {}) => {
+    const manifest = await lib('M').getManifest({ force: Boolean(opts.force) });
+    const installed = await lib('M').enrichGameVersions(lib('M').listInstalled(), manifest);
+    const byGame = new Map();
+    for (const v of installed) {
+      if (!byGame.has(v.gameVersion)) byGame.set(v.gameVersion, []);
+      byGame.get(v.gameVersion).push(v);
+    }
+    return {
+      latest: manifest.latest,
+      versions: manifest.versions.map((v) => ({
+        ...v,
+        installed: byGame.has(v.id),
+        installedLoaders: [...new Set((byGame.get(v.id) || []).map((x) => x.loader).filter((x) => x !== 'vanilla'))],
+      })),
+      installed,
+    };
+  });
+  // 首屏快速路径：只读本地清单缓存，绝不联网（网络刷新交给后台 versions:manifest）
+  handle('versions:installed', async () => {
+    const M = lib('M');
+    const installed = M.listInstalled();
+    try {
+      const manifest = M.getCachedManifest();
+      return await M.enrichGameVersions(installed, manifest, { offline: true });
+    } catch { return installed; }
+  });
+  handle('install:cancel', async () => {
+    lib('cancel').cancel();
+    return true;
+  });
+  handle('versions:install', async (_e, versionId) => lib('cancel').task(async () => {
+    const taskId = `${versionId}-${Date.now()}`;
+    const result = await lib('I').installVersion(versionId, {
+      onProgress: (p) => send('install:progress', { taskId, versionId, ...p }),
+    });
+    S.setConfig({ selectedVersion: versionId, lastLaunchVersion: versionId });
+    return { ...result, taskId };
+  }));
+  handle('versions:delete', async (_e, versionId) => {
+    if (lib('L').isRunning(versionId)) throw new Error('该版本正在运行，无法删除');
+    const cfg = S.getConfig();
+    const meta = { ...(cfg.versionMeta || {}) };
+    const hadMeta = Object.prototype.hasOwnProperty.call(meta, versionId);
+    delete meta[versionId];
+    const fav = (cfg.favoriteVersions || []).filter((x) => x !== versionId);
+    const result = lib('M').deleteVersion(versionId);
+    if (hadMeta || fav.length !== (cfg.favoriteVersions || []).length) {
+      S.setConfig({ versionMeta: meta, favoriteVersions: fav });
+    }
+    return result;
+  });
+  handle('versions:open-folder', async (_e, versionId) => {
+    const dir = P.versionDir(S.getConfig().gameDir, versionId);
+    P.ensureDir(dir);
+    return shell.openPath(dir);
+  });
+  handle('versions:verify', async (_e, versionId) => lib('I').verifyVersion(versionId));
+  // 版本升级 / 重装 / 组件管理
+  handle('versions:upgrade-plan', async (_e, payload) => lib('U').plan(payload || {}));
+  handle('versions:upgrade', async (_e, payload) => lib('cancel').task(async () => {
+    const taskId = `upgrade-${Date.now()}`;
+    const data = payload || {};
+    const result = await lib('U').upgrade(data, {
+      onProgress: (p) => send('install:progress', {
+        taskId,
+        versionId: data.mode === 'reinstall' ? data.versionId : (data.targetGameVersion || ''),
+        loader: 'upgrade',
+        ...p,
+      }),
+    });
+    S.setConfig({ selectedVersion: result.newId, lastLaunchVersion: result.newId });
+    return { ...result, taskId };
+  }));
+  handle('versions:components', async (_e, versionId) => lib('U').components(versionId));
+  handle('versions:install-fabric-api', async (_e, versionId) => lib('cancel').task(async () => {
+    return lib('U').installFabricApi(versionId, {
+      onProgress: (p) => send('mod:progress', { versionId, loader: 'fabric', ...(p || {}) }),
+    });
+  }));
+  handle('versions:remove-fabric-api', async (_e, versionId) => lib('U').removeFabricApi(versionId));
+
+  // 版本大菜单：版本文件夹与整合包导入
+  handle('versions:folders', async () => lib('VH').listFolders());
+  handle('versions:add-folder', async (_e, { dirPath, create } = {}) => {
+    const target = String(dirPath || '').trim();
+    if (!target) throw new Error('没有选择文件夹');
+    return lib('VH').addFolder(target, { create: Boolean(create) });
+  });
+  handle('versions:remove-folder', async (_e, dirPath) => lib('VH').removeFolder(dirPath));
+  handle('versions:import-pack', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '导入整合包',
+      properties: ['openFile'],
+      filters: [
+        { name: '整合包（.mrpack / .zip）', extensions: ['mrpack', 'zip'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    });
+    if (r.canceled || !r.filePaths.length) return { canceled: true };
+    const file = r.filePaths[0];
+    return lib('cancel').task(async () => {
+      const taskId = `pack-${Date.now()}`;
+      const name = path.basename(file);
+      send('install:progress', { taskId, versionId: `整合包 ${name}`, loader: 'pack', stage: 'pack', percent: 0, message: '正在读取整合包…' });
+      const result = await lib('VH').importPack(file, {
+        onProgress: (p) => send('install:progress', { taskId, versionId: `整合包 ${name}`, loader: 'pack', ...p }),
+      });
+      return { canceled: false, ...result };
+    });
+  });
+
+  // 加载器
+  handle('loaders:versions', async (_e, { gameVersion, loader }) => lib('I').fetchLoaderVersions(gameVersion, loader));
+  handle('loaders:install', async (_e, { gameVersion, loader, loaderVersion }) => lib('cancel').task(async () => {
+    const taskId = `${loader}-${gameVersion}-${Date.now()}`;
+    const result = await lib('I').installLoader(gameVersion, loader, loaderVersion, {
+      onProgress: (p) => send('install:progress', { taskId, versionId: `${loader} ${loaderVersion}`, loader, gameVersion, ...p }),
+    });
+    S.setConfig({ selectedVersion: result.id, lastLaunchVersion: result.id });
+    return { ...result, taskId };
+  }));
+
+  // 账号
+  handle('auth:accounts', async () => accountsPayload());
+  // 后台修复旧版第三方头像链接（如 crafatar 500），完成后推送事件刷新界面
+  setTimeout(() => {
+    lib('A').repairStoredAvatars().then((changed) => {
+      if (changed) send('auth:event', { type: 'avatars-updated' });
+    }).catch(() => { /* 头像修复失败不影响启动 */ });
+  }, 1500);
+  handle('auth:microsoft-start', async () => lib('A').startMicrosoftLogin((ev) => send('auth:event', ev)));
+  handle('auth:microsoft-cancel', async () => lib('A').cancelMicrosoftLogin());
+  handle('auth:microsoft-browser', async () => lib('MS').startMicrosoftBrowserLogin(win, (ev) => send('auth:event', ev)));
+  handle('auth:microsoft-browser-cancel', async () => lib('MS').cancelMicrosoftBrowserLogin());
+  handle('auth:authlib', async (_e, { server, username, password }) => {
+    const acc = await lib('A').authlibLogin(server, username, password);
+    send('auth:event', { type: 'done', account: acc });
+    return accountsPayload();
+  });
+  handle('auth:offline', async (_e, name) => {
+    const acc = lib('A').createOfflineAccount(name);
+    send('auth:event', { type: 'done', account: acc });
+    return accountsPayload();
+  });
+  handle('auth:set-active', async (_e, id) => {
+    S.setActiveAccount(id);
+    return accountsPayload();
+  });
+  handle('auth:remove', async (_e, id) => {
+    S.removeAccount(id);
+    return accountsPayload();
+  });
+  handle('auth:refresh', async (_e, id) => {
+    const state = S.loadAccounts();
+    const acc = state.accounts.find((a) => a.id === id);
+    if (!acc) throw new Error('账号不存在');
+    let updated;
+    if (acc.type === 'microsoft') updated = await lib('A').refreshMicrosoft(acc);
+    else if (acc.type === 'authlib') updated = await lib('A').refreshAuthlib(acc);
+    else return accountsPayload();
+    S.setActiveAccount(updated.id);
+    return accountsPayload();
+  });
+
+  // 皮肤 / 披风
+  handle('auth:skin-upload', async (_e, { filePath, variant } = {}) => {
+    const acc = activeAccount();
+    if (!acc) throw new Error('请先登录账号');
+    await lib('A').uploadSkin(acc, filePath, variant || 'classic');
+    return accountsPayload();
+  });
+  handle('auth:skin-reset', async () => {
+    const acc = activeAccount();
+    if (!acc) throw new Error('请先登录账号');
+    await lib('A').resetSkin(acc);
+    return accountsPayload();
+  });
+  handle('auth:capes', async () => {
+    const acc = activeAccount();
+    if (!acc) throw new Error('请先登录账号');
+    return lib('A').getCapes(acc);
+  });
+  handle('auth:cape-set', async (_e, capeId) => {
+    const acc = activeAccount();
+    if (!acc) throw new Error('请先登录账号');
+    return lib('A').setCape(acc, capeId || null);
+  });
+
+  // 新闻
+  handle('news:get', async (_e, force) => lib('News').getNews({ force: Boolean(force) }));
+
+  // 陶瓦联机（Terracotta）：直接下载到启动器目录、一键启动与房间控制
+  handle('terracotta:status', async () => lib('ET').status());
+  handle('terracotta:download', async () => lib('ET').download((p) => send('terracotta:progress', p)));
+  handle('terracotta:start', async () => lib('ET').start());
+  handle('terracotta:stop', async () => lib('ET').stop());
+  handle('terracotta:api', async (_e, action, params) => lib('ET').api(String(action || ''), params || {}));
+
+  // Modrinth
+  handle('modrinth:search', async (_e, opts) => lib('Modrinth').search(opts || {}));
+  handle('modrinth:project', async (_e, projectId) => lib('Modrinth').getProject(projectId));
+  handle('modrinth:versions', async (_e, projectId, opts) => lib('Modrinth').getVersions(projectId, opts || {}));
+  handle('modrinth:install', async (_e, { projectId, versionId, gameVersion, loader, withDependencies, projectType, worldDir, selectedVersion }) => lib('cancel').task(async () => {
+    const result = await lib('Modrinth').install(projectId, versionId, {
+      gameVersion, loader, withDependencies, projectType, worldDir, selectedVersion,
+      onProgress: (p) => send('mod:progress', { projectId, ...p }),
+    });
+    return result;
+  }));
+  handle('modrinth:installed', async () => lib('Modrinth').listInstalledMods());
+  handle('modrinth:delete', async (_e, filename) => lib('Modrinth').deleteMod(filename));
+
+  // CurseForge（官方 API Key 或公共镜像，已接入搜索 / 详情 / 安装）
+  handle('curseforge:status', async () => lib('CurseForge').status());
+  handle('curseforge:search', async (_e, opts) => lib('CurseForge').search(opts || {}));
+  handle('curseforge:project', async (_e, projectId) => lib('CurseForge').getProject(projectId));
+  handle('curseforge:versions', async (_e, projectId, opts) => lib('CurseForge').getVersions(projectId, opts || {}));
+  handle('curseforge:install', async (_e, payload) => {
+    const { projectId, versionId, gameVersion, loader, withDependencies } = payload || {};
+    return lib('cancel').task(async () => {
+      const result = await lib('CurseForge').install(projectId, versionId, {
+        gameVersion, loader, withDependencies,
+        onProgress: (p) => send('mod:progress', p),
+      });
+      return result;
+    });
+  });
+
+  // 基岩版
+  handle('bedrock:detect', async () => lib('Bedrock').detect());
+  handle('bedrock:latest', async () => lib('Bedrock').latest());
+  handle('bedrock:open-folder', async (_e, p) => shell.openPath(p || ''));
+  handle('bedrock:import-content', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '导入基岩版模组 / 地图',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Minecraft 基岩版内容', extensions: ['mcpack', 'mcaddon', 'mcworld', 'mctemplate'] }],
+    });
+    if (r.canceled || !r.filePaths.length) return { canceled: true, opened: [], failed: [] };
+    const opened = [];
+    const failed = [];
+    for (const file of r.filePaths) {
+      try {
+        const errMsg = await shell.openPath(file);
+        if (errMsg) failed.push({ file: path.basename(file), error: errMsg });
+        else opened.push(path.basename(file));
+      } catch (err) {
+        failed.push({ file: path.basename(file), error: err.message });
+      }
+    }
+    return { canceled: false, opened, failed };
+  });
+  handle('bedrock:launch', async () => {
+    const info = await lib('Bedrock').detect();
+    return lib('Bedrock').launch(info);
+  });
+  handle('bedrock:download', async () => {
+    const file = await lib('Bedrock').downloadInstaller((p) => send('bedrock:progress', p));
+    return { path: file };
+  });
+  handle('bedrock:run-installer', async () => {
+    const file = lib('Bedrock').installerPath();
+    return lib('Bedrock').runInstaller(file);
+  });
+  handle('bedrock:versions', async (_e, opts = {}) => lib('Bedrock').listVersions({ force: Boolean(opts && opts.force) }));
+  handle('bedrock:download-version', async (_e, payload = {}) => lib('cancel').task(async () => {
+    return lib('Bedrock').downloadVersion({
+      version: payload.version,
+      arch: payload.arch,
+      mirror: payload.mirror,
+      onProgress: (p) => send('bedrock:version-progress', p),
+    });
+  }));
+
+  // 启动
+  handle('game:launch', async (_e, { versionId, memoryMb, javaPath, server } = {}) => {
+    if (!versionId) throw new Error('请选择要启动的版本');
+    if (lib('L').isRunning(versionId)) throw new Error('该版本已在运行');
+    let account = activeAccount();
+    if (!account) {
+      const e = new Error('请先登录账号（微软正版、Authlib 或离线）');
+      e.code = 'NO_ACCOUNT';
+      throw e;
+    }
+    account = await lib('A').ensureReady(account, (p) => send('game:event', { type: 'log', text: `${p.message || ''}\n` }));
+    const result = await lib('L').launch(versionId, account, { memoryMb, javaPath, server }, (ev) => send('game:event', ev));
+    // 游戏成功启动：记录最近使用时间，并解锁内置「简约几何」背景
+    const cfg = S.getConfig();
+    const meta = { ...(cfg.versionMeta || {}) };
+    meta[versionId] = { ...(meta[versionId] || {}), lastLaunched: Date.now() };
+    S.setConfig({ hasLaunched: true, versionMeta: meta });
+    return { ...result, account: S.publicAccount(account) };
+  });
+  handle('game:stop', async (_e, versionId) => lib('L').stop(versionId));
+  handle('game:running', async () => [...new Set([])]);
+
+  // 世界（按版本分组；开启版本隔离时每个版本读取 versions/<id>/saves）
+  function readWorldsIn(dir) {
+    if (!dir || !fs.existsSync(dir)) return [];
+    const out = [];
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const full = path.join(dir, e.name);
+      const level = path.join(full, 'level.dat');
+      if (!fs.existsSync(level)) continue;
+      let mtime = 0;
+      let size = 0;
+      try {
+        mtime = fs.statSync(level).mtimeMs;
+        size = fs.statSync(level).size;
+      } catch { /* ignore */ }
+      const icon = path.join(full, 'icon.png');
+      let iconUrl = '';
+      try {
+        if (fs.existsSync(icon)) {
+          iconUrl = 'data:image/png;base64,' + fs.readFileSync(icon).toString('base64');
+        }
+      } catch { iconUrl = ''; }
+      out.push({
+        name: e.name,
+        folder: e.name,
+        path: full,
+        mtime,
+        size,
+        icon: iconUrl,
+      });
+    }
+    out.sort((a, b) => b.mtime - a.mtime);
+    return out;
+  }
+
+  handle('worlds:list', async () => {
+    const cfg = S.getConfig();
+    const rootSaves = path.join(cfg.gameDir, 'saves');
+    const groups = [];
+    if (cfg.versionIsolation) {
+      let installed = [];
+      try { installed = lib('M').listInstalled().filter((v) => v.installed); } catch { installed = []; }
+      for (const v of installed) {
+        const dir = path.join(cfg.gameDir, 'versions', v.id, 'saves');
+        groups.push({ id: v.id, label: v.id, dir, worlds: readWorldsIn(dir).map((w) => ({ ...w, versionId: v.id, versionLabel: v.id })) });
+      }
+      const shared = readWorldsIn(rootSaves).map((w) => ({ ...w, versionId: '__shared__', versionLabel: '共享目录' }));
+      if (shared.length || !groups.length) {
+        groups.push({ id: '__shared__', label: '共享目录', dir: rootSaves, worlds: shared });
+      }
+    } else {
+      const shared = readWorldsIn(rootSaves).map((w) => ({ ...w, versionId: '__shared__', versionLabel: '共享目录' }));
+      groups.push({ id: '__shared__', label: '共享目录', dir: rootSaves, worlds: shared });
+    }
+    const worlds = groups.flatMap((g) => g.worlds).sort((a, b) => b.mtime - a.mtime);
+    return { dir: rootSaves, worlds, versions: groups };
+  });
+  handle('worlds:open', async (_e, p) => shell.openPath(p));
+  handle('worlds:delete', async (_e, p) => {
+    const cfg = S.getConfig();
+    const target = path.resolve(String(p || ''));
+    const allowed = [path.resolve(path.join(cfg.gameDir, 'saves'))];
+    try {
+      for (const v of lib('M').listInstalled()) {
+        allowed.push(path.resolve(path.join(cfg.gameDir, 'versions', v.id, 'saves')));
+      }
+    } catch { /* ignore */ }
+    const ok = allowed.some((root) => target.startsWith(root + path.sep));
+    if (!ok) throw new Error('非法路径');
+    fs.rmSync(target, { recursive: true, force: true });
+    return true;
+  });
+
+  // 系统
+  handle('shell:external', async (_e, url) => {
+    if (!/^https?:/i.test(url)) throw new Error('仅允许打开 http/https 链接');
+    try { await shell.openExternal(url); return true; } catch { return false; }
+  });
+  handle('shell:open', async (_e, p) => shell.openPath(p));
+  handle('logs:open', async () => {
+    P.ensureDir(P.logsDir());
+    return shell.openPath(P.logsDir());
+  });
+  handle('game-dir:open', async () => shell.openPath(S.getConfig().gameDir));
+}
+
+app.whenReady().then(() => {
+  if (!gotLock) return;
+  P.ensureBaseDirs();
+  app.setAppUserModelId('com.spruce.launcher');
+
+  protocol.handle('spruce-asset', async (request) => {
+    try {
+      const u = new URL(request.url);
+      const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+      const base = path.resolve(u.hostname === 'theme' ? P.themesDir() : P.cacheDir());
+      const file = path.resolve(base, rel);
+      if (file !== base && !file.startsWith(base + path.sep)) return new Response('Forbidden', { status: 403 });
+      const stat = fs.statSync(file);
+      if (!stat.isFile()) return new Response('Not Found', { status: 404 });
+      const ext = path.extname(file).toLowerCase();
+      const mime = {
+        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+        '.gif': 'image/gif', '.bmp': 'image/bmp', '.avif': 'image/avif', '.svg': 'image/svg+xml',
+        '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg',
+        '.ogg': 'audio/ogg', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg',
+        '.json': 'application/json; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+      }[ext] || 'application/octet-stream';
+      const size = stat.size;
+      const outHeaders = new Headers({
+        'Content-Type': mime,
+        'Accept-Ranges': 'bytes',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-cache',
+      });
+      const { Readable } = require('stream');
+      const range = request.headers.get('range');
+      const m = range && /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
+      if (m && (m[1] !== '' || m[2] !== '')) {
+        let start = m[1] === '' ? Math.max(0, size - parseInt(m[2], 10)) : parseInt(m[1], 10);
+        let end = m[1] !== '' && m[2] !== '' ? Math.min(size - 1, parseInt(m[2], 10)) : size - 1;
+        if (start >= size || start < 0 || end < start) {
+          outHeaders.set('Content-Range', `bytes */${size}`);
+          return new Response(null, { status: 416, headers: outHeaders });
+        }
+        outHeaders.set('Content-Range', `bytes ${start}-${end}/${size}`);
+        outHeaders.set('Content-Length', String(end - start + 1));
+        const nodeStream = fs.createReadStream(file, { start, end });
+        return new Response(Readable.toWeb(nodeStream), { status: 206, headers: outHeaders });
+      }
+      outHeaders.set('Content-Length', String(size));
+      if (request.method === 'HEAD') return new Response(null, { status: 200, headers: outHeaders });
+      return new Response(Readable.toWeb(fs.createReadStream(file)), { status: 200, headers: outHeaders });
+    } catch {
+      return new Response('Not Found', { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
+  });
+
+  registerIpc();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => {
+  quitting = true;
+  // 关闭启动器时不再强制结束正在启动/运行的游戏，避免误以为启动失败
+});
+
+process.on('uncaughtException', (err) => {
+  try {
+    fs.appendFileSync(path.join(P.ensureDir(P.logsDir()), 'app-errors.log'), `\n[${new Date().toISOString()}] ${err.stack || err}\n`);
+  } catch { /* ignore */ }
+});
+process.on('unhandledRejection', (err) => {
+  try {
+    fs.appendFileSync(path.join(P.ensureDir(P.logsDir()), 'app-errors.log'), `\n[${new Date().toISOString()}] Unhandled: ${err && (err.stack || err)}\n`);
+  } catch { /* ignore */ }
+});

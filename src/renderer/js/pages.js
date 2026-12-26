@@ -1,0 +1,1395 @@
+'use strict';
+
+(function () {
+  const P = {};
+  const esc = (v) => window.U.esc(v);
+  const attr = (v) => window.U.attr(v);
+  const icon = (n, s = 18, w = 1.7) => window.Icons.svg(n, s, w);
+
+  const LOADERS = [
+    { key: 'fabric', name: 'Fabric', icon: 'assets/loaders/fabric.png', desc: '轻量、更新快，适合大多数现代模组' },
+    { key: 'forge', name: 'Forge', icon: 'assets/loaders/forge.png', desc: '老牌模组加载器，兼容大量经典整合包' },
+    { key: 'neoforge', name: 'NeoForge', icon: 'assets/loaders/neoforge.png', desc: 'Forge 社区分支，面向新版模组生态' },
+    { key: 'quilt', name: 'Quilt', icon: 'assets/loaders/quilt.svg', desc: 'Fabric 衍生加载器，兼容部分 Fabric 模组' },
+    { key: 'optifine', name: 'OptiFine', icon: 'assets/loaders/optifine.svg', desc: '高清修复与光影支持，为原版客户端打补丁' },
+    { key: 'liteloader', name: 'LiteLoader', icon: 'assets/loaders/liteloader.svg', desc: '轻量级老版本模组加载器，支持 1.5.2 – 1.12.2' },
+    { key: 'cleanroom', name: 'Cleanroom', icon: 'assets/loaders/cleanroom.svg', desc: 'Forge 1.12.2 的现代化分支，运行于 Java 25' },
+  ];
+
+  P.LOADERS = LOADERS;
+
+  P.home = function (app) {
+    const s = app.state;
+    const news = s.news[s.newsIndex] || {
+      title: '正在获取 Minecraft 新闻…',
+      text: '连接 Minecraft 内容服务后，这里会显示 Java 版最新动态。',
+      date: '',
+      category: 'Minecraft: Java Edition',
+      image: 'assets/news-wilderness.png',
+      link: 'https://www.minecraft.net/',
+    };
+    const dots = s.news.length > 1
+      ? s.news.map((n, i) => `<button class="news-dot ${i === s.newsIndex ? 'active' : ''}" data-act="news-dot" data-index="${i}" aria-label="新闻 ${i + 1}"></button>`).join('')
+      : '';
+
+    return `<section class="page home">
+      <div class="home-topline">
+        <span class="section-label">新闻</span>
+        <div class="news-dots">${dots}</div>
+      </div>
+      <article class="news-card" id="newsCard">
+        <div class="news-media" style="background-image:url('${attr(news.image)}')">
+          <h2 class="news-title">${esc(news.title)}</h2>
+          <div class="news-meta">
+            <span>${esc(news.category || 'Minecraft: Java Edition')}</span>
+            <span class="dot"></span>
+            <span>${esc(window.U.formatDate(news.date))}</span>
+          </div>
+        </div>
+        <div class="news-body"><p>${esc(news.text || '暂无正文。')}</p></div>
+        <div class="news-footer">
+          <span>${news.fallback ? '本地精选 · 26.3 更新' : '来自 Minecraft 官方新闻源'}</span>
+          <button class="news-read" data-act="news-read">
+            阅读全文
+          </button>
+        </div>
+      </article>
+
+      <div class="home-shortcuts">
+        <button class="quick-card" data-act="goto" data-page="worlds">
+          <span class="quick-copy">
+            <span class="quick-title">世界管理</span>
+            <span class="quick-sub">${s.worldCount == null ? '查看本地存档' : `本地共 ${s.worldCount} 个存档`}</span>
+          </span>
+        </button>
+        <button class="quick-card" data-act="goto" data-page="downloads" data-tab="mods">
+          <span class="quick-copy">
+            <span class="quick-title">模组下载</span>
+            <span class="quick-sub">Modrinth 实时搜索与安装</span>
+          </span>
+        </button>
+        <button class="quick-card" data-act="goto" data-page="downloads" data-tab="bedrock">
+          <span class="quick-copy">
+            <span class="quick-title">基岩版</span>
+            <span class="quick-sub">${s.bedrock && s.bedrock.installed ? `已检测到 ${s.bedrock.version || '基岩版'}` : '检测本机基岩版'}</span>
+          </span>
+        </button>
+      </div>
+    </section>`;
+  };
+
+  P.downloads = function (app) {
+    const tab = app.state.downloadTab || 'versions';
+    const tabs = [
+      ['versions', '游戏版本'],
+      ['mods', '模组'],
+      ['bedrock', '基岩版'],
+    ];
+    return `<section class="page downloads">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">下载</h1>
+          <p class="page-sub">Java 原版（含快照 / 预发布 / 远古版本）、Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom、Modrinth / CurseForge 模组与基岩版。</p>
+        </div>
+        <div class="page-head-actions">
+          <button class="btn btn-ghost btn-sm" data-act="open-game-dir">打开目录</button>
+        </div>
+      </div>
+      <div class="segmented" id="downloadTabs" style="margin-bottom:14px">
+        ${tabs.map(([key, label]) => `<button data-act="dl-tab" data-tab="${key}" class="${tab === key ? 'active' : ''}">${label}</button>`).join('')}
+      </div>
+      <div id="dlPanel">${P.downloadPanel(app)}</div>
+    </section>`;
+  };
+
+  P.downloadPanel = function (app) {
+    const tab = app.state.downloadTab || 'versions';
+    if (tab === 'versions') return P.versionPanel(app);
+    if (tab === 'loaders') return P.loaderPanel(app);
+    if (tab === 'mods') return P.modPanel(app);
+    return P.bedrockPanel(app);
+  };
+
+  // ---------------- 版本 ----------------
+
+  P.versionPanel = function (app) {
+    const s = app.state;
+    if (s.versionFilter === 'installed') s.versionFilter = 'release';
+    return `
+      <div class="toolbar">
+        <div class="search-box">
+          <input class="input" id="versionSearch" placeholder="搜索版本号，例如 26.3、1.20.1" value="${attr(s.versionQuery || '')}">
+        </div>
+        <div class="chips" id="versionFilter">
+          ${[['all', '全部'], ['release', '正式版'], ['snapshot', '快照 / 预发布'], ['old', '远古版本']].map(([k, label]) => `<button class="chip ${s.versionFilter === k ? 'active' : ''}" data-act="version-filter" data-filter="${k}">${label}</button>`).join('')}
+        </div>
+        <button class="btn btn-ghost btn-sm" data-act="versions-refresh">刷新</button>
+      </div>
+
+      <div id="versionListWrap">${P.versionListWrap(app)}</div>
+    `;
+  };
+
+  P.versionListWrap = function (app) {
+    const s = app.state;
+    const rows = app.filteredVersions();
+    const shown = rows.slice(0, s.versionLimit || 40);
+    const gridCls = s.settings && s.settings.versionLayout === 'grid' ? ' version-list-grid' : '';
+    return `
+      <div class="section-title">Java 版本 <span class="count">${rows.length}</span></div>
+      <div class="version-list${gridCls}">
+        ${shown.length ? shown.map((v) => P.versionRow(app, v)).join('') : window.Components.empty('search', '没有匹配的版本', '换一个关键词或筛选条件试试。')}
+      </div>
+      ${rows.length > shown.length ? `<div class="list-more"><button class="btn btn-ghost" data-act="versions-more">加载更多（还有 ${rows.length - shown.length} 个）</button></div>` : ''}
+    `;
+  };
+
+  P.versionRow = function (app, v) {
+    const s = app.state;
+    const installing = s.install && s.install.active && s.install.versionId === v.id;
+    return `<div class="version-row">
+      <div class="version-id">${esc(v.id)}</div>
+      <div class="version-tags">
+        <span class="badge ${window.U.typeClass(v.type)}">${esc(window.U.typeName(v.type))}</span>
+        ${v.installed ? window.Components.badge('已安装', 'badge-installed') : ''}
+      </div>
+      <div class="version-date">${esc(window.U.formatDate(v.releaseTime || v.time))}</div>
+      <div class="version-actions">
+        <button class="btn btn-ghost btn-sm" data-act="row-loaders" data-base="${attr(v.id)}" title="为 ${attr(v.id)} 安装 Fabric / Forge / NeoForge / Quilt / OptiFine">模组加载器</button>
+        ${v.installed
+          ? `<button class="btn btn-primary btn-sm" data-act="launch-version" data-id="${attr(v.id)}">启动</button>
+             <button class="btn btn-ghost btn-sm" data-act="open-version-folder" data-id="${attr(v.id)}">打开</button>`
+          : ''}
+        ${v.installed ? `<button class="btn btn-ghost btn-sm" data-act="upgrade-version" data-id="${attr(v.id)}" title="升级、重装或管理组件">升级 / 重装</button>` : ''}
+        <button class="btn ${v.installed ? 'btn-ghost' : 'btn-soft'} btn-sm" data-act="install-version" data-id="${attr(v.id)}" ${installing ? 'disabled' : ''}>${installing ? `安装中 ${s.install.percent || 0}%` : (v.installed ? '重新安装' : '安装')}</button>
+      </div>
+    </div>`;
+  };
+
+  P.installedRow = function (app, v) {
+    return `<div class="version-row">
+      <div class="version-id">${esc(v.id)}</div>
+      <div class="version-tags">
+        ${window.Components.badge(window.U.loaderName(v.loader), v.loader === 'vanilla' ? 'badge-old' : 'badge-loader')}
+        <span class="badge badge-release">${esc(v.gameVersion || '')}</span>
+        ${v.javaMajor ? `<span class="badge badge-old">Java ${v.javaMajor}</span>` : ''}
+      </div>
+      <div class="version-date">${esc(window.U.timeAgo(v.modifiedAt))}</div>
+      <div class="version-actions">
+        <button class="btn btn-ghost btn-sm" data-act="row-loaders" data-base="${attr(v.gameVersion || v.id)}" title="为 ${attr(v.gameVersion || v.id)} 安装 Fabric / Forge / NeoForge / Quilt">模组加载器</button>
+        <button class="btn btn-primary btn-sm" data-act="launch-version" data-id="${attr(v.id)}">启动</button>
+        <button class="btn btn-ghost btn-sm" data-act="open-version-folder" data-id="${attr(v.id)}">打开</button>
+        <button class="btn btn-danger btn-sm" data-act="delete-version" data-id="${attr(v.id)}">删除</button>
+      </div>
+    </div>`;
+  };
+
+  // ---------------- 版本大菜单 ----------------
+
+  function versionHubFiltered(app) {
+    const s = app.state;
+    const vh = s.versionHub || {};
+    const folder = app.versionFolder ? app.versionFolder() : null;
+    const favSet = new Set((s.settings && s.settings.favoriteVersions) || []);
+    const metaOf = (id) => ((s.settings && s.settings.versionMeta) || {})[id] || {};
+    let list = ((folder && folder.versions) || []).slice();
+    const q = String(vh.query || '').trim().toLowerCase();
+    if (q) {
+      list = list.filter((v) => {
+        const meta = metaOf(v.id);
+        return [v.id, v.gameVersion, v.loader, meta.alias, meta.note, window.U.loaderName(v.loader)]
+          .filter(Boolean)
+          .some((x) => String(x).toLowerCase().includes(q));
+      });
+    }
+    if (vh.filter === 'fav') list = list.filter((v) => favSet.has(v.id));
+    const sort = vh.sort || 'recent';
+    const lastUsed = (v) => Number(metaOf(v.id).lastLaunched) || Number(v.modifiedAt) || 0;
+    list.sort((a, b) => {
+      const fa = favSet.has(a.id) ? 1 : 0;
+      const fb = favSet.has(b.id) ? 1 : 0;
+      if (fa !== fb) return fb - fa;
+      if (sort === 'name') return String(a.id).localeCompare(String(b.id), 'zh-CN', { numeric: true });
+      if (sort === 'size') return (Number(b.size) || 0) - (Number(a.size) || 0);
+      return lastUsed(b) - lastUsed(a);
+    });
+    return { list, folder, favSet, metaOf };
+  }
+
+  P.versionHubList = function (app) {
+    const s = app.state;
+    const vh = s.versionHub || {};
+    const { list, folder, favSet, metaOf } = versionHubFiltered(app);
+    const all = (folder && folder.versions) || [];
+    const total = all.length;
+    const favTotal = all.filter((v) => favSet.has(v.id)).length;
+    const external = Boolean(folder && folder.kind !== 'main');
+    if (!total) {
+      const exists = Boolean(folder && folder.exists);
+      return `<div class="panel vh-empty">${window.Components.empty('box', exists ? '这个文件夹里还没有版本' : '文件夹不存在', external ? '可把已有版本文件夹放进这里的 versions 目录，或切换到其他文件夹。' : '去下载一个版本，或导入整合包。')}
+        <div class="vh-empty-actions">
+          <button class="btn btn-primary btn-sm" data-act="goto" data-page="downloads" data-tab="versions">下载新版本</button>
+          <button class="btn btn-ghost btn-sm" data-act="vh-import-pack">导入整合包</button>
+        </div>
+      </div>`;
+    }
+    const rows = list.map((v) => {
+      const meta = metaOf(v.id);
+      const fav = favSet.has(v.id);
+      const selected = !external && v.id === s.selectedVersion;
+      const active = v.id === vh.activeId;
+      const loaderExt = ['quilt', 'optifine', 'liteloader', 'cleanroom'].includes(v.loader) ? 'svg' : 'png';
+      const loaderIcon = v.loader && v.loader !== 'vanilla' ? `assets/loaders/${v.loader}.${loaderExt}` : '';
+      const iconHtml = v.icon
+        ? `<img src="${attr(v.icon)}" alt="">`
+        : loaderIcon
+          ? `<img src="${attr(loaderIcon)}" alt="" onerror="this.style.display='none'">`
+          : `<span class="vh-icon-fallback" data-icon="box" data-icon-size="20"></span>`;
+      const sub = [
+        window.U.typeName(v.type),
+        v.gameVersion && v.gameVersion !== v.id ? v.gameVersion : v.id,
+        `${window.U.loaderName(v.loader)}${v.loaderVersion ? ` ${v.loaderVersion}` : ''}`,
+        v.javaMajor ? `Java ${v.javaMajor}` : '',
+      ].filter(Boolean);
+      const stats = [];
+      stats.push(v.savesCount ? `${v.savesCount} 个存档` : '无存档');
+      stats.push(v.modsCount ? `${v.modsCount} 个模组` : '无模组');
+      stats.push(window.U.formatBytes(v.size || 0));
+      if (meta.lastLaunched) stats.push(`上次启动 ${window.U.timeAgo(meta.lastLaunched)}`);
+      return `<div class="vh-row ${selected ? 'selected' : ''} ${active ? 'active' : ''} ${fav ? 'is-fav' : ''}" data-act="vh-select" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" title="单击选择${external ? '' : ' · 双击启动'}">
+        <span class="vh-icon">${iconHtml}</span>
+        <div class="vh-main">
+          <div class="vh-name">
+            <span class="vh-title">${esc(meta.alias || v.id)}</span>
+            ${fav ? `<span class="vh-tag vh-tag-fav"><span data-icon="heart" data-icon-size="10"></span>喜欢</span>` : ''}
+            ${selected ? '<span class="vh-tag vh-tag-cur">当前</span>' : ''}
+            ${v.id === s.runningId ? '<span class="vh-tag vh-tag-run">运行中</span>' : ''}
+          </div>
+          <div class="vh-sub">${esc(sub.join(' · '))}</div>
+          <div class="vh-meta">${meta.note ? `<span class="vh-note-text">${esc(meta.note)}</span>· ` : ''}${esc(stats.join(' · '))}</div>
+        </div>
+        <div class="vh-actions">
+          <button type="button" class="vh-act ${fav ? 'active' : ''}" data-act="favorite-version" data-id="${attr(v.id)}" title="${fav ? '取消喜欢' : '喜欢这个版本'}" aria-label="喜欢这个版本"><span data-icon="heart" data-icon-size="16"></span></button>
+          ${external ? '' : `<button type="button" class="vh-act" data-act="upgrade-version" data-id="${attr(v.id)}" title="升级 / 重装" aria-label="升级或重装"><span data-icon="upgrade" data-icon-size="17"></span></button>`}
+          ${external ? '' : `<button type="button" class="vh-act danger" data-act="delete-version" data-id="${attr(v.id)}" title="删除版本" aria-label="删除版本"><span data-icon="trash" data-icon-size="16"></span></button>`}
+          <button type="button" class="vh-act" data-act="version-settings" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" data-root="${attr(folder ? folder.path : '')}" title="版本设置" aria-label="版本设置"><span data-icon="settings" data-icon-size="16"></span></button>
+        </div>
+      </div>`;
+    }).join('');
+    const emptyFilter = !list.length;
+    return `
+      <div class="vh-toolbar vh-toolbar-list">
+        <div class="chips vh-chips">
+          <button class="chip ${vh.filter !== 'fav' ? 'active' : ''}" data-act="vh-filter" data-filter="all">全部 <b>${total}</b></button>
+          <button class="chip ${vh.filter === 'fav' ? 'active' : ''}" data-act="vh-filter" data-filter="fav">喜欢 <b>${favTotal}</b></button>
+        </div>
+        ${external
+          ? `<span class="vh-external-tip"><span data-icon="info" data-icon-size="13"></span>外部文件夹仅浏览，设为游戏目录后可操作</span>`
+          : ''}
+      </div>
+      ${emptyFilter
+        ? `<div class="panel">${window.Components.empty('search', '没有匹配的版本', vh.filter === 'fav' ? '还没有喜欢的版本；点击版本行右侧的心形即可收藏。' : '换一个关键词，或清空搜索重新查看。')}</div>`
+        : `<div class="vh-list">${rows}</div>`}
+    `;
+  };
+
+  P.versionhub = function (app) {
+    const s = app.state;
+    const vh = s.versionHub || {};
+    const folders = vh.folders || [];
+    if (!vh.loaded && !folders.length) {
+      return `<section class="page version-hub">${window.Components.loading('正在读取版本文件夹…')}</section>`;
+    }
+    const folder = app.versionFolder ? app.versionFolder() : null;
+    const sort = vh.sort || 'recent';
+    const external = Boolean(folder && folder.kind !== 'main');
+    return `<section class="page version-hub">
+      <div class="page-head vh-head">
+        <div>
+          <h1 class="page-title">版本选择</h1>
+        </div>
+        <div class="page-head-actions">
+          <button class="btn btn-ghost btn-sm" data-act="vh-refresh">刷新</button>
+          <button class="btn btn-primary btn-sm" data-act="goto" data-page="downloads" data-tab="versions">下载新版本</button>
+        </div>
+      </div>
+      <div class="vh-toolbar vh-toolbar-top">
+        <div class="search-box vh-search">
+          <span class="vh-search-ico" data-icon="search" data-icon-size="15"></span>
+          <input class="input" id="vhSearch" placeholder="搜索版本名称、加载器、游戏版本或备注…" value="${attr(vh.query || '')}">
+        </div>
+        <select class="input vh-sort" id="vhSort" aria-label="排序方式">
+          <option value="recent" ${sort === 'recent' ? 'selected' : ''}>最近使用</option>
+          <option value="name" ${sort === 'name' ? 'selected' : ''}>按名称排序</option>
+          <option value="size" ${sort === 'size' ? 'selected' : ''}>按占用大小</option>
+        </select>
+      </div>
+      ${folder ? `<div class="vh-folderbar ${external ? 'external' : ''}">
+        <div class="vh-folder-copy">
+          <span class="vh-folder-name">${esc(folder.label)}<span class="vh-folder-tag ${external ? 'external' : ''}">${external ? '外部文件夹' : '当前游戏目录'}</span></span>
+          <span class="vh-folder-path" title="${attr(folder.path)}">${esc(folder.path)}</span>
+        </div>
+        <button class="btn btn-ghost btn-sm" data-act="vh-open-folder">打开文件夹</button>
+        ${external ? `<button class="btn btn-soft btn-sm" data-act="vh-set-main" data-path="${attr(folder.path)}">设为游戏目录</button>` : ''}
+        ${folder.removable ? `<button class="btn btn-ghost btn-sm" data-act="vh-remove-folder" data-path="${attr(folder.path)}">移出列表</button>` : ''}
+      </div>` : ''}
+      ${external ? `<div class="vh-note"><span data-icon="info" data-icon-size="14"></span><span>外部文件夹里的版本可以浏览与收藏；点击「设为游戏目录」后即可直接启动、删除和修改设置。</span></div>` : ''}
+      <div id="vhList">${P.versionHubList(app)}</div>
+    </section>`;
+  };
+
+  // ---------------- 加载器 ----------------
+
+  P.loaderPanel = function (app) {
+    const s = app.state;
+    const base = s.baseVersion || '';
+    const releases = app.baseVersionOptions();
+    return `
+      <div class="loader-backbar">
+        <button class="btn btn-ghost btn-sm" data-act="dl-tab" data-tab="versions">← 返回游戏版本</button>
+        <span class="loader-back-title">为 <b>${esc(base || '未选择')}</b> 安装模组加载器 / 优化组件</span>
+      </div>
+      <div class="base-version-bar">
+        <span class="label">基准游戏版本</span>
+        <select class="input" id="baseVersionSelect">
+          ${releases.map((v) => `<option value="${attr(v.id)}" ${v.id === base ? 'selected' : ''}>${esc(v.id)}${v.installed ? '（已安装）' : ''}</option>`).join('')}
+        </select>
+        <span class="muted" style="font-size:9.5px">选择原版版本后，加载器会安装到它之上</span>
+      </div>
+      <div class="loader-grid" id="loaderGrid">
+        ${LOADERS.map((l) => P.loaderCard(app, l)).join('')}
+      </div>
+      <div class="panel" style="margin-top:13px;padding:12px 15px">
+        <div class="status-line" style="margin:0"><span>Forge / NeoForge / OptiFine / Cleanroom 会调用官方安装器（OptiFine 为原版客户端打补丁），首次安装可能需要几十秒到几分钟；Cleanroom 仅支持 1.12.2 并自动准备 Java 25。Fabric / Quilt / LiteLoader 为直接下载并合成配置，速度更快。</span></div>
+      </div>
+    `;
+  };
+
+  P.loaderCard = function (app, l) {
+    const s = app.state;
+    const data = s.loaderVersions[l.key];
+    const choice = s.loaderChoice[l.key];
+    const installing = s.install && s.install.active && s.install.loader === l.key;
+    const loading = s.loaderLoading && s.loaderLoading[l.key];
+    const errMsg = (s.loaderError && s.loaderError[l.key]) || '';
+    let note = '选择版本后安装';
+    if (loading) note = '正在获取版本列表…';
+    else if (errMsg) note = `获取版本列表失败：${errMsg}`;
+    else if (Array.isArray(data)) {
+      if (!data.length) note = `没有适用于 ${s.baseVersion} 的 ${l.name} 版本`;
+      else {
+        const stable = data.find((v) => v.stable);
+        note = `最新 ${data[0].version}${stable ? ` · 稳定版 ${stable.version}` : ' · 暂无稳定版'} · 共 ${data.length} 个`;
+      }
+    }
+    return `<div class="loader-card" data-loader-card="${l.key}">
+      <div class="loader-head">
+        <span class="loader-icon"><img src="${attr(l.icon)}" alt="${attr(l.name)}"></span>
+        <div>
+          <div class="loader-name">${l.name}</div>
+          <p class="loader-desc">${l.desc}</p>
+        </div>
+      </div>
+      <div class="loader-controls">
+        <select class="input" data-loader-select="${l.key}" ${loading || !data || !data.length ? 'disabled' : ''}>
+          ${loading ? '<option>加载中…</option>' : (!data || !data.length) ? '<option>暂无可用版本</option>' : data.map((v) => `<option value="${attr(v.version)}" ${v.version === choice ? 'selected' : ''}>${esc(v.version)}${v.stable ? '' : (v.optifine ? '（预览）' : '（Beta）')}</option>`).join('')}
+        </select>
+        <button class="btn btn-primary btn-sm" data-act="loader-install" data-loader="${l.key}" ${loading || !data || !data.length || installing ? 'disabled' : ''}>${installing ? '安装中' : '安装'}</button>
+      </div>
+      <div class="loader-note ${note.includes('没有') || errMsg ? 'warn' : ''}">${esc(note)}${errMsg ? ` <button type="button" class="btn btn-ghost btn-sm loader-retry" data-act="loader-retry" data-loader="${attr(l.key)}">重试</button>` : ''}</div>
+      ${l.key === 'fabric' ? `<label class="loader-api-opt"><input type="checkbox" id="fabricApiToggle" ${s.fabricApiAuto !== false ? 'checked' : ''}><span>默认同时下载安装 Fabric API（推荐）</span></label>` : ''}
+    </div>`;
+  };
+
+  // ---------------- 模组 ----------------
+
+  const MOD_TYPE_MENUS = [
+    ['mod', '模组'],
+    ['modpack', '整合包'],
+    ['resourcepack', '资源包 / 材质包'],
+    ['shader', '光影'],
+    ['datapack', '数据包'],
+  ];
+  const MOD_SEARCH_PLACEHOLDERS = {
+    mod: '搜索模组，例如 Sodium、JEI',
+    modpack: '搜索整合包，例如 Fabulously Optimized',
+    resourcepack: '搜索资源包 / 材质包，例如 Fresh Animations',
+    shader: '搜索光影，例如 Complementary、BSL',
+    datapack: '搜索数据包，例如 Terralith、VeinMiner',
+  };
+
+  P.modPanel = function (app) {
+    const s = app.state;
+    const provider = s.modProvider || 'modrinth';
+    const isModrinth = provider === 'modrinth';
+    const modType = s.modProjectType || 'mod';
+    const filterLoader = !isModrinth || modType === 'mod' || modType === 'modpack';
+    const f = s.modFilters;
+    const cfg = s.settings || {};
+    const cfReady = Boolean(String(cfg.curseforgeApiKey || '').trim() || String(cfg.curseforgeApiBase || '').trim());
+    const cfShow = cfReady && !s.cfEditing;
+    const showToolbar = isModrinth || (provider === 'curseforge' && cfShow);
+    const typeMenu = isModrinth ? `
+        <div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap">
+          <div class="segmented" id="modTypeSegmented">
+            ${MOD_TYPE_MENUS.map(([k, n]) => `<button data-act="mod-type" data-type="${k}" class="${modType === k ? 'active' : ''}">${n}</button>`).join('')}
+          </div>
+        </div>` : '';
+    const toolbar = `
+        <div class="toolbar">
+          <div class="search-box" style="max-width:280px">
+            <input class="input" id="modSearchInput" placeholder="${attr(isModrinth ? (MOD_SEARCH_PLACEHOLDERS[modType] || MOD_SEARCH_PLACEHOLDERS.mod) : MOD_SEARCH_PLACEHOLDERS.mod)}" value="${attr(f.query || '')}">
+          </div>
+          <select class="input" id="modGameVersionSelect" style="height:38px;font-size:11px">
+            <option value="" ${!f.gameVersion ? 'selected' : ''}>全部游戏版本</option>
+            ${app.modGameVersionOptions().map((v) => `<option value="${attr(v)}" ${v === f.gameVersion ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+          </select>
+          ${filterLoader ? `<select class="input" id="modLoaderSelect" style="height:38px;font-size:11px">
+            <option value="" ${!f.loader ? 'selected' : ''}>全部加载器</option>
+            ${[['fabric', 'Fabric'], ['forge', 'Forge'], ['neoforge', 'NeoForge'], ['quilt', 'Quilt']].map(([k, n]) => `<option value="${k}" ${k === f.loader ? 'selected' : ''}>${n}</option>`).join('')}
+          </select>` : ''}
+          <select class="input" id="modSortSelect" style="height:38px;font-size:11px">
+            ${[['default', '默认排序'], ['relevance', '相关度'], ['downloads', '下载量'], ['follows', '关注数'], ['newest', '最新']].map(([k, n]) => `<option value="${k}" ${k === (f.sort || 'default') ? 'selected' : ''}>${n}</option>`).join('')}
+          </select>
+          <button class="btn btn-primary btn-sm" data-act="mod-search">搜索</button>
+        </div>
+        <div id="modResults">${P.modResults(app)}</div>`;
+    const cfSetup = `
+        <div class="provider-note">
+          <div><b>连接 CurseForge</b><br>填写 CurseForge 官方 API Key（到 console.curseforge.com 免费申请），或填写兼容 CurseForge v1 的公共镜像地址。配置后即可搜索、查看详情并安装 CurseForge 模组。</div>
+        </div>
+        <div class="panel" style="padding:14px 16px">
+          <div style="display:flex;flex-direction:column;gap:9px">
+            <div class="form-field" style="margin:0"><label class="form-label">API Key</label><input class="input" id="cfKeyInput" placeholder="CurseForge API Key" value="${attr(cfg.curseforgeApiKey || '')}"></div>
+            <div class="form-field" style="margin:0"><label class="form-label">API 地址（可选，留空使用官方 api.curseforge.com/v1）</label><input class="input" id="cfBaseInput" placeholder="${attr('https://api.curseforge.com/v1')}" value="${attr(cfg.curseforgeApiBase || '')}"></div>
+            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" data-act="cf-save">保存并启用</button>
+              <button class="btn btn-ghost btn-sm" data-act="open-url" data-url="https://console.curseforge.com/">获取 API Key</button>
+              <span class="muted" style="font-size:10px">仅保存在本机 .spruce/launcher/config.json</span>
+            </div>
+          </div>
+        </div>`;
+    return `
+      <div class="toolbar" style="margin-bottom:10px">
+        <div class="segmented" id="modProvider">
+          <button data-act="mod-provider" data-provider="modrinth" class="${provider === 'modrinth' ? 'active' : ''}">Modrinth</button>
+          <button data-act="mod-provider" data-provider="curseforge" class="${provider === 'curseforge' ? 'active' : ''}">CurseForge</button>
+        </div>
+      </div>
+      ${typeMenu}
+      ${showToolbar ? toolbar : cfSetup}
+      ${provider === 'curseforge' && cfShow ? `
+        <div class="provider-note" style="margin-top:12px">
+          <div>CurseForge 已启用 · ${esc(String(cfg.curseforgeApiBase || '').trim() || 'api.curseforge.com/v1')} · 安装的模组与 Modrinth 共用 mods 文件夹
+            <button class="btn btn-ghost btn-sm" data-act="cf-edit" style="margin-left:8px">修改配置</button>
+          </div>
+        </div>` : ''}
+      ${(showToolbar || !cfShow) && !(isModrinth && modType !== 'mod') ? P.installedMods(app) : ''}
+    `;
+  };
+
+  P.modResults = function (app) {
+    const s = app.state;
+    const isCf = s.modProvider === 'curseforge';
+    const m = (isCf ? (s.cfMods || {}) : s.mods) || {};
+    const items = m.items || [];
+    if (m.loading && !items.length) return window.Components.loading(`正在从 ${isCf ? 'CurseForge' : 'Modrinth'} 获取模组…`);
+    if (m.error) return `<div class="panel">${window.Components.empty('alert', '搜索失败', m.error)}</div>`;
+    if (!items.length) return `<div class="panel">${window.Components.empty('box', isCf ? '没有找到模组' : '没有找到匹配的内容', '尝试更换关键词、游戏版本或分类。')}</div>`;
+    return `<div class="mod-grid">
+      ${items.map((mod) => P.modCard(mod)).join('')}
+    </div>
+    <div class="list-more">
+      ${items.length < (m.total || 0) ? `<button class="btn btn-ghost" data-act="mod-more">加载更多（${items.length} / ${m.total}）</button>` : `<span class="muted" style="font-size:9.5px">已显示 ${items.length} 个结果</span>`}
+    </div>`;
+  };
+
+  P.modCard = function (mod) {
+    const iconHtml = mod.iconUrl
+      ? `<img src="${attr(mod.iconUrl)}" alt="" loading="lazy"><span class="fallback">${esc((mod.title || '?')[0])}</span>`
+      : `<span class="fallback">${esc((mod.title || '?')[0])}</span>`;
+    return `<article class="mod-card" data-act="mod-open" data-id="${attr(mod.id)}" data-slug="${attr(mod.slug || '')}">
+      <div class="mod-head">
+        <span class="mod-icon">${iconHtml}</span>
+        <div class="mod-title-wrap">
+          <div class="mod-title">${esc(mod.title)}</div>
+          <div class="mod-author">by ${esc(mod.author || '未知作者')}</div>
+        </div>
+      </div>
+      <p class="mod-desc">${esc(mod.description || '')}</p>
+      <div class="mod-cats">${(mod.categories || []).slice(0, 3).map((c) => `<span class="mod-cat">${esc(c)}</span>`).join('')}</div>
+      <div class="mod-foot">
+        <span class="mod-stat">下载 ${window.U.formatNumber(mod.downloads)}</span>
+        <span class="mod-stat">关注 ${window.U.formatNumber(mod.follows)}</span>
+        <button class="btn btn-soft btn-sm" data-act="mod-install" data-id="${attr(mod.id)}" data-title="${attr(mod.title)}">安装</button>
+      </div>
+    </article>`;
+  };
+
+  P.installedMods = function (app) {
+    const mods = app.state.installedMods || [];
+    return `<div class="section-title" style="margin-top:20px">已安装的模组 <span class="count">${mods.length}</span>
+      <button class="btn btn-ghost btn-sm" data-act="mods-refresh" style="margin-left:auto">刷新</button>
+    </div>
+    ${mods.length ? `<div class="installed-mods">
+      ${mods.map((m) => `<div class="installed-mod-row">
+        <span class="mod-icon" style="width:24px;height:24px;flex:0 0 24px;border-radius:7px"><span class="fallback" style="font-size:11px">${esc(m.filename[0].toUpperCase())}</span></span>
+        <span class="name" title="${attr(m.filename)}">${esc(m.filename)}</span>
+        <span class="size">${esc(window.U.formatBytes(m.size))}</span>
+        <button class="btn btn-danger btn-sm" data-act="mod-delete" data-filename="${attr(m.filename)}">删除</button>
+      </div>`).join('')}
+    </div>` : `<div class="panel">${window.Components.empty('box', '还没有安装模组', '在上方搜索并安装，文件会保存到游戏目录的 mods 文件夹。')}</div>`}`;
+  };
+
+  // ---------------- 基岩版 ----------------
+
+  const BEDROCK_ARCH_LABELS = { x64: 'x64（64 位）', x86: 'x86（32 位）', arm64: 'ARM64', arm: 'ARM32' };
+  const BEDROCK_MIRROR_FALLBACK = [
+    { key: 'cn', label: '中国大陆节点 1（d1.xboxlive.cn）' },
+    { key: 'cn2', label: '中国大陆节点 2（assets2.xboxlive.cn）' },
+    { key: 'cn3', label: '中国大陆节点 3（d2.xboxlive.cn）' },
+    { key: 'global', label: '全球节点（assets1.xboxlive.com）' },
+  ];
+
+  function bedrockTypeLabel(item) {
+    const t = String((item && item.type) || '').toLowerCase();
+    if (t === 'release') return '正式版';
+    if (t === 'preview') return '预览版';
+    if (t === 'beta') return '测试版';
+    return (item && item.type) || '';
+  }
+
+  P.bedrockVersionOptions = function (app, list) {
+    if (!list || !list.length) return '<option value="">没有匹配的版本</option>';
+    return list.map((v) => {
+      const meta = [bedrockTypeLabel(v), v.buildType, v.date].filter(Boolean).join(' · ');
+      const archCount = Array.isArray(v.variations) && v.variations.length > 1 ? ` · ${v.variations.length} 个架构` : '';
+      return `<option value="${attr(v.version)}">${esc(v.version)}${meta ? ` · ${esc(meta)}` : ''}${archCount}</option>`;
+    }).join('');
+  };
+
+  P.bedrockArchOptions = function (variations, selected) {
+    if (!variations || !variations.length) return '<option value="">默认</option>';
+    return variations.map((v) => `<option value="${attr(v.arch)}" ${v.arch === selected ? 'selected' : ''}>${esc(BEDROCK_ARCH_LABELS[v.arch] || v.arch)}${v.osbuild ? ` · 构建 ${esc(v.osbuild)}` : ''}</option>`).join('');
+  };
+
+  P.bedrockVersionCard = function (app) {
+    const s = app.state;
+    const data = s.bedrockVersions;
+    const all = data && Array.isArray(data.versions) ? data.versions : [];
+    const list = app.bedrockVersionList ? app.bedrockVersionList() : all;
+    const selected = app.bedrockSelectedVersion ? app.bedrockSelectedVersion() : null;
+    const archs = selected && app.bedrockArchList ? app.bedrockArchList(selected) : [];
+    const archKeep = archs.some((v) => v.arch === s.bedrockVersionArch) ? s.bedrockVersionArch : ((archs.find((v) => v.arch === 'x64') || archs[0] || {}).arch || '');
+    const mirrors = (data && Array.isArray(data.mirrors) && data.mirrors.length) ? data.mirrors : BEDROCK_MIRROR_FALLBACK;
+    const loading = Boolean(s.bedrockVersionsLoading);
+    const errMsg = s.bedrockVersionsError || '';
+    const downloading = s.bedrockVersionDownloading;
+    const prog = s.bedrockVersionProgress;
+    const disabled = loading || !selected || Boolean(downloading);
+    let status = '';
+    if (loading && !all.length) status = '正在获取版本列表…';
+    else if (errMsg && !all.length) status = `获取版本列表失败：${errMsg}`;
+    else if (!all.length) status = '暂无可用版本';
+    else if (downloading && prog && prog.total) {
+      const pct = Math.min(100, Math.round(((prog.received || 0) / prog.total) * 100));
+      status = `正在下载 ${prog.file || selected.version}（${window.U.formatBytes(prog.received || 0)} / ${window.U.formatBytes(prog.total)}，${pct}%）`;
+    } else if (downloading) status = `正在下载 ${selected.version}…`;
+    else if (!list.length) status = '没有匹配的版本';
+    const badgeCls = errMsg && !all.length ? 'badge-warn' : 'badge-installed';
+    const badgeText = loading && !all.length ? '加载中…' : (all.length ? `${all.length} 个版本` : '历史版本');
+    return `<div class="feature-card bedrock-version-card">
+      <div class="feature-head">
+        <span class="feature-title">基岩版历史版本</span>
+        ${window.Components.badge(badgeText, badgeCls)}
+      </div>
+      <div class="bedrock-version-controls">
+        <input class="input bedrock-version-search" id="bedrockVersionSearch" placeholder="搜索版本号，例如 1.21" value="${attr(s.bedrockVersionQuery || '')}" ${loading && !all.length ? 'disabled' : ''}>
+        <select class="input bedrock-version-select" id="bedrockVersionSelect" ${disabled ? 'disabled' : ''}>
+          ${loading && !all.length ? '<option value="">加载中…</option>' : P.bedrockVersionOptions(app, list)}
+        </select>
+        <select class="input bedrock-arch-select" id="bedrockArchSelect" ${disabled || archs.length <= 1 ? 'disabled' : ''}>
+          ${P.bedrockArchOptions(archs, archKeep)}
+        </select>
+        <select class="input bedrock-mirror-select" id="bedrockMirrorSelect">
+          ${mirrors.map((m) => `<option value="${attr(m.key)}" ${m.key === (s.bedrockMirror || 'cn') ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+        </select>
+        <button class="btn btn-soft btn-sm" data-act="bedrock-version-download" ${disabled ? 'disabled' : ''}>${downloading ? '下载中…' : '下载'}</button>
+        ${errMsg && !all.length ? `<button class="btn btn-ghost btn-sm" data-act="bedrock-versions-retry">重试</button>` : ''}
+      </div>
+      ${status || s.bedrockLastFile ? `<div class="bedrock-path" id="bedrockVersionProgress">${esc(status)}${status && s.bedrockLastFile && !downloading ? ' · ' : ''}${!downloading && s.bedrockLastFile ? `已保存：${esc(s.bedrockLastFile)}` : ''}</div>` : ''}
+    </div>`;
+  };
+
+  P.bedrockPanel = function (app) {
+    const b = app.state.bedrock;
+    if (!b) return window.Components.loading('正在检测本机基岩版…');
+    const installed = Boolean(b.installed);
+    const editions = b.editions || [];
+    return `
+      <div class="bedrock-hero">
+        <div class="bedrock-main">
+          <div class="bedrock-title-line">
+            <h2 class="bedrock-title">Minecraft 基岩版</h2>
+            ${installed ? window.Components.badge('已检测到', 'badge-installed') : window.Components.badge('未检测到', 'badge-old')}
+            ${b.platform !== 'windows' ? window.Components.badge('仅 Windows 支持检测', 'badge-warn') : ''}
+          </div>
+          <p class="bedrock-copy">${installed
+            ? `本机已安装基岩版${b.version ? `，版本 ${esc(b.version)}` : ''}。点击“启动基岩版”即可通过系统应用入口启动。`
+            : '没有在系统中检测到商店版基岩版。可以在下方下载 Mojang 官方安装程序，或前往 Microsoft Store 安装。'}</p>
+          <div class="bedrock-meta">
+            ${editions.map((e) => window.Components.badge(`${e.name.replace('Microsoft.', '')} ${e.version || ''}`.trim(), 'badge-loader')).join('')}
+          </div>
+          ${b.note ? `<div class="bedrock-path">${esc(b.note)}</div>` : ''}
+          ${b.path ? `<div class="bedrock-path">安装位置：${esc(b.path)}</div>` : ''}
+          <div class="bedrock-actions">
+            <button class="btn btn-primary" data-act="bedrock-start" ${installed ? '' : 'disabled title="未检测到已安装的基岩版"'}>启动基岩版</button>
+            <button class="btn btn-ghost" data-act="bedrock-refresh">重新检测</button>
+            ${b.path || editions.some((e) => e.dataDir) ? `<button class="btn btn-ghost" data-act="bedrock-folder" data-path="${attr(b.path || (editions.find((e) => e.dataDir) || {}).dataDir || '')}">打开目录</button>` : ''}
+            <button class="btn btn-ghost" data-act="bedrock-store">Microsoft Store</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bedrock-grid">
+        <div class="feature-card">
+          <div class="feature-head"><span class="feature-title">下载基岩版最新版</span>${window.Components.badge('官方安装程序', 'badge-installed')}</div>
+          <p class="feature-copy">通过 Mojang 官方 Windows 基岩版安装程序（MinecraftInstaller.exe，约 33 MB）下载并安装。下载完成后可直接运行安装程序。</p>
+          <div class="feature-foot">
+            <button class="btn btn-soft btn-sm" data-act="bedrock-latest">下载官方安装程序</button>
+            <button class="btn btn-ghost btn-sm" data-act="bedrock-installer">运行安装程序</button>
+          </div>
+        </div>
+        <div class="feature-card">
+          <div class="feature-head"><span class="feature-title">基岩版模组 / 地图导入</span>${window.Components.badge('可用', 'badge-installed')}</div>
+          <p class="feature-copy">支持本地导入 .mcpack / .mcaddon / .mcworld / .mctemplate：选择文件后会交给已安装的 Minecraft 基岩版自动导入。可从 MCPEDL 等站点下载后使用。</p>
+          <div class="feature-foot">
+            <button class="btn btn-soft btn-sm" data-act="bedrock-import">导入模组 / 地图</button>
+            <button class="btn btn-ghost btn-sm" data-act="open-url" data-url="https://mcpedl.com/">打开 MCPEDL</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:13px">${P.bedrockVersionCard(app)}</div>
+
+      <div class="panel" style="margin-top:13px;padding:12px 15px">
+        <div class="status-line" style="margin:0"><span>历史版本数据来源：mcappx.com，安装包从 Xbox CDN 中国大陆镜像节点获取。下载完成后可在 downloads/bedrock 目录找到安装包。</span></div>
+      </div>
+    `;
+  };
+
+  // ---------------- 世界 ----------------
+
+  P.worlds = function (app) {
+    const st = app.state;
+    const d = st.worldsData;
+    if (!d) return `<section class="page">${window.Components.loading('正在读取存档…')}</section>`;
+    const groups = (Array.isArray(d.versions) && d.versions.length)
+      ? d.versions
+      : [{ id: '__shared__', label: '共享目录', dir: d.dir, worlds: d.worlds || [] }];
+    const active = groups.find((g) => g.id === st.worldsVersion) || groups[0];
+    const worlds = active.worlds || [];
+    const tabButton = (g) => `<button class="world-version-tab ${g.id === active.id ? 'active' : ''}" data-act="world-tab" data-version="${attr(g.id)}">
+          <span class="wv-name">${esc(g.label)}</span>
+          <span class="wv-count">${(g.worlds || []).length} 个世界</span>
+        </button>`;
+    const tabStyle = (st.settings && st.settings.worldTabStyle) || 'static';
+    let versionBarHtml = '';
+    if (tabStyle === 'marquee') {
+      // 多行弹幕滚动：设置 → 外观 → 世界管理滚动行数可调，上限 = 版本总数 ÷ 3（向下取整，至少 1 行）
+      const prefRows = Math.max(1, Math.round(Number(st.settings && st.settings.worldTabRows) || 2));
+      const maxRows = Math.max(1, Math.floor(groups.length / 3));
+      const rowCount = Math.min(prefRows, maxRows, groups.length);
+      const rowBuckets = Array.from({ length: rowCount }, () => []);
+      groups.forEach((g, i) => rowBuckets[i % rowCount].push(g));
+      const versionRows = rowBuckets.map((bucket, ri) => {
+        const once = bucket.map(tabButton).join('');
+        const repeats = Math.max(2, Math.ceil(12 / Math.max(1, bucket.length)));
+        let groupHtml = once;
+        for (let k = 1; k < repeats; k++) groupHtml += `<span class="wv-rep" aria-hidden="true">${once}</span>`;
+        const duration = (34 + (ri % 3) * 7).toFixed(1);
+        const delay = (-(ri * 3.7)).toFixed(1);
+        return `<div class="world-version-row" style="--wv-duration:${duration}s;--wv-delay:${delay}s">
+          <div class="world-version-track">
+            <div class="wv-group">${groupHtml}</div>
+            <div class="wv-group" aria-hidden="true">${groupHtml}</div>
+          </div>
+        </div>`;
+      }).join('');
+      versionBarHtml = `<div class="world-version-rows">${versionRows}</div>`;
+    } else {
+      // 经典模式：静态标签不重复不自动滚动，支持按设置行数分行横向排列（保持从左到右、从上到下顺序）
+      const prefRows = Math.max(1, Math.round(Number(st.settings && st.settings.worldTabRows) || 1));
+      const rowCount = Math.min(prefRows, Math.max(1, groups.length));
+      if (rowCount <= 1) {
+        versionBarHtml = `<div class="world-tabs-static">${groups.map(tabButton).join('')}</div>`;
+      } else {
+        const perRow = Math.ceil(groups.length / rowCount);
+        const rows = [];
+        for (let r = 0; r < rowCount; r++) {
+          const chunk = groups.slice(r * perRow, (r + 1) * perRow);
+          if (chunk.length) rows.push(`<div class="world-tabs-static">${chunk.map(tabButton).join('')}</div>`);
+        }
+        versionBarHtml = `<div class="world-tabs-static-rows">${rows.join('')}</div>`;
+      }
+    }
+    return `<section class="page">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">世界管理</h1>
+          <p class="page-sub">按版本查看存档，点击版本切换对应世界列表；双击行可直接打开存档目录。</p>
+        </div>
+        <div class="page-head-actions">
+          <button class="btn btn-ghost btn-sm" data-act="worlds-refresh">刷新</button>
+          <button class="btn btn-ghost btn-sm" data-act="open-saves">打开存档目录</button>
+        </div>
+      </div>
+      ${versionBarHtml}
+      ${worlds.length ? `<div class="world-list">
+        ${worlds.map((w) => `<div class="world-row">
+          <span class="world-icon">${w.icon ? `<img src="${attr(w.icon)}" alt="">` : '<span data-icon="box" data-icon-size="18"></span>'}</span>
+          <div class="world-main">
+            <div class="world-name">${esc(w.name)}</div>
+            <div class="world-meta">${esc(window.U.timeAgo(w.mtime))} · ${esc(window.U.formatBytes(w.size))}</div>
+          </div>
+          <div class="world-actions">
+            <button class="btn btn-ghost btn-sm" data-act="world-open" data-path="${attr(w.path)}">打开</button>
+            <button class="btn btn-danger btn-sm" data-act="world-delete" data-path="${attr(w.path)}" data-name="${attr(w.name)}">删除</button>
+          </div>
+        </div>`).join('')}
+      </div>` : `<div class="panel">${window.Components.empty('globe', '这个版本还没有存档', `启动一次该版本并创建世界后，存档会出现在 ${active.dir || d.dir}`)}</div>`}
+    </section>`;
+  };
+
+  // ---------------- 多人 / 联系 ----------------
+
+  P.terracottaStateText = function (tc) {
+    const t = tc || {};
+    if (!t.loaded) return '检测中…';
+    if (t.downloading) return `下载中 ${Number(t.percent) || 0}%`;
+    if (!t.installed) return '未下载';
+    if (!t.running) return '已下载 · 未启动';
+    const st = (t.state && t.state.state) || 'waiting';
+    const map = {
+      waiting: '已启动 · 待机', 'host-scanning': '等待开放局域网', 'host-starting': '正在创建房间',
+      'host-ok': '房间已就绪', 'guest-connecting': '正在加入', 'guest-starting': '正在加入',
+      'guest-ok': '已加入房间', exception: '连接异常',
+    };
+    return map[st] || '运行中';
+  };
+
+  P.terracottaStateTone = function (tc) {
+    const t = tc || {};
+    if (!t.loaded || t.downloading) return '';
+    if (!t.installed) return 'off';
+    if (!t.running) return 'warn';
+    const st = (t.state && t.state.state) || 'waiting';
+    if (st === 'host-ok' || st === 'guest-ok') return 'ok';
+    if (st === 'exception') return 'warn';
+    return '';
+  };
+
+  P.terracottaLive = function (app) {
+    const tc = (app.state && app.state.terracotta) || {};
+    if (!tc.running) return '';
+    const st = tc.state || {};
+    const kind = st.state || 'waiting';
+    const role = tc.role === 'host' || tc.role === 'guest' ? tc.role : '';
+    const accounts = (app.state && app.state.accounts) || {};
+    const accountName = accounts.active && accounts.active.name ? String(accounts.active.name) : '';
+    const selfName = (tc.playerInput && tc.playerInput.trim()) || accountName || '玩家';
+    const hostCode = tc.hostCode || st.room || '';
+    const roomHero = (code, withRefresh = true) => `<div class="tc-room-hero">
+        <code class="tc-room-big" id="tcRoomCode">${esc(code || '')}</code>
+        <span class="tc-room-actions">
+          <button type="button" class="tc-room-btn" data-act="tc-copy" data-copy="room">复制</button>
+          ${withRefresh ? '<button type="button" class="tc-room-btn" data-act="tc-new-code">刷新</button>' : ''}
+        </span>
+      </div>`;
+    const players = (list, fallbackRole) => {
+      let items = Array.isArray(list) ? list.filter((p) => p && (p.name || p.machine_id)) : [];
+      if (!items.length) {
+        if (!fallbackRole) return '';
+        items = [{ name: selfName, kind: fallbackRole === 'host' ? 'HOST' : 'LOCAL', self: true }];
+      }
+      return `<div class="tc-players" id="tcPlayers">${items.map((p) => {
+        const name = String(p.name || '玩家');
+        const isHost = String(p.kind || '').toUpperCase() === 'HOST';
+        const letter = name.slice(0, 1).toUpperCase() || '?';
+        const avatar = `https://minotar.net/avatar/${encodeURIComponent(name)}/64`;
+        return `<div class="tc-player">
+          <span class="avatar tc-player-avatar"><img src="${attr(avatar)}" alt="" loading="lazy" onerror="this.remove()"><span class="avatar-letter">${esc(letter)}</span></span>
+          <span class="tc-player-name">${esc(name)}</span>
+          <span class="tc-player-role ${isHost ? 'host' : 'guest'}">${isHost ? '房主' : '访客'}</span>
+        </div>`;
+      }).join('')}</div>`;
+    };
+    const roleSwitch = `<div class="tc-role-switch" role="group" aria-label="联机身份">
+      <button type="button" class="tc-role-tab ${role === 'host' ? 'active' : ''}" data-act="tc-role" data-role="host"><span data-icon="gamepad" data-icon-size="15"></span>我是房主</button>
+      <button type="button" class="tc-role-tab ${role === 'guest' ? 'active' : ''}" data-act="tc-role" data-role="guest"><span data-icon="send" data-icon-size="15"></span>我是访客</button>
+    </div>`;
+
+    if (kind === 'host-scanning' || kind === 'host-starting') {
+      const text = kind === 'host-scanning' ? '等待游戏内「对局域网开放」…' : '正在创建房间…';
+      return `<div class="tc-stage">
+        ${roomHero(st.room || hostCode, true)}
+        <div class="tc-status"><span class="tc-pulse"></span><span>${text}</span><button class="btn btn-ghost btn-sm" data-act="tc-reset">取消</button></div>
+        ${players(st.profiles, 'host')}
+      </div>`;
+    }
+    if (kind === 'host-ok') {
+      return `<div class="tc-stage">
+        ${roomHero(st.room || hostCode, false)}
+        <div class="tc-status"><span class="tc-pulse"></span><span>房间已开启</span><button class="btn btn-ghost btn-sm" data-act="tc-reset">关闭房间</button></div>
+        ${players(st.profiles, 'host')}
+      </div>`;
+    }
+    if (kind === 'guest-connecting' || kind === 'guest-starting') {
+      return `<div class="tc-stage"><div class="tc-status"><span class="tc-pulse"></span><span>正在加入房间…</span><button class="btn btn-ghost btn-sm" data-act="tc-reset">取消</button></div></div>`;
+    }
+    if (kind === 'guest-ok') {
+      return `<div class="tc-stage"><div class="tc-result">
+        <span class="tc-label">已加入 · 直连地址</span>
+        <code class="tc-code">${esc(st.url || '127.0.0.1:25565')}</code>
+        <button class="btn btn-primary btn-sm" data-act="tc-copy" data-copy="url">复制地址</button>
+        <button class="btn btn-ghost btn-sm" data-act="tc-reset">离开房间</button>
+      </div>${players(st.profiles, 'guest')}</div>`;
+    }
+    if (kind === 'exception') {
+      const reason = { 0: '无法连接房主', 1: '与房主的连接中断', 2: '联机核心崩溃', 3: '房主联机核心崩溃', 4: '房主已退出存档', 5: '协议错误' }[Number(st.type)] || '连接异常';
+      return `<div class="tc-stage"><div class="tc-result"><span class="tc-label">${esc(reason)}</span><button class="btn btn-soft btn-sm" data-act="tc-reset">返回待机</button></div></div>`;
+    }
+    // 待机：先选择身份（房主 / 访客），再展开对应联机菜单
+    if (!role) {
+      return `<div class="tc-roles">
+        <button type="button" class="tc-role" data-act="tc-role" data-role="host">
+          <span class="tc-role-ico" data-icon="gamepad" data-icon-size="26"></span>
+          <span class="tc-role-name">我是房主</span>
+        </button>
+        <button type="button" class="tc-role" data-act="tc-role" data-role="guest">
+          <span class="tc-role-ico" data-icon="send" data-icon-size="26"></span>
+          <span class="tc-role-name">我是访客</span>
+        </button>
+      </div>`;
+    }
+    if (role === 'host') {
+      return `<div class="tc-stage">${roleSwitch}
+        ${roomHero(hostCode, true)}
+        <div class="tc-form">
+          <label class="tc-field">
+            <span class="tc-field-label">显示名</span>
+            <input class="input" id="tcPlayer" placeholder="可选" value="${attr(tc.playerInput || '')}">
+          </label>
+          <button class="btn btn-primary" data-act="tc-create"><span data-icon="plus" data-icon-size="15"></span>创建房间</button>
+        </div>
+        ${players(null, 'host')}
+      </div>`;
+    }
+    return `<div class="tc-stage">${roleSwitch}
+      <div class="tc-form">
+        <label class="tc-field">
+          <span class="tc-field-label">邀请码</span>
+          <input class="input" id="tcRoom" placeholder="输入房主发来的邀请码" value="${attr(tc.roomInput || '')}">
+        </label>
+        <label class="tc-field">
+          <span class="tc-field-label">显示名</span>
+          <input class="input" id="tcPlayer" placeholder="可选" value="${attr(tc.playerInput || '')}">
+        </label>
+        <button class="btn btn-primary" data-act="tc-join"><span data-icon="link" data-icon-size="15"></span>加入房间</button>
+      </div>
+      ${players(null, 'guest')}
+    </div>`;
+  };
+
+  P.multiplayer = function (app) {
+    const s = app.state;
+    const servers = (s.settings && Array.isArray(s.settings.servers)) ? s.settings.servers : [];
+    const cur = s.selectedVersion || '';
+    const tc = s.terracotta || {};
+    const tcState = P.terracottaStateText(tc);
+    const tcTone = P.terracottaStateTone(tc);
+    const tcAction = !tc.downloading && !tc.installed
+      ? `<button class="btn btn-primary btn-sm" id="tcDlBtn" data-act="tc-download">下载陶瓦联机</button>
+         <button class="btn btn-ghost btn-sm" data-act="tc-refresh">重新检测</button>`
+      : tc.downloading
+        ? `<button class="btn btn-primary btn-sm" id="tcDlBtn" disabled>下载中 ${Number(tc.percent) || 0}%</button>
+           <button class="btn btn-ghost btn-sm" data-act="tc-refresh">重新检测</button>`
+        : tc.running
+          ? `<button class="btn btn-primary btn-sm" data-act="tc-refresh">重新检测</button>
+             <button class="btn btn-ghost btn-sm" data-act="tc-stop">停止联机</button>`
+          : `<button class="btn btn-primary btn-sm" data-act="tc-start">一键启动</button>
+             <button class="btn btn-ghost btn-sm" data-act="tc-refresh">重新检测</button>`;
+    return `<section class="page">
+      <div class="page-head"><div><h1 class="page-title">多人联机</h1></div></div>
+      <div class="panel" style="padding:14px 16px">
+        <div class="section-title" style="margin:0 0 10px">添加服务器</div>
+        <div class="toolbar" style="flex-wrap:wrap">
+          <input class="input" id="serverName" placeholder="名称（可选）" style="max-width:160px">
+          <input class="input" id="serverAddr" placeholder="服务器地址，如 mc.hypixel.net" style="max-width:260px">
+          <input class="input" id="serverPort" placeholder="端口 25565" value="25565" style="max-width:110px">
+          <button class="btn btn-primary btn-sm" data-act="server-add">添加</button>
+        </div>
+        <div class="status-line" style="margin:10px 0 0"><span>当前启动版本：${cur ? esc(cur) : '未选择（加入时会提示前往下载页选择版本）'}。</span></div>
+      </div>
+      <div class="section-title" style="margin-top:18px">收藏的服务器 <span class="count">${servers.length}</span></div>
+      ${servers.length ? `<div class="world-list">
+        ${servers.map((sv, i) => `<div class="world-row">
+          <div class="world-main">
+            <div class="world-name">${esc(sv.name || '未命名服务器')}</div>
+            <div class="world-meta">${esc(sv.address)}:${esc(String(sv.port || 25565))}</div>
+          </div>
+          <div class="world-actions">
+            <button class="btn btn-soft btn-sm" data-act="server-join" data-index="${i}">加入服务器</button>
+            <button class="btn btn-danger btn-sm" data-act="server-delete" data-index="${i}">删除</button>
+          </div>
+        </div>`).join('')}
+      </div>` : `<div class="panel">${window.Components.empty('globe', '还没有收藏服务器', '在上方填写服务器地址并添加，之后可以一键启动进入。局域网世界可在游戏内「对局域网开放」后，通过 多人游戏 → 直接连接 输入本机端口加入。')}</div>`}
+      <div class="section-title" style="margin-top:18px">陶瓦联机 <span class="et-state ${tcTone}" id="tcBadge">${esc(tcState)}</span></div>
+      <div class="panel et-panel ${tc.running ? 'et-panel-live' : ''}">
+        <div class="et-head">
+          <div class="et-copy">
+            <div class="et-title">陶瓦联机 · 一键开房联机</div>
+          </div>
+          <div class="et-actions">${tcAction}</div>
+        </div>
+        ${tc.downloading ? `<div class="progress-track tc-progress"><div class="progress-fill" id="tcProgFill" style="width:${Number(tc.percent) || 0}%"></div></div>` : ''}
+        <div id="tcLive">${P.terracottaLive(app)}</div>
+      </div>
+      <div class="contact-grid" style="margin-top:16px">
+        <button class="contact-card" data-act="open-url" data-url="https://www.minecraft.net/realms">
+          <span><span class="contact-title">Realms</span></span>
+        </button>
+        <button class="contact-card" data-act="open-url" data-url="https://www.minecraft.net/download/server">
+          <span><span class="contact-title">自建服务器</span></span>
+        </button>
+      </div>
+    </section>`;
+  };
+
+  P.contact = function () {
+    return `<section class="page">
+      <div class="page-head"><div><h1 class="page-title">联系我们</h1></div></div>
+      <div class="contact-grid">
+        <button class="contact-card" data-act="contact-official">
+          <span><span class="contact-title">原作者 GitHub：FunnyBoxCute · 唯一官网 fuhua0209.top</span></span>
+        </button>
+        <button class="contact-card" data-act="open-logs">
+          <span><span class="contact-title">启动日志</span></span>
+        </button>
+        <button class="contact-card" data-act="open-url" data-url="https://modrinth.com/">
+          <span><span class="contact-title">Modrinth</span></span>
+        </button>
+        <button class="contact-card" data-act="open-url" data-url="https://authlib-injector.yushi.moe/">
+          <span><span class="contact-title">authlib-injector</span></span>
+        </button>
+        <button class="contact-card" data-act="open-url" data-url="https://www.minecraft.net/">
+          <span><span class="contact-title">Minecraft 官网</span></span>
+        </button>
+        <button class="contact-card" data-act="contact-disclaimer">
+          <span><span class="contact-title">免责声明</span></span>
+        </button>
+      </div>
+    </section>`;
+  };
+
+  // ---------------- 设置 ----------------
+
+  // ---------------- 更多 / 主题 ----------------
+
+  P.themeCard = function (app) {
+    const s = app.state;
+    const activeTheme = s.theme || null;
+    const themes = Array.isArray(s.themes) ? s.themes : [];
+    const noticeMode = s.settings && s.settings.themeNoticeMode === 'default' ? 'default' : 'always';
+    return `<div class="settings-card">
+  <div class="settings-head"><span class="settings-title">主题</span></div>
+  <div class="setting-row">
+    <div class="setting-label">当前主题</div>
+    <div class="setting-control">
+      <div class="path-text theme-current-name">${activeTheme ? esc(activeTheme.name) : '默认主题'}</div>
+      <button type="button" class="btn btn-soft btn-sm" data-act="theme-import">导入主题</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-act="theme-open-dir">主题文件夹</button>
+      ${activeTheme ? '<button type="button" class="btn btn-ghost btn-sm" data-act="theme-reset">恢复默认</button>' : ''}
+    </div>
+  </div>
+  <div class="setting-row">
+    <div class="setting-label">主题通知</div>
+    <div class="setting-control">
+      <div class="segmented" id="themeNoticeSeg">
+        <button type="button" class="${noticeMode === 'default' ? 'active' : ''}" data-act="theme-notice-mode" data-mode="default">默认</button>
+        <button type="button" class="${noticeMode === 'always' ? 'active' : ''}" data-act="theme-notice-mode" data-mode="always">总是通知</button>
+      </div>
+    </div>
+  </div>
+  <div class="theme-list">
+    ${themes.length ? themes.map((t) => `<div class="theme-item ${t.active ? 'active' : ''}">
+      <div class="theme-item-main">
+        <div class="theme-item-name">${esc(t.name)}</div>
+        <div class="theme-item-meta">${esc([t.author ? `by ${t.author}` : '', `v${t.version || '1.0.0'}`, t.builtin ? '内置自带' : '', t.hasBackground ? '含背景图' : ''].filter(Boolean).join(' · '))}</div>
+      </div>
+      <div class="theme-item-actions">
+        ${t.active ? '<span class="badge">使用中</span>' : `<button type="button" class="btn btn-soft btn-sm" data-act="theme-apply" data-id="${attr(t.id)}">应用</button>`}
+        ${t.builtin ? '<span class="badge theme-builtin-badge">内置</span>' : `<button type="button" class="btn btn-ghost btn-sm" data-act="theme-delete" data-id="${attr(t.id)}">删除</button>`}
+      </div>
+    </div>`).join('') : '<div class="theme-empty">还没有主题包，点击「导入主题」选择 .lanchtheme 文件</div>'}
+  </div>
+</div>`;
+  };
+
+  P.experimentalCard = function (app) {
+    const s = app.state;
+    const animOn = !(s.settings && s.settings.uiAnimations === false);
+    const fwOn = Boolean(s.settings && s.settings.fireworkDanmaku);
+    const liteOn = Boolean(s.settings && s.settings.liteMode);
+    return `<div class="settings-card">
+      <div class="settings-head"><span class="settings-title">实验性</span><span class="settings-sub">节省内存</span></div>
+      <div class="setting-row">
+        <div class="setting-label">低配模式</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${liteOn ? '开启 · 纯色无模糊' : '关闭（默认）'}</span>
+          <button type="button" class="toggle ${liteOn ? 'on' : ''}" data-act="toggle-lite" aria-label="低配模式"></button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">界面动画</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${animOn ? '开启（默认）' : '关闭 · 节省内存'}</span>
+          <button type="button" class="toggle ${animOn ? 'on' : ''}" data-act="toggle-animations" aria-label="界面动画"></button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">烟花弹幕</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${fwOn ? '开启' : '关闭（默认）'}</span>
+          <button type="button" class="toggle ${fwOn ? 'on' : ''}" data-act="toggle-firework" aria-label="烟花弹幕"></button>
+        </div>
+      </div>
+    </div>`;
+  };
+
+  P.more = function (app) {
+    return `<section class="page more-page">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">更多</h1>
+        </div>
+        <div class="page-head-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-act="more-back">返回设置</button>
+        </div>
+      </div>
+      <div class="settings">
+        ${P.themeCard(app)}
+        ${P.experimentalCard(app)}
+      </div>
+    </section>`;
+  };
+
+  P.settings = function (app) {
+    const s = app.state;
+    const cfg = s.settings || {};
+    const javas = s.java || [];
+    const selectedJava = cfg.javaPath || '';
+    const memGb = ((cfg.memoryMb || 4096) / 1024).toFixed(1);
+    const bgColor = /^#[0-9a-fA-F]{6}$/.test(cfg.bgColor || '') ? cfg.bgColor.toLowerCase() : '#ced0b8';
+    const bgOpacity = Number.isFinite(Number(cfg.bgOpacity)) ? Math.max(25, Math.min(85, Math.round(Number(cfg.bgOpacity)))) : 58;
+    const bgPresets = [
+      ['云杉', '#ced0b8'], ['雾蓝', '#bfd4e2'], ['藕紫', '#d7c9e6'],
+      ['樱粉', '#e9cdd4'], ['暖杏', '#e8d6b8'], ['雾灰', '#b9c4c0'],
+    ];
+    const transMode = ['opaque', 'default', 'acrylic'].includes(cfg.transparencyMode)
+      ? cfg.transparencyMode
+      : (cfg.acrylicEnabled ? 'acrylic' : 'default');
+    const geoUnlocked = Boolean(cfg.hasLaunched);
+    const auroraUnlocked = ((s.accounts && s.accounts.accounts) || []).some((a) => a && a.type === 'microsoft');
+    // 未解锁前直接隐藏对应内置背景，只保留已解锁选项
+    const bgBuiltins = [['纯色', '']]
+      .concat(geoUnlocked ? [['简约几何', 'builtin:geometry']] : [])
+      .concat(auroraUnlocked ? [['极光流体', 'builtin:aurora']] : []);
+    const bgImageReady = Boolean(cfg.bgImage)
+      && !(cfg.bgImage === 'builtin:geometry' && !geoUnlocked)
+      && !(cfg.bgImage === 'builtin:aurora' && !auroraUnlocked);
+    // 主题接口：可隐藏 / 重命名「外观」卡片中的部分项目
+    const activeTheme = s.theme || null;
+    const themes = Array.isArray(s.themes) ? s.themes : [];
+    const apHide = new Set((activeTheme && activeTheme.appearance && Array.isArray(activeTheme.appearance.hide)) ? activeTheme.appearance.hide : []);
+    const apLabels = (activeTheme && activeTheme.appearance && activeTheme.appearance.labels) || {};
+    const apAttr = (key) => (apHide.has(key) ? ' hidden' : '');
+    const apLabel = (key, def) => esc(apLabels[key] || def);
+    return `<section class="page">
+      <div class="page-head"><div><h1 class="page-title">设置</h1></div></div>
+      <div class="settings">
+
+        <div class="settings-card">
+          <div class="settings-head"><span class="settings-title">游戏目录</span></div>
+          <div class="setting-row">
+            <div class="setting-label">游戏根目录</div>
+            <div class="setting-control">
+              <div class="path-text" title="${attr(cfg.gameDir || '')}">${esc(cfg.gameDir || '')}</div>
+              <button class="btn btn-ghost btn-sm" data-act="browse-game-dir">浏览</button>
+              <button class="btn btn-ghost btn-sm" data-act="open-game-dir">打开</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">版本隔离</div>
+            <div class="setting-control" style="justify-content:flex-end">
+              <button type="button" class="toggle ${cfg.versionIsolation !== false ? 'on' : ''}" data-setting-toggle="versionIsolation" aria-label="版本隔离"></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-head"><span class="settings-title">Java 运行时</span></div>
+          <div class="setting-row" style="align-items:flex-start">
+            <div class="setting-label">选择 Java</div>
+            <div class="setting-control" style="flex-direction:column;align-items:stretch;gap:6px">
+              <div class="java-list">
+                <div class="java-row ${!selectedJava ? 'selected' : ''}" data-act="select-java" data-path="">
+                  <span class="java-radio"></span>
+                  <span class="java-path">自动选择（推荐）</span>
+                  <span class="java-ver">按版本匹配</span>
+                </div>
+                ${javas.map((j) => `<div class="java-row ${selectedJava && selectedJava.toLowerCase() === j.path.toLowerCase() ? 'selected' : ''}" data-act="select-java" data-path="${attr(j.path)}">
+                  <span class="java-radio"></span>
+                  <span class="java-path" title="${attr(j.path)}">${esc(j.path)}</span>
+                  <span class="java-ver">Java ${j.major} · ${esc(j.vendor || '')}</span>
+                </div>`).join('')}
+                ${!javas.length ? `<div class="java-path" style="padding:8px 2px;color:var(--ink-3)">没有检测到 Java。可以下载一个，或手动选择 java.exe。</div>` : ''}
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px">
+                <button class="btn btn-ghost btn-sm" data-act="java-refresh">重新检测</button>
+                <button class="btn btn-ghost btn-sm" data-act="java-browse">手动选择</button>
+                <button class="btn btn-soft btn-sm" data-act="java-download" data-major="25">下载 Java 25</button>
+                <button class="btn btn-ghost btn-sm" data-act="java-download" data-major="21">下载 Java 21</button>
+                <button class="btn btn-ghost btn-sm" data-act="java-download" data-major="17">下载 Java 17</button>
+                <button class="btn btn-ghost btn-sm" data-act="java-download" data-major="8">下载 Java 8</button>
+              </div>
+            </div>
+          </div>
+          <div id="javaProgress"></div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-head"><span class="settings-title">标题栏</span></div>
+          <div class="setting-row">
+            <div class="setting-label">标题栏名称</div>
+            <div class="setting-control">
+              <input type="text" class="input" id="brandTitleInput" maxlength="32" placeholder="云杉启动器" value="${attr(cfg.brandTitle || '')}" style="max-width:240px">
+              <button type="button" class="btn btn-ghost btn-sm" data-act="brand-title-reset">恢复默认</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">标题栏图标</div>
+            <div class="setting-control">
+              <img class="brand-preview-img" id="brandIconPreview" src="${cfg.brandIcon ? attr(cfg.brandIcon) : 'assets/icon.png'}" alt="">
+              <div class="path-text" id="brandIconName">${esc(cfg.brandIcon ? (cfg.brandIconName || '自定义图标') : '默认图标')}</div>
+              <button type="button" class="btn btn-soft btn-sm" id="brandIconPick">选择图标</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-act="brand-icon-reset">恢复默认</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-head"><span class="settings-title">外观</span></div>
+          <div class="setting-row${apAttr('transparency')}">
+            <div class="setting-label">${apLabel('transparency', '界面通透')}</div>
+            <div class="setting-control">
+              <div class="segmented" id="transparencySeg">
+                <button type="button" data-transparency="opaque" class="${transMode === 'opaque' ? 'active' : ''}">不透明</button>
+                <button type="button" data-transparency="default" class="${transMode === 'default' ? 'active' : ''}">默认</button>
+                <button type="button" data-transparency="acrylic" class="${transMode === 'acrylic' ? 'active' : ''}">液态玻璃</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('cornerRadius')}">
+            <div class="setting-label">${apLabel('cornerRadius', '圆角幅度')}</div>
+            <div class="setting-control">
+              <input type="range" class="range" id="cornerRange" min="0" max="15" step="1" value="${Number.isFinite(Number(cfg.cornerRadius)) ? Number(cfg.cornerRadius) : 6}">
+              <span class="setting-value" id="cornerValue">${Number.isFinite(Number(cfg.cornerRadius)) ? Number(cfg.cornerRadius) : 6}</span>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('bgColor')}">
+            <div class="setting-label">${apLabel('bgColor', '主题色')}</div>
+            <div class="setting-control bg-color-control">
+              <div class="bg-swatches">
+                ${bgPresets.map(([name, val]) => `<button type="button" class="bg-swatch ${val === bgColor ? 'active' : ''}" data-bg-color="${val}" title="${name}" aria-label="${name}" style="background:${val}"></button>`).join('')}
+              </div>
+              <label class="bg-picker-wrap" title="自定义背景颜色">
+                <input type="color" id="bgColorPicker" value="${bgColor}">
+                <span class="bg-color-code" id="bgColorValue">${bgColor.toUpperCase()}</span>
+              </label>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('bgImage')}">
+            <div class="setting-label">${apLabel('bgImage', '背景图片 / 视频')}</div>
+            <div class="setting-control bg-image-control">
+              <div class="path-text bg-image-name" id="bgImageName" title="${attr(cfg.bgImageName || '')}">${esc(bgImageReady ? (cfg.bgImageName || '已设置背景') : '未设置（纯色）')}</div>
+              <button type="button" class="btn btn-soft btn-sm" id="bgImagePick">选择媒体</button>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('builtinBg')}">
+            <div class="setting-label">${apLabel('builtinBg', '内置背景')}</div>
+            <div class="setting-control">
+              <div class="bg-builtin-list">
+                ${bgBuiltins.map(([name, url]) => {
+                  const isPlain = url === '';
+                  const active = isPlain ? !bgImageReady : cfg.bgImage === url;
+                  const tip = isPlain ? '纯色（不使用背景图片）' : name;
+                  return `<button type="button" class="bg-builtin ${isPlain ? 'bg-builtin-plain' : ''} ${active ? 'active' : ''}" data-builtin-bg="${attr(url)}" title="${attr(tip)}" aria-label="${attr(name)}"${isPlain ? ` style="background:${bgColor}"` : ''}>
+                    <span class="bg-builtin-name">${esc(name)}</span>
+                  </button>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+          ${(() => {
+            const legacyTone = { off: 'light', black: 'light', white: 'dark' }[cfg.textColorMode];
+            const tm = legacyTone || (['light', 'dark', 'system', 'auto'].includes(cfg.textColorMode) ? cfg.textColorMode : 'light');
+            return `<div class="setting-row${apAttr('textColorMode')}">
+            <div class="setting-label">${apLabel('textColorMode', '深浅色模式')}</div>
+            <div class="setting-control">
+              <div class="tone-seg" id="toneSeg" data-mode="${tm}" role="group" aria-label="深浅色模式">
+                <span class="tone-seg-pill" aria-hidden="true"></span>
+                <button type="button" class="tone-seg-btn ${tm === 'light' ? 'active' : ''}" data-tone-mode="light">浅色</button>
+                <button type="button" class="tone-seg-btn ${tm === 'dark' ? 'active' : ''}" data-tone-mode="dark">深色</button>
+                <button type="button" class="tone-seg-btn ${tm === 'system' ? 'active' : ''}" data-tone-mode="system">跟随系统</button>
+                <button type="button" class="tone-seg-btn ${tm === 'auto' ? 'active' : ''}" data-tone-mode="auto">自由</button>
+              </div>
+            </div>
+          </div>`;
+          })()}
+          <div class="setting-row${apAttr('bgOpacity')}">
+            <div class="setting-label">${apLabel('bgOpacity', '液态玻璃通透度')}</div>
+            <div class="setting-control">
+              <input type="range" class="range" id="bgOpacityRange" min="25" max="85" step="1" value="${bgOpacity}">
+              <span class="setting-value" id="bgOpacityValue">${bgOpacity}%</span>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('defaultEdition')}">
+            <div class="setting-label">${apLabel('defaultEdition', '默认版本')}</div>
+            <div class="setting-control">
+              <select class="input" data-setting="defaultEdition" style="max-width:240px">
+                <option value="java" ${cfg.defaultEdition !== 'bedrock' ? 'selected' : ''}>Java 版</option>
+                <option value="bedrock" ${cfg.defaultEdition === 'bedrock' ? 'selected' : ''}>基岩版</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('toastDuration')}">
+            <div class="setting-label">${apLabel('toastDuration', '通知显示时长')}</div>
+            <div class="setting-control">
+              <select class="input" data-setting="toastDuration" style="max-width:240px">
+                ${[[1000, '1 秒'], [1500, '1.5 秒'], [2000, '2 秒（默认）'], [3000, '3 秒'], [4000, '4 秒'], [6000, '6 秒'], [8000, '8 秒'], [10000, '10 秒']].map(([v, label]) => `<option value="${v}" ${(Number(cfg.toastDuration) || 2000) === v ? 'selected' : ''}>${label}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('versionLayout')}">
+            <div class="setting-label">${apLabel('versionLayout', '版本列表布局')}</div>
+            <div class="setting-control">
+              <select class="input" data-setting="versionLayout" style="max-width:240px">
+                <option value="list" ${cfg.versionLayout !== 'grid' ? 'selected' : ''}>列表（默认）</option>
+                <option value="grid" ${cfg.versionLayout === 'grid' ? 'selected' : ''}>网格</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('worldTabStyle')}">
+            <div class="setting-label">${apLabel('worldTabStyle', '世界管理版本栏样式')}</div>
+            <div class="setting-control">
+              <select class="input" data-setting="worldTabStyle" style="max-width:240px">
+                <option value="static" ${cfg.worldTabStyle !== 'marquee' ? 'selected' : ''}>经典</option>
+                <option value="marquee" ${cfg.worldTabStyle === 'marquee' ? 'selected' : ''}>多行弹幕滚动</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('worldTabRows')}">
+            <div class="setting-label">${apLabel('worldTabRows', '世界管理行数')}</div>
+            <div class="setting-control">
+              <select class="input" data-setting="worldTabRows" style="max-width:240px">
+                ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => `<option value="${v}" ${(Number(cfg.worldTabRows) || 2) === v ? 'selected' : ''}>${v} 行${v === 2 ? '（默认）' : ''}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="setting-row${apAttr('resetScale')}">
+            <div class="setting-label">${apLabel('resetScale', '界面比例')}</div>
+            <div class="setting-control">
+              <button class="btn btn-ghost btn-sm" data-act="reset-ui-scale">恢复默认大小</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-head"><span class="settings-title">性能</span></div>
+          <div class="setting-row">
+            <div class="setting-label">内存分配</div>
+            <div class="setting-control">
+              <div class="segmented" id="memoryModeSeg">
+                <button type="button" data-memory-mode="auto" class="${cfg.memoryAuto !== false ? 'active' : ''}">动态调优</button>
+                <button type="button" data-memory-mode="manual" class="${cfg.memoryAuto === false ? 'active' : ''}">手动</button>
+              </div>
+            </div>
+          </div>
+          <div class="mem-dynamic" id="memDynamic"${cfg.memoryAuto !== false ? '' : ' hidden'}>
+            <span class="mem-dynamic-label">当前动态内存</span>
+            <span class="mem-dynamic-value"><span id="memoryDynamicValue">${memGb}</span><span class="mem-dynamic-unit">GB</span></span>
+          </div>
+          <div class="setting-row" id="memoryManualRow"${cfg.memoryAuto === false ? '' : ' hidden'}>
+            <div class="setting-label">分配大小</div>
+            <div class="setting-control">
+              <input type="range" class="range" id="memoryRange" min="1024" max="16384" step="256" value="${Number(cfg.memoryMb) || 4096}">
+              <span class="setting-value" id="memoryValue">${memGb} GB</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-head"><span class="settings-title">下载</span></div>
+          <div class="setting-row">
+            <div class="setting-label">下载源</div>
+            <div class="setting-control">
+              <select class="input" data-setting="downloadSource" style="max-width:240px">
+                <option value="official" ${cfg.downloadSource === 'official' ? 'selected' : ''}>Mojang 官方源</option>
+                <option value="bmclapi" ${cfg.downloadSource === 'bmclapi' ? 'selected' : ''}>BMCLAPI 镜像（国内加速）</option>
+                <option value="smart" ${cfg.downloadSource === 'smart' ? 'selected' : ''}>智能多源（官方 + 多镜像回退）</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">自动安装必选依赖</div>
+            <div class="setting-control" style="justify-content:flex-end">
+              <button class="toggle ${cfg.installDependencies ? 'on' : ''}" data-setting-toggle="installDependencies" aria-label="自动安装依赖"></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-head"><span class="settings-title">账号与数据</span></div>
+          <div class="setting-row">
+            <div class="setting-label">账号管理</div>
+            <div class="setting-control" style="justify-content:flex-end">
+              <button class="btn btn-soft btn-sm" data-act="account-open">管理账号</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">日志与数据</div>
+            <div class="setting-control" style="justify-content:flex-end">
+              <button class="btn btn-ghost btn-sm" data-act="open-logs">打开日志</button>
+              <button class="btn btn-ghost btn-sm" data-act="open-data-dir">数据目录</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : 'BETA1.7'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+        </div>
+
+        <div class="settings-card more-card">
+          <button type="button" class="more-entry" data-act="goto" data-page="more">
+            <span class="more-entry-title">更多</span>
+            <span class="more-entry-arrow" data-icon="chevronRight" data-icon-size="16"></span>
+          </button>
+        </div>
+
+      </div>
+    </section>`;
+  };
+
+  window.Pages = P;
+})();
