@@ -3,7 +3,10 @@ const path = require('path');
 
 // Minecraft 1.11 之前的语言代码使用 zh_CN，之后统一为 zh_cn
 function isLegacyLang(versionId) {
-  const m = /(?:^|[^\d])1\.(\d+)(?:\.\d+)?(?:$|[^\d])/.exec(String(versionId || ''));
+  const s = String(versionId || '');
+  // 只认独立的 1.x 旧版本号（1.0 ~ 1.10），前面不能是数字或点：
+  // 否则 26.1.2 会被误判为「1.2」旧版，写入大写的 zh_CN 导致新版游戏回退英文。
+  const m = /(?:^|[^0-9.])1\.(\d+)(?![0-9])/.exec(s);
   if (!m) return false;
   return Number(m[1]) < 11;
 }

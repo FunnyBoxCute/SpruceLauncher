@@ -33,6 +33,14 @@ function replaceAll(str, vars) {
   return String(str).replace(/\$\{([^}]+)\}/g, (m, key) => (vars[key] !== undefined ? String(vars[key]) : ''));
 }
 
+// 选择的 Java 是否满足版本要求：Java 8 及更老必须精确匹配；较新版本允许 >= 要求的更高版本
+function javaSatisfies(javaMajor, requiredMajor) {
+  const major = Number(javaMajor) || 0;
+  const req = Number(requiredMajor) || 8;
+  if (req <= 8) return major === 8;
+  return major >= req;
+}
+
 function findJarVersion(chain) {
   for (const item of chain) {
     const json = item.json;
@@ -92,12 +100,28 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
   }
   const merged = M.resolveMerged(versionId);
   const chain = M.resolveChain(versionId);
-  const javaMajor = merged.javaVersion ? merged.javaVersion.majorVersion : 8;
+  const javaMajor = merged.javaVersion && merged.javaVersion.majorVersion ? Number(merged.javaVersion.majorVersion) : 8;
   let javaInfo = null;
+  let javaMismatch = null;
   if (options.javaPath) {
-    javaInfo = await J.execVersion(options.javaPath);
+    // 复用 Java 版本缓存（文件未变动时不重复执行 java -version），避免每次启动的固定等待
+    const preferred = await J.versionOf(options.javaPath);
+    // 全局/单版本设置的 Java 可能与当前版本要求不符（例如旧版本自动下载后写入的 Java 17），
+    // 此时不能直接使用，否则会出现 Unrecognized option 或 UnsupportedClassVersionError，改按版本要求匹配。
+    if (preferred && javaSatisfies(preferred.major, javaMajor)) javaInfo = preferred;
+    else if (preferred) javaMismatch = preferred;
   }
   if (!javaInfo) javaInfo = await J.pick(javaMajor);
+  if (javaMismatch) {
+    // 明确告知用户所选的 Java 与版本要求不匹配（而不是静默换一个 Java 启动）
+    onEvent({
+      type: 'java-mismatch',
+      versionId,
+      required: javaMajor,
+      selected: { path: javaMismatch.path, major: javaMismatch.major, version: javaMismatch.version, vendor: javaMismatch.vendor },
+      fallback: javaInfo ? { path: javaInfo.path, major: javaInfo.major, version: javaInfo.version, vendor: javaInfo.vendor } : null,
+    });
+  }
   if (!javaInfo) {
     // 首次启动（或本机没有符合要求的 Java 环境）时自动下载对应版本 JRE，下载完成后继续启动
     onEvent({ type: 'java-auto', phase: 'start', major: javaMajor });
@@ -105,8 +129,9 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
       onProgress: (p) => onEvent({ type: 'java-auto', phase: 'progress', major: javaMajor, ...p }),
     });
     J.clearCache();
-    try { setConfig({ javaPath: dl.path }); } catch { /* ignore */ }
-    javaInfo = (await J.execVersion(dl.path)) || { path: dl.path, major: javaMajor, version: String(javaMajor) };
+    // 不把单次自动下载的 Java 写回全局 javaPath，避免后续启动其他版本时被旧 Java 固定；
+    // 下载目录会被 Java 检测自动扫描并按版本要求挑选。
+    javaInfo = (await J.versionOf(dl.path)) || { path: dl.path, major: javaMajor, version: String(javaMajor) };
     onEvent({ type: 'java-auto', phase: 'done', major: javaMajor });
   }
 
@@ -293,4 +318,4 @@ function stopAll() {
   for (const id of runningIds()) stop(id);
 }
 
-module.exports = { launch, stop, isRunning, runningIds, stopAll, buildClasspath, flattenArguments, replaceAll };
+module.exports = { launch, stop, isRunning, runningIds, stopAll, buildClasspath, flattenArguments, replaceAll, javaSatisfies };

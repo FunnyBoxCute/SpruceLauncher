@@ -981,6 +981,72 @@ group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
   });
 });
 
+// ---------------- 启动前 Java 版本匹配 ----------------
+group('启动前 Java 版本匹配（选错 Java 时触发提示）', () => {
+  const L = require(path.join(ROOT, 'src', 'main', 'lib', 'launch'));
+  test('要求 Java 8 时必须精确为 8', () => {
+    assert.equal(L.javaSatisfies(8, 8), true);
+    assert.equal(L.javaSatisfies(17, 8), false);
+    assert.equal(L.javaSatisfies(21, 8), false);
+  });
+  test('较新版本允许 >= 要求的更高版本，低了则判定不匹配', () => {
+    assert.equal(L.javaSatisfies(17, 17), true);
+    assert.equal(L.javaSatisfies(21, 17), true);
+    assert.equal(L.javaSatisfies(17, 21), false);
+    assert.equal(L.javaSatisfies(25, 25), true);
+    assert.equal(L.javaSatisfies(25, 21), true);
+    assert.equal(L.javaSatisfies(17, 25), false);
+  });
+  test('chooseJava 精确匹配优先，否则取满足要求的最低版本', () => {
+    const J = require(path.join(ROOT, 'src', 'main', 'lib', 'java'));
+    const list = [{ major: 25, path: 'a' }, { major: 17, path: 'b' }, { major: 21, path: 'c' }, { major: 8, path: 'd' }];
+    assert.equal(J.chooseJava(list, 17).path, 'b');
+    assert.equal(J.chooseJava(list, 21).path, 'c');
+    assert.equal(J.chooseJava(list, 22).path, 'a'); // 无 22 → 向上取 25
+    assert.equal(J.chooseJava(list, 8).path, 'd'); // Java 8 必须精确为 8
+    assert.equal(J.chooseJava([{ major: 17 }], 8), null); // 没有 Java 8 时不能用高版本替代
+    assert.equal(J.chooseJava([], 17), null);
+  });
+});
+
+// ---------------- 游戏默认选项（语言 / 垂直同步） ----------------
+group('游戏默认选项：语言代码与版本号识别', () => {
+  const Prefs = require(path.join(ROOT, 'src', 'main', 'lib', 'gameprefs'));
+  test('新版版本号 26.x 不会被误判为 1.x 旧版', () => {
+    assert.equal(Prefs.isLegacyLang('26.1.2'), false);
+    assert.equal(Prefs.isLegacyLang('26.1.2-Fabric 0.19.5'), false);
+    assert.equal(Prefs.isLegacyLang('26.3-NeoForge_26.3.0.119'), false);
+    assert.equal(Prefs.isLegacyLang('1.11.2'), false);
+    assert.equal(Prefs.isLegacyLang('1.12.2-Forge_14.23.5.2847-OptiFine_G5'), false);
+    assert.equal(Prefs.isLegacyLang('1.20.1'), false);
+  });
+  test('1.10 及更早（含 b1.7.3）仍使用旧语言代码', () => {
+    assert.equal(Prefs.isLegacyLang('1.10.2'), true);
+    assert.equal(Prefs.isLegacyLang('1.7.10'), true);
+    assert.equal(Prefs.isLegacyLang('b1.7.3'), true);
+    assert.equal(Prefs.isLegacyLang('1.0'), true);
+  });
+  test('26.1.2 的 options.txt 会把 zh_CN 纠正为小写 zh_cn', () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'lang-'));
+    const f = path.join(dir, 'options.txt');
+    fs.writeFileSync(f, 'version:4790\r\nlang:zh_CN\r\nenableVsync:true\r\n', 'utf8');
+    Prefs.applyDefaultOptions(dir, '26.1.2');
+    const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/);
+    assert.ok(lines.includes('lang:zh_cn'), `应改为 zh_cn，实际：${JSON.stringify(lines)}`);
+    assert.ok(!lines.some((l) => l.includes('zh_CN')), '不应残留 zh_CN');
+    assert.ok(lines.includes('enableVsync:true'), '已存在 enableVsync 时不应强制改动');
+  });
+  test('1.7.10 写入大写 zh_CN，并在首次接管时关闭垂直同步', () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'lang-old-'));
+    const f = path.join(dir, 'options.txt');
+    fs.writeFileSync(f, 'version:1343\r\nenableVsync:true\r\n', 'utf8');
+    Prefs.applyDefaultOptions(dir, '1.7.10', { force: true });
+    const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/);
+    assert.ok(lines.includes('lang:zh_CN'));
+    assert.ok(lines.includes('enableVsync:false'));
+  });
+});
+
 // ---------------- 汇总 ----------------
 const failed = results.filter((r) => !r.ok);
 console.log(`\n========================================`);

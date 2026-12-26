@@ -18,6 +18,16 @@ function cacheFile() {
   return path.join(P.cacheDir(), 'java.json');
 }
 
+function readDiskCacheAnyAge() {
+  try {
+    const data = JSON.parse(fs.readFileSync(cacheFile(), 'utf8'));
+    if (!data || !Array.isArray(data.list)) return null;
+    return data.list;
+  } catch {
+    return null;
+  }
+}
+
 function readDiskCache() {
   try {
     const data = JSON.parse(fs.readFileSync(cacheFile(), 'utf8'));
@@ -63,7 +73,10 @@ function execVersion(javaPath) {
       else if (lower.includes('microsoft')) vendor = 'Microsoft OpenJDK';
       else if (lower.includes('bellsoft') || lower.includes('liberica')) vendor = 'Liberica';
       else if (lower.includes('oracle')) vendor = 'Oracle';
-      resolve({ path: javaPath, version: v.raw, major: v.major, vendor });
+      // 记录可执行文件修改时间：路径未变时可直接复用检测结果，不必每次启动都运行 java -version
+      let mtimeMs = 0;
+      try { mtimeMs = fs.statSync(javaPath).mtimeMs; } catch { /* ignore */ }
+      resolve({ path: javaPath, version: v.raw, major: v.major, vendor, mtimeMs });
     });
   });
 }
@@ -163,13 +176,19 @@ async function detect(force = false) {
   }
   const list = candidatePaths();
   const results = [];
-  for (const p of list) {
-    const v = await execVersion(p);
-    if (v) {
-      v.recommended = v.major >= 21;
-      results.push(v);
+  // 并行检测各 Java（每个都要启动一次 JVM，串行耗时叠加；并发上限 6 避免过度占用）
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(6, list.length) }, async () => {
+    while (cursor < list.length) {
+      const p = list[cursor++];
+      const v = await execVersion(p);
+      if (v) {
+        v.recommended = v.major >= 21;
+        results.push(v);
+      }
     }
-  }
+  });
+  await Promise.all(workers);
   results.sort((a, b) => b.major - a.major);
   cache = results;
   cacheTime = Date.now();
@@ -177,9 +196,9 @@ async function detect(force = false) {
   return results;
 }
 
-async function pick(requiredMajor) {
-  const list = await detect();
-  if (!list.length) return null;
+// 纯函数：从已检测的 Java 列表中按版本要求挑选（精确匹配优先；Java 8 必须有 8，较新版本允许取最小的 >= 要求版本）
+function chooseJava(list, requiredMajor) {
+  if (!Array.isArray(list) || !list.length) return null;
   const exact = list.find((j) => j.major === requiredMajor);
   if (exact) return exact;
   const req = requiredMajor || 8;
@@ -187,6 +206,42 @@ async function pick(requiredMajor) {
   if (req <= 8) return null;
   const higher = list.filter((j) => j.major >= req).sort((a, b) => a.major - b.major)[0];
   return higher || null;
+}
+
+// 按路径取 Java 版本：文件未变动（mtime 一致）时直接复用缓存，避免每次启动都运行 java -version
+async function versionOf(javaPath) {
+  if (!javaPath) return null;
+  const key = path.resolve(String(javaPath));
+  for (const list of [cache, readDiskCacheAnyAge()]) {
+    if (!Array.isArray(list)) continue;
+    const hit = list.find((j) => j && j.path && path.resolve(j.path) === key && j.mtimeMs);
+    if (!hit) continue;
+    try {
+      if (fs.statSync(hit.path).mtimeMs === hit.mtimeMs) return hit;
+    } catch { /* 文件已不存在，重新检测 */ }
+  }
+  const v = await execVersion(javaPath);
+  if (v) {
+    const base = (cache || readDiskCacheAnyAge() || []).filter((j) => j && j.path && path.resolve(j.path) !== key);
+    base.push(v);
+    base.sort((a, b) => (b.major || 0) - (a.major || 0));
+    cache = base;
+    cacheTime = cacheTime || Date.now();
+    writeDiskCache(base);
+  }
+  return v;
+}
+
+async function pick(requiredMajor) {
+  // 快速路径：先用已知缓存挑选（只确认文件仍存在），缓存无法满足时再完整扫描本机 Java
+  const known = cache || readDiskCacheAnyAge() || [];
+  const alive = known.filter((j) => {
+    try { return Boolean(j && j.path && fs.existsSync(j.path)); } catch { return false; }
+  });
+  const fast = chooseJava(alive, requiredMajor);
+  if (fast) return fast;
+  const list = await detect();
+  return chooseJava(list, requiredMajor);
 }
 
 async function downloadJava(major, { onProgress } = {}) {
@@ -260,6 +315,6 @@ async function downloadJava(major, { onProgress } = {}) {
 }
 
 module.exports = {
-  detect, pick, downloadJava, execVersion,
+  detect, pick, downloadJava, execVersion, versionOf, chooseJava,
   clearCache: () => { cache = null; cacheTime = 0; try { fs.rmSync(cacheFile(), { force: true }); } catch { /* ignore */ } },
 };

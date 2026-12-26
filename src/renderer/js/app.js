@@ -2720,6 +2720,21 @@
       const key = ev.versionId || 'game';
       const text = (State.gameLogs[key] || '') + (ev.text || '');
       State.gameLogs[key] = text.length > 60000 ? text.slice(-60000) : text;
+    } else if (ev.type === 'java-mismatch') {
+      const need = Number(ev.required) || 8;
+      const needLabel = need > 8 ? `Java ${need} 及以上` : 'Java 8';
+      const chosen = ev.selected || {};
+      const chosenLabel = chosen.major ? `Java ${chosen.major}` : '所选 Java';
+      const fallback = ev.fallback;
+      const next = fallback && fallback.major
+        ? `已自动改用 Java ${fallback.major} 启动，可在设置中调整 Java 选择。`
+        : `正在自动下载 ${needLabel}，完成后继续启动。`;
+      window.Components.toast({
+        type: 'error',
+        title: 'Java 版本不匹配',
+        text: `《${ev.versionId || ''}》需要 ${needLabel}，你选择的是 ${chosenLabel}。${next}`,
+        duration: 10000,
+      });
     } else if (ev.type === 'java-auto') {
       if (ev.phase === 'start') {
         if (State.javaToast) { try { State.javaToast.close(); } catch { /* ignore */ } }
