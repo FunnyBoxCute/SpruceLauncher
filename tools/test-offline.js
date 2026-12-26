@@ -82,6 +82,8 @@ const Theme = require(path.join(ROOT, 'src/main/lib/theme'));
 const Store = require(path.join(ROOT, 'src/main/lib/store'));
 const P = require(path.join(ROOT, 'src/main/lib/paths'));
 const upgradeInternal = U._internal;
+const Platform = require(path.join(ROOT, 'src/main/lib/platform'));
+const Archive = require(path.join(ROOT, 'src/main/lib/archive'));
 
 // ---------------- 迷你测试框架 ----------------
 const results = [];
@@ -582,6 +584,400 @@ group('配置存储 Store.DEFAULT_CONFIG / getConfig / setConfig', () => {
     assert.equal(onDisk.selectedVersion, '1.21.4');
     assert.equal(onDisk.liteMode, false);
     assert.ok(P.configFile().startsWith(tmpRoot));
+  });
+});
+
+// =====================================================================
+// macOS / 跨平台辅助与 tar.gz 解压
+function makeTarHeader(name, size, mode, type) {
+  const hdr = Buffer.alloc(512, 0);
+  hdr.write(name, 0, 100, 'utf8');
+  hdr.write(`${mode.toString(8).padStart(7, '0')}\0`, 100, 8, 'ascii');
+  hdr.write('0000000\0', 108, 8, 'ascii');
+  hdr.write('0000000\0', 116, 8, 'ascii');
+  hdr.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii');
+  hdr.write('00000000000\0', 136, 12, 'ascii');
+  hdr.fill(0x20, 148, 156);
+  hdr.write(type, 156, 1, 'ascii');
+  hdr.write('ustar\0', 257, 6, 'ascii');
+  hdr.write('00', 263, 2, 'ascii');
+  let sum = 0;
+  for (const b of hdr) sum += b;
+  hdr.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+  return hdr;
+}
+function makeTarGz(entries) {
+  const chunks = [];
+  for (const e of entries) {
+    if (e.type === '5') {
+      chunks.push(makeTarHeader(e.name, 0, 0o755, '5'));
+    } else if (e.type === 'L') {
+      chunks.push(makeTarHeader('././@LongLink', e.data.length, 0o644, 'L'));
+      chunks.push(e.data);
+      const pad = (512 - (e.data.length % 512)) % 512;
+      if (pad) chunks.push(Buffer.alloc(pad, 0));
+    } else {
+      const data = Buffer.from(e.data || '');
+      chunks.push(makeTarHeader(e.name, data.length, e.mode || 0o644, e.type || '0'));
+      chunks.push(data);
+      const pad = (512 - (data.length % 512)) % 512;
+      if (pad) chunks.push(Buffer.alloc(pad, 0));
+    }
+  }
+  chunks.push(Buffer.alloc(1024, 0));
+  return zlib.gzipSync(Buffer.concat(chunks));
+}
+
+group('平台辅助 Platform（Windows / macOS / Linux 分支）', () => {
+  test('系统名与 Java 可执行文件命名', () => {
+    assert.equal(Platform.osName('win32'), 'windows');
+    assert.equal(Platform.osName('darwin'), 'osx');
+    assert.equal(Platform.osName('linux'), 'linux');
+    assert.equal(Platform.javaBinName('win32'), 'java.exe');
+    assert.equal(Platform.javaBinName('darwin'), 'java');
+    assert.equal(Platform.javaBinName('linux'), 'java');
+  });
+  test('JRE 下载归档格式：Windows 为 zip，macOS / Linux 为 tar.gz', () => {
+    assert.equal(Platform.jreArchiveExt('win32'), '.zip');
+    assert.equal(Platform.jreArchiveExt('darwin'), '.tar.gz');
+    assert.equal(Platform.jreArchiveExt('linux'), '.tar.gz');
+  });
+  test('Adoptium 平台与架构参数', () => {
+    assert.equal(Platform.adoptiumOs('win32'), 'windows');
+    assert.equal(Platform.adoptiumOs('darwin'), 'mac');
+    assert.equal(Platform.adoptiumOs('linux'), 'linux');
+    assert.equal(Platform.adoptiumArch('x64'), 'x64');
+    assert.equal(Platform.adoptiumArch('arm64'), 'aarch64');
+  });
+  test('macOS Java 搜索目录包含系统 JDK、Homebrew、SDKMAN', () => {
+    const roots = Platform.unixJavaRoots({ platform: 'darwin', home: '/Users/alice' });
+    assert.ok(roots.includes('/Library/Java/JavaVirtualMachines'));
+    assert.ok(roots.includes('/opt/homebrew/opt'));
+    assert.ok(roots.includes(path.join('/Users/alice', '.sdkman', 'candidates', 'java')));
+    assert.ok(Platform.unixJavaBinaries({ platform: 'darwin' }).includes('/opt/homebrew/bin/java'));
+    assert.ok(!Platform.unixJavaRoots({ platform: 'darwin', home: '/Users/alice' }).includes('/usr/lib/jvm'));
+  });
+  test('陶瓦联机按平台与架构选择官方资产名', () => {
+    assert.equal(Platform.terracottaAssetName('v0.4.2', 'win32', 'x64'), 'terracotta-0.4.2-windows-x86_64-pkg.tar.gz');
+    assert.equal(Platform.terracottaAssetName('0.4.2', 'darwin', 'arm64'), 'terracotta-0.4.2-macos-arm64-pkg.tar.gz');
+    assert.equal(Platform.terracottaAssetName('0.4.2', 'darwin', 'x64'), 'terracotta-0.4.2-macos-x86_64-pkg.tar.gz');
+    assert.equal(Platform.terracottaAssetName('0.4.2', 'linux', 'x64'), 'terracotta-0.4.2-linux-x86_64-pkg.tar.gz');
+    const pat = new RegExp(Platform.terracottaAssetPattern('darwin', 'arm64'), 'i');
+    assert.equal(pat.test('terracotta-0.4.2-macos-arm64-pkg.tar.gz'), true);
+    assert.equal(pat.test('terracotta-0.4.2-windows-x86_64-pkg.tar.gz'), false);
+  });
+});
+
+group('tar.gz 解压与 Java 定位 Archive', () => {
+  const dest = path.join(tmpRoot, 'tar-extract');
+  const gz = makeTarGz([
+    { name: 'jdk-21-jre/', type: '5' },
+    { name: 'jdk-21-jre/Contents/', type: '5' },
+    { name: 'jdk-21-jre/Contents/Home/', type: '5' },
+    { name: 'jdk-21-jre/Contents/Home/bin/java', data: '#!/bin/sh\n', mode: 0o755 },
+    { name: 'jdk-21-jre/Contents/Home/lib/server/libjvm.dylib', data: 'dylib', mode: 0o755 },
+    { name: 'jdk-21-jre/Contents/Home/release', data: 'JAVA_VERSION="21.0.5"\n', mode: 0o644 },
+    { name: '../evil.txt', data: 'escape', mode: 0o644 },
+  ]);
+  const written = Archive.extractTarGz(gz, dest, { platform: process.platform });
+
+  test('解压出 JRE 文件且拒绝路径穿越', () => {
+    assert.ok(written.length >= 3);
+    assert.equal(fs.existsSync(path.join(dest, 'jdk-21-jre', 'Contents', 'Home', 'bin', 'java')), true);
+    assert.equal(fs.existsSync(path.join(dest, 'jdk-21-jre', 'Contents', 'Home', 'release')), true);
+    assert.equal(fs.existsSync(path.join(tmpRoot, 'evil.txt')), false);
+  });
+  test('可执行文件保留执行权限（非 Windows）', () => {
+    if (process.platform === 'win32') return;
+    const mode = fs.statSync(path.join(dest, 'jdk-21-jre', 'Contents', 'Home', 'bin', 'java')).mode & 0o111;
+    assert.ok(mode !== 0, 'java 应带可执行位');
+  });
+  test('在 macOS JRE 嵌套目录中定位 java（Contents/Home/bin/java）', () => {
+    const jarRoot = path.join(tmpRoot, 'fake-jre');
+    const binDir = path.join(jarRoot, 'temurin-21.jdk', 'Contents', 'Home', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(binDir, 'java'), 'x');
+    const found = Archive.findJavaBinary(jarRoot, 'darwin');
+    assert.equal(found, path.join(binDir, 'java'));
+    assert.equal(Archive.findJavaBinary(path.join(tmpRoot, 'not-exist-jre'), 'darwin'), '');
+  });
+  test('Windows 目录结构定位 java.exe', () => {
+    const jarRoot = path.join(tmpRoot, 'fake-jre-win');
+    const binDir = path.join(jarRoot, 'jdk-21-jre', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(binDir, 'java.exe'), 'x');
+    assert.equal(Archive.findJavaBinary(jarRoot, 'win32'), path.join(binDir, 'java.exe'));
+  });
+  test('GNU 长文件名（L 头）解析', () => {
+    const longName = path.join('deep', 'a'.repeat(60), 'b'.repeat(60), 'release');
+    const gz2 = makeTarGz([
+      { type: 'L', data: Buffer.from(`${longName}\0`, 'utf8') },
+      { name: 'truncated', data: 'ok', mode: 0o644 },
+    ]);
+    const d2 = path.join(tmpRoot, 'tar-long');
+    Archive.extractTarGz(gz2, d2, { platform: process.platform });
+    assert.equal(fs.readFileSync(path.join(d2, longName), 'utf8'), 'ok');
+  });
+});
+
+group('多实例安装（版本命名与基础版本识别）', () => {
+  test('合法名称：中文、空格、连字符与数字均可', () => {
+    for (const n of ['26.4-生存', '生存服', 'My Instance 2', '1.21.1 Fabric']) {
+      const r = I.validateInstanceName(n);
+      assert.equal(r.ok, true, n);
+      assert.equal(r.name, n);
+    }
+    assert.equal(I.validateInstanceName('  生存服  ').name, '生存服');
+  });
+  test('拒绝空名称、路径分隔符、非法字符与系统保留名', () => {
+    for (const n of ['', '   ', 'a/b', 'a\\b', '..', '.', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b', '结尾. ', 'CON', 'nul.txt', 'com1', 'LPT9']) {
+      assert.equal(I.validateInstanceName(n).ok, false, JSON.stringify(n));
+    }
+    assert.equal(I.validateInstanceName('a'.repeat(65)).ok, false);
+    assert.equal(I.validateInstanceName('a'.repeat(64)).ok, true);
+  });
+  test('自定义实例从 _spruceBaseVersion 还原真实游戏版本', () => {
+    const json = { id: '26.4', type: 'release', _spruceBaseVersion: '26.4', downloads: { client: { sha1: 'x' } } };
+    assert.equal(M.inferGameVersionFast('生存服', json), '26.4');
+    assert.equal(M.inferGameVersionFast('26.4-生存', json), '26.4');
+  });
+  test('自定义实例的目录名与 jar 名一致，且能按继承解析启动（与主进程一致）', () => {
+    const json = { id: '26.4', type: 'release', mainClass: 'net.minecraft.client.main.Main', _spruceBaseVersion: '26.4', arguments: { game: [] }, libraries: [] };
+    const root = path.join(tmpRoot, 'multi-instance');
+    const dir = path.join(root, 'versions', '生存服');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '生存服.json'), JSON.stringify(json));
+    fs.writeFileSync(path.join(dir, '生存服.jar'), 'jar');
+    const prevCfg = Store.getConfig();
+    try {
+      Store.setConfig({ gameDir: root, versionIsolation: true });
+      const list = M.listInstalled();
+      const inst = list.find((v) => v.id === '生存服');
+      assert.ok(inst, '应识别自定义命名的实例');
+      assert.equal(inst.gameVersion, '26.4');
+      assert.equal(inst.loader, 'vanilla');
+      assert.equal(inst.installed, true);
+      const merged = M.resolveMerged('生存服');
+      assert.equal(merged.id, '生存服');
+      assert.equal(merged.mainClass, 'net.minecraft.client.main.Main');
+    } finally {
+      Store.setConfig({ gameDir: prevCfg.gameDir, versionIsolation: prevCfg.versionIsolation });
+    }
+  });
+});
+
+group('拖入整合包与模组解析（含 PCL / CurseForge / HMCL / MMC / MCBBS 兼容）', () => {
+  const Drop = require(path.join(ROOT, 'src/main/lib/dropimport'));
+
+  test('MC 版本区间匹配：精确、比较符、Maven 区间、~ / 通配符与 OR', () => {
+    assert.equal(Drop.mcVersionSatisfies('1.20.1', '1.20.1'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.20.4', '1.20.1'), false);
+    assert.equal(Drop.mcVersionSatisfies('1.20.1', '>=1.20'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.19.4', '>=1.20'), false);
+    assert.equal(Drop.mcVersionSatisfies('1.20.4', '>=1.20 <1.21'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.21', '>=1.20 <1.21'), false);
+    assert.equal(Drop.mcVersionSatisfies('1.20.1', '[1.20,1.21)'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.21', '[1.20,1.21)'), false);
+    assert.equal(Drop.mcVersionSatisfies('1.20.1', '[1.20.1]'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.20.2', '[1.20.1]'), false);
+    assert.equal(Drop.mcVersionSatisfies('1.20.4', '~1.20'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.21', '~1.20'), false);
+    assert.equal(Drop.mcVersionSatisfies('1.20.2', '1.20.x'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.21', '1.20.x'), false);
+    assert.equal(Drop.mcVersionSatisfies('1.19.2', '1.19.2 || >=1.20 <1.21'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.20.1', '1.19.2 || >=1.20 <1.21'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.18.2', '1.19.2 || >=1.20 <1.21'), false);
+    assert.equal(Drop.mcVersionSatisfies('1.16.5', '(,1.16.5],[1.18,1.19)'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.18.2', '(,1.16.5],[1.18,1.19)'), true);
+    assert.equal(Drop.mcVersionSatisfies('1.17.1', '(,1.16.5],[1.18,1.19)'), false);
+    assert.equal(Drop.mcVersionSatisfies('26.4', ''), true);
+  });
+
+  test('识别 Fabric 模组元数据（依赖范围与 Fabric API）', () => {
+    const m = Drop.parseModMetadata({
+      'fabric.mod.json': JSON.stringify({ id: 'sodium', name: 'Sodium', depends: { minecraft: '>=1.20 <1.21', 'fabric-api': '*' } }),
+    });
+    assert.equal(m.isMod, true);
+    assert.equal(m.loader, 'fabric');
+    assert.equal(m.mcRange, '>=1.20 <1.21');
+    assert.equal(m.needsFabricApi, true);
+    const api = Drop.parseModMetadata({ 'fabric.mod.json': JSON.stringify({ id: 'fabric-api', depends: { minecraft: '*' } }) });
+    assert.equal(api.needsFabricApi, false);
+    assert.equal(api.mcRange, '*');
+  });
+
+  test('识别 Quilt 与 NeoForge 模组元数据', () => {
+    const q = Drop.parseModMetadata({ 'quilt.mod.json': JSON.stringify({ quilt_loader: { id: 'qmod', depends: [{ id: 'minecraft', versions: '>=1.20' }] } }) });
+    assert.equal(q.loader, 'quilt');
+    assert.equal(q.mcRange, '>=1.20');
+    const nf = Drop.parseModMetadata({ 'META-INF/neoforge.mods.toml': 'modId="mymod"\n[[dependencies.mymod]]\nmodId="minecraft"\nversionRange="[1.20.2,)"' });
+    assert.equal(nf.loader, 'neoforge');
+    assert.equal(nf.mcRange, '[1.20.2,)');
+    assert.equal(Drop.mcVersionSatisfies('1.20.4', nf.mcRange), true);
+    assert.equal(Drop.mcVersionSatisfies('1.20.1', nf.mcRange), false);
+  });
+
+  test('识别 Forge mods.toml 与 mcmod.info 元数据', () => {
+    const f = Drop.parseModMetadata({ 'META-INF/mods.toml': '[[dependencies.foo]]\nmodId="minecraft"\nversionRange="[1.20,1.21)"' });
+    assert.equal(f.loader, 'forge');
+    assert.equal(f.mcRange, '[1.20,1.21)');
+    const legacy = Drop.parseModMetadata({ 'mcmod.info': JSON.stringify([{ modid: 'ic2', name: 'IC2', mcversion: '1.12.2' }]) });
+    assert.equal(legacy.loader, 'forge');
+    assert.equal(legacy.mcRange, '1.12.2');
+    assert.equal(legacy.name, 'IC2');
+  });
+
+  test('模组优先复用本地兼容实例（当前选中优先，加载器与区间须匹配）', () => {
+    const installed = [
+      { id: 'f1', gameVersion: '1.20.1', loader: 'fabric', installed: true },
+      { id: 'f2', gameVersion: '1.20.4', loader: 'fabric', installed: true },
+      { id: 'forgex', gameVersion: '1.20.1', loader: 'forge', installed: true },
+    ];
+    const mod = { loader: 'fabric', mcRange: '>=1.20 <1.21' };
+    const c1 = Drop.chooseCompatibleVersion({ mod, installed, preferredId: 'f2' });
+    assert.equal(c1.mode, 'installed');
+    assert.equal(c1.versionId, 'f2');
+    const c2 = Drop.chooseCompatibleVersion({ mod: { loader: 'forge', mcRange: '[1.20,1.21)' }, installed, preferredId: 'f1' });
+    assert.equal(c2.versionId, 'forgex');
+  });
+
+  test('本地无兼容版本时自动选兼容版本下载（文件名提示优先，其次区间下界）', () => {
+    const manifest = [
+      { id: '1.21.4', type: 'release' }, { id: '1.21', type: 'release' },
+      { id: '1.20.4', type: 'release' }, { id: '1.20.1', type: 'release' },
+      { id: '1.20', type: 'release' }, { id: '24w01a', type: 'snapshot' },
+    ];
+    const c1 = Drop.chooseCompatibleVersion({
+      mod: { loader: 'fabric', mcRange: '>=1.20 <1.21' }, installed: [], manifestVersions: manifest, fileName: 'sodium-fabric-mc1.20.1-0.5.8.jar',
+    });
+    assert.equal(c1.mode, 'download');
+    assert.equal(c1.gameVersion, '1.20.1');
+    const c2 = Drop.chooseCompatibleVersion({ mod: { loader: 'fabric', mcRange: '>=1.20' }, installed: [], manifestVersions: manifest });
+    assert.equal(c2.gameVersion, '1.20');
+    const c3 = Drop.chooseCompatibleVersion({ mod: { loader: 'forge', mcRange: '1.12.2' }, installed: [], manifestVersions: manifest });
+    assert.equal(c3.gameVersion, '');
+  });
+
+  test('PCL 风格格式识别优先级与套一层文件夹', () => {
+    const f1 = Drop.findPackFormat(['整合包A/mmc-pack.json', '整合包A/manifest.json', '整合包A/instance.cfg'], () => '{}');
+    assert.equal(f1.format, 'mmc');
+    assert.equal(f1.base, '整合包A/');
+    const f2 = Drop.findPackFormat(['mcbbs.packmeta', 'manifest.json'], () => '{}');
+    assert.equal(f2.format, 'mcbbs');
+    const f3 = Drop.findPackFormat(['manifest.json'], () => '{"addons":[{"id":"game","version":"1.20.1"}]}');
+    assert.equal(f3.format, 'mcbbs');
+    const f4 = Drop.findPackFormat(['p/manifest.json'], () => '{"minecraft":{"version":"1.20.1"}}');
+    assert.equal(f4.format, 'curseforge');
+    assert.equal(f4.base, 'p/');
+    assert.equal(Drop.findPackFormat(['modpack.json'], () => '{}').format, 'hmcl');
+    assert.equal(Drop.findPackFormat(['modrinth.index.json'], () => '{}').format, 'modrinth');
+  });
+
+  test('识别 PCL 带启动器压缩包与普通 .minecraft / mods 压缩包', () => {
+    const emb = Drop.findPackFormat(['PCL.exe', '外层/modpack.mrpack'], () => '');
+    assert.equal(emb.format, 'embedded');
+    assert.equal(emb.innerPath, '外层/modpack.mrpack');
+    const mcz = Drop.findPackFormat(['外层/.minecraft/versions/1.20.1/1.20.1.json', '外层/.minecraft/mods/a.jar'], () => '{}');
+    assert.equal(mcz.format, 'minecraft-zip');
+    assert.equal(mcz.base, '外层/.minecraft/');
+    assert.equal(mcz.innerVersion, '1.20.1');
+    const mz = Drop.findPackFormat(['外层/mods/a.jar', '外层/config/x.toml'], () => '');
+    assert.equal(mz.format, 'mods-zip');
+    assert.equal(mz.base, '外层/');
+  });
+
+  test('CurseForge manifest 解析：primary 加载器、版本号与自定义 overrides', () => {
+    const m = Drop.parseCurseForgeMeta({
+      name: '我的世界整合包',
+      minecraft: { version: '1.20.1', modLoaders: [{ id: 'fabric-0.15.7' }, { id: 'neoforge-47.1.105', primary: true }] },
+      files: [{ projectID: 238222, fileID: 4701234, required: true }],
+      overrides: 'override-dir',
+    });
+    assert.equal(m.gameVersion, '1.20.1');
+    assert.equal(m.loader, 'neoforge');
+    assert.equal(m.loaderVersion, '47.1.105');
+    assert.equal(m.overridesDir, 'override-dir');
+    assert.equal(m.files.length, 1);
+    const forge = Drop.parseCurseForgeMeta({ minecraft: { version: '1.20.1', modLoaders: [{ id: 'forge-47.2.0' }] } });
+    assert.equal(forge.loader, 'forge');
+    assert.equal(forge.loaderVersion, '47.2.0');
+    assert.equal(forge.overridesDir, 'overrides');
+  });
+
+  test('MCBBS（addons 数组/对象）、MMC（含 instance.cfg 名称）与 HMCL 解析', () => {
+    const mcbbsArr = Drop.parseMcbbsMeta({ name: '包A', addons: [{ id: 'game', version: '1.18.2' }, { id: 'forge', version: '40.2.0' }] });
+    assert.equal(mcbbsArr.gameVersion, '1.18.2');
+    assert.equal(mcbbsArr.loader, 'forge');
+    assert.equal(mcbbsArr.loaderVersion, '40.2.0');
+    const mcbbsObj = Drop.parseMcbbsMeta({ name: '包B', addons: { game: '1.20.1', fabric: '0.15.7' } });
+    assert.equal(mcbbsObj.gameVersion, '1.20.1');
+    assert.equal(mcbbsObj.loader, 'fabric');
+    assert.equal(mcbbsObj.loaderVersion, '0.15.7');
+    const mmc = Drop.parseMmcMeta({ components: [
+      { uid: 'net.minecraft', version: '1.20.1' },
+      { uid: 'org.lwjgl3', version: '3.3.1' },
+      { uid: 'net.fabricmc.fabric-loader', version: '0.15.11' },
+    ] }, '[General]\nname=我的 MMC 实例\n');
+    assert.equal(mmc.gameVersion, '1.20.1');
+    assert.equal(mmc.loader, 'fabric');
+    assert.equal(mmc.loaderVersion, '0.15.11');
+    assert.equal(mmc.name, '我的 MMC 实例');
+    const hmcl = Drop.parseHmclMeta({ name: 'H包', gameVersion: '1.19.2', modLoader: { type: 'forge', version: '43.2.0' } });
+    assert.equal(hmcl.gameVersion, '1.19.2');
+    assert.equal(hmcl.loader, 'forge');
+    assert.equal(hmcl.loaderVersion, '43.2.0');
+    const mr = Drop.parseMrpackMeta({ name: 'M包', dependencies: { minecraft: '1.20.1', 'quilt-loader': '0.23.0' } });
+    assert.equal(mr.loader, 'quilt');
+    assert.equal(mr.loaderVersion, '0.23.0');
+  });
+});
+
+// ---------------- 启动器自动更新（GitHub Releases） ----------------
+group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
+  const SU = require(path.join(ROOT, 'src', 'main', 'lib', 'selfupdate'));
+  test('BETA 版本号比较支持跨位数与 v 前缀', () => {
+    assert.equal(SU.compareVersions('BETA1.8', 'BETA1.7'), 1);
+    assert.equal(SU.compareVersions('BETA1.10', 'BETA1.9'), 1);
+    assert.equal(SU.compareVersions('vBETA1.7', 'BETA1.7'), 0);
+    assert.equal(SU.compareVersions('v1.7.0', 'BETA1.7'), 0);
+    assert.equal(SU.compareVersions('BETA1.7', 'BETA1.7.1'), -1);
+    assert.equal(SU.compareVersions('2.0.0', 'BETA1.99'), 1);
+  });
+  test('pickRelease 跳过草稿并兼容 Pre-release', () => {
+    const rel = SU.pickRelease([
+      { tag_name: 'BETA1.9', draft: true },
+      { tag_name: 'BETA1.8', draft: false, prerelease: true },
+      { tag_name: 'BETA1.7', draft: false, prerelease: false },
+    ]);
+    assert.equal(rel.tag_name, 'BETA1.8');
+    assert.equal(SU.pickRelease([{ tag_name: 'BETA1.9', draft: true }]), null);
+    assert.equal(SU.pickRelease([]), null);
+  });
+  test('pickAsset 按平台与架构挑选安装包及校验文件', () => {
+    const rel = {
+      assets: [
+        { name: 'SHA256SUMS.txt', size: 200, browser_download_url: 'https://x/sha' },
+        { name: '云杉启动器-BETA1.8-安装程序.exe', size: 1000, browser_download_url: 'https://x/win' },
+        { name: 'spruce-launcher-BETA1.8-macos-arm64.tar.gz', size: 2000, browser_download_url: 'https://x/maca' },
+        { name: 'spruce-launcher-BETA1.8-macos-x64.tar.gz', size: 2100, browser_download_url: 'https://x/macx' },
+      ],
+    };
+    const w = SU.pickAsset(rel, 'win32', 'x64');
+    assert.equal(w.name, '云杉启动器-BETA1.8-安装程序.exe');
+    assert.equal(w.sha256Url, 'https://x/sha');
+    const ma = SU.pickAsset(rel, 'darwin', 'arm64');
+    assert.equal(ma.name, 'spruce-launcher-BETA1.8-macos-arm64.tar.gz');
+    const mx = SU.pickAsset(rel, 'darwin', 'x64');
+    assert.equal(mx.name, 'spruce-launcher-BETA1.8-macos-x64.tar.gz');
+    assert.equal(SU.pickAsset({ assets: [{ name: 'a.zip' }] }, 'win32', 'x64'), null);
+  });
+  test('parseSha256Text 支持 sha256sum 双列格式并按文件名匹配', () => {
+    const h1 = 'a'.repeat(64);
+    const h2 = 'b'.repeat(64);
+    const txt = `${h1}  other.exe\n${h2} *云杉启动器-BETA1.8-安装程序.exe\n`;
+    assert.equal(SU.parseSha256Text(txt, '云杉启动器-BETA1.8-安装程序.exe'), h2);
+    assert.equal(SU.parseSha256Text(h1, '任意'), h1);
+    assert.equal(SU.parseSha256Text('not a hash', 'x'), '');
   });
 });
 

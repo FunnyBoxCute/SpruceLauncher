@@ -6,19 +6,24 @@ const fs = require('fs');
 
 /**
  * 所有运行时路径集中在这里。
- * 数据目录默认 %APPDATA%/.spruce（可在设置里改游戏目录，但配置/账号始终在数据目录）
+ * 数据目录默认 <系统用户数据目录>/.spruce：
+ *   Windows：%APPDATA%\.spruce
+ *   macOS：~/Library/Application Support/.spruce
+ *   Linux：~/.config/.spruce
+ * （可在设置里改游戏目录，但配置/账号始终在数据目录）
  */
 function appData() {
   return app.getPath('appData');
 }
 
 /**
- * 单 EXE 便携模式下，外层自解压器会把 EXE 所在目录传进来。
- * 数据目录放在 EXE 同目录的 .spruce 下，首次打开自动生成。
+ * 便携模式：外层自解压器或测试脚本通过 SPRUCE_PORTABLE_DIR 指定数据目录。
+ * Windows 直接便携模式：EXE 与 resources/app 同目录时数据放在 EXE 同目录的 .spruce 下；
+ * macOS / Linux 打包版数据固定写入系统用户数据目录（应用包内部是只读的）。
  */
 function portableBase() {
   if (process.env.SPRUCE_PORTABLE_DIR) return process.env.SPRUCE_PORTABLE_DIR;
-  // 直接便携模式：EXE 与 resources/app 同目录（不再需要外层自解压壳）
+  if (process.platform !== 'win32') return '';
   try {
     const exe = app.getPath('exe');
     const dir = path.dirname(exe);

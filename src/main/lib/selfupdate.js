@@ -1,0 +1,456 @@
+'use strict';
+
+/**
+ * 启动器自身自动更新（基于 GitHub Releases，无需 electron-updater 原生依赖）。
+ *
+ * 工作流：
+ *   1. 你在 GitHub 网页仓库的 Releases 页面点「Draft a new release」，填写 tag（如 1.0.2），
+ *      上传 Windows 安装包（云杉启动器-BETA1.8-安装程序.exe）或 macOS 发布包（*-macos-arm64.tar.gz），
+ *      可同时上传 SHA256SUMS.txt 供自动校验完整性。正式发布与 Pre-release 均可识别。
+ *   2. 启动器启动后按设置自动检查（也可在「设置 → 关于」手动点「检查更新」），
+ *      拉取 https://api.github.com/repos/<owner>/<repo>/releases?per_page=10，
+ *      与 package.json 的 version（如 1.0.1）比较，有新版本时弹窗提示。
+ *   3. 用户点击「下载并安装」后下载对应平台的安装包并校验 SHA-256（若提供）：
+ *      - Windows 安装版（目录含 installed.flag）：提权静默运行 Inno 安装包并重启启动器，数据保留在 %APPDATA%\.spruce；
+ *      - Windows 便携版：打开安装程序界面引导覆盖安装（不强制写入 Program Files）；
+ *      - macOS：解压 tar.gz，后台脚本等待主进程退出后替换 .app、去除隔离属性并重新打开。
+ */
+
+const fs = require('fs');
+const fsp = fs.promises;
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { app } = require('electron');
+const P = require('./paths');
+const S = require('./store');
+
+const DEFAULT_REPO = 'FunnyBoxCute/SpruceLauncher';
+const API_TIMEOUT = 16000;
+
+let pushToRenderer = null;
+const state = {
+  checking: false,
+  downloading: false,
+  applying: false,
+  ready: false,        // 安装包已下载到本地并通过校验
+  hasUpdate: false,
+  noRelease: false,
+  current: '',
+  latest: null,        // { tag, version, name, notes, htmlUrl, publishedAt }
+  asset: null,         // { name, url, size, sha256 }
+  percent: 0,
+  received: 0,
+  total: 0,
+  filePath: '',
+  error: '',
+};
+
+function getPush() {
+  if (pushToRenderer) return pushToRenderer;
+  return null;
+}
+
+function emit() {
+  const push = getPush();
+  if (push) {
+    try { push('selfupdate:state', snapshot()); } catch { /* ignore */ }
+  }
+}
+
+function getRepo() {
+  const cfg = S.getConfig();
+  const r = String(cfg.updateRepo || DEFAULT_REPO).trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+  return /^[\w.-]+\/[\w.-]+$/.test(r) ? r : DEFAULT_REPO;
+}
+
+function currentVersion() {
+  if (!state.current) {
+    try { state.current = app.getVersion(); } catch { state.current = ''; }
+  }
+  return state.current || '0.0.0';
+}
+
+function getProxyPrefix() {
+  const cfg = S.getConfig();
+  const p = String(cfg.updateProxy || '').trim();
+  if (!p || !/^https?:\/\//i.test(p)) return '';
+  return p.endsWith('/') ? p : `${p}/`;
+}
+
+/** 提取版本数字段用于比较：BETA1.7 -> [1,7]，BETA1.10 -> [1,10]，v1.7.0 -> [1,7,0] */
+function versionSegments(v) {
+  const s = String(v || '').trim().toLowerCase().replace(/^v/, '').replace(/beta/g, '.');
+  const nums = s.match(/\d+/g) || ['0'];
+  return nums.map((n) => parseInt(n, 10) || 0);
+}
+
+/** 比较两个版本号：a>b 返回 1，相等 0，a<b 返回 -1 */
+function compareVersions(a, b) {
+  const x = versionSegments(a);
+  const y = versionSegments(b);
+  const len = Math.max(x.length, y.length);
+  for (let i = 0; i < len; i += 1) {
+    const l = x[i] || 0;
+    const r = y[i] || 0;
+    if (l !== r) return l > r ? 1 : -1;
+  }
+  return 0;
+}
+
+/** 从 releases 列表挑选最新一个非草稿发布（兼容 GitHub 勾选了 Pre-release 的测试版） */
+function pickRelease(releases) {
+  if (!Array.isArray(releases)) return null;
+  return releases.find((r) => r && !r.draft && r.tag_name) || null;
+}
+
+/**
+ * 按当前平台挑选安装包资源，并查找 SHA256SUMS / .sha256 校验文件。
+ */
+function pickAsset(release, platform = process.platform, arch = process.arch) {
+  const assets = (release && Array.isArray(release.assets)) ? release.assets : [];
+  let chosen = null;
+  if (platform === 'win32') {
+    const exes = assets.filter((a) => /\.exe$/i.test(a.name || '') && !/blockmap/i.test(a.name));
+    chosen = exes.find((a) => /安装程序|setup/i.test(a.name)) || exes[0] || null;
+  } else if (platform === 'darwin') {
+    const tars = assets.filter((a) => /macos|darwin/i.test(a.name || '') && /\.tar\.gz$/i.test(a.name));
+    const archRe = arch === 'arm64' ? /arm64|aarch64/i : /x64|x86_64|amd64/i;
+    chosen = tars.find((a) => archRe.test(a.name)) || tars[0] || null;
+  }
+  // 校验文件
+  let shaAsset = null;
+  if (chosen) {
+    shaAsset = assets.find((a) => a.name === `${chosen.name}.sha256`)
+      || assets.find((a) => /^sha256sums\.txt$/i.test(a.name))
+      || null;
+  }
+  return chosen ? {
+    name: String(chosen.name),
+    url: String(chosen.browser_download_url || ''),
+    size: Number(chosen.size) || 0,
+    sha256Url: shaAsset ? String(shaAsset.browser_download_url || '') : '',
+  } : null;
+}
+
+/** 解析 sha256 校验文本，支持标准 sha256sum 输出或纯 64 位 hex */
+function parseSha256Text(text, targetFileName = '') {
+  const s = String(text || '').trim();
+  if (!s) return '';
+  const lines = s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const targetLower = targetFileName.toLowerCase();
+  for (const line of lines) {
+    const m = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line);
+    if (m) {
+      const fn = m[2].trim().replace(/^\.\//, '').toLowerCase();
+      if (!targetLower || fn === targetLower || targetLower.endsWith(fn) || fn.endsWith(targetLower)) return m[1].toLowerCase();
+    }
+  }
+  const onlyHex = lines.map((l) => l.split(/\s+/)[0]).find((t) => /^[0-9a-f]{64}$/i.test(t));
+  return onlyHex ? onlyHex.toLowerCase() : '';
+}
+
+function proxyUrl(url) {
+  const p = getProxyPrefix();
+  return p ? `${p}${url}` : url;
+}
+
+async function fetchJson(url, timeout = API_TIMEOUT) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'SpruceLauncher-Updater',
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      const err = new Error(`GitHub API HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchText(url, timeout = 15000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': 'SpruceLauncher-Updater' }, signal: ctrl.signal });
+    if (!res.ok) return '';
+    return await res.text();
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function snapshot() {
+  return JSON.parse(JSON.stringify({
+    ...state,
+    current: currentVersion(),
+    repo: getRepo(),
+  }));
+}
+
+/**
+ * 检查更新。
+ * @param {{ manual?: boolean }} opts manual=true 时不因「暂不更新过该版本」而隐藏提示（由渲染层控制弹窗）
+ */
+async function check({ manual = false } = {}) {
+  if (state.checking) return snapshot();
+  state.checking = true;
+  state.error = '';
+  emit();
+  try {
+    const repo = getRepo();
+    const apiUrl = `https://api.github.com/repos/${repo}/releases?per_page=10`;
+    let list;
+    try {
+      list = await fetchJson(apiUrl);
+    } catch (err) {
+      // 可选镜像兜底（若配置了 updateProxy）
+      if (getProxyPrefix() && proxyUrl(apiUrl) !== apiUrl) {
+        list = await fetchJson(proxyUrl(apiUrl));
+      } else if (err.status === 404) {
+        throw new Error('仓库不存在或未公开 Releases，请确认 GitHub 仓库地址与可见性');
+      } else {
+        throw err;
+      }
+    }
+    const rel = pickRelease(list);
+    state.noRelease = !rel;
+    state.latest = null;
+    state.asset = null;
+    state.hasUpdate = false;
+    state.ready = false;
+    if (rel) {
+      const tag = String(rel.tag_name || '');
+      const versionLabel = tag.replace(/^v/i, '') || tag;
+      const htmlUrl = String(rel.html_url || `https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}`);
+      state.latest = {
+        tag,
+        version: versionLabel,
+        name: String(rel.name || tag),
+        notes: String(rel.body || '').trim().slice(0, 8000),
+        htmlUrl,
+        publishedAt: rel.published_at || '',
+        prerelease: Boolean(rel.prerelease),
+      };
+      state.asset = pickAsset(rel, process.platform, process.arch);
+      if (compareVersions(tag, currentVersion()) > 0) {
+        state.hasUpdate = true;
+        if (!manual) {
+          // 静默检查：渲染层根据 settings.dismissedUpdateVersion 决定是否弹窗
+        }
+      }
+    }
+    state.percent = 0;
+    state.received = 0;
+    state.total = 0;
+    state.filePath = '';
+  } catch (err) {
+    state.error = err && err.message ? String(err.message) : String(err);
+  } finally {
+    state.checking = false;
+    emit();
+    return snapshot();
+  }
+}
+
+async function download() {
+  if (state.downloading || state.applying) return snapshot();
+  if (!state.hasUpdate || !state.asset) {
+    await check({ manual: true });
+    if (!state.hasUpdate) return snapshot();
+  }
+  if (!state.asset) throw new Error(process.platform === 'darwin'
+    ? '该 Release 暂未上传 macOS 的 .tar.gz 发布包'
+    : '该 Release 暂未上传 Windows 安装包（.exe）');
+
+  state.downloading = true;
+  state.error = '';
+  state.ready = false;
+  state.percent = 0;
+  emit();
+
+  try {
+    // 1) 读取期望 SHA-256（优先 .sha256 / SHA256SUMS.txt，其次 Release 正文）
+    let expectedSha = state.asset.sha256 || '';
+    if (state.asset.sha256Url) {
+      const txt = await fetchText(proxyUrl(state.asset.sha256Url));
+      expectedSha = parseSha256Text(txt, state.asset.name);
+    }
+    if (!expectedSha && state.latest && state.latest.notes) {
+      const m = state.latest.notes.match(/\b[0-9a-f]{64}\b/i);
+      if (m) expectedSha = m[0].toLowerCase();
+    }
+
+    // 2) 下载到缓存目录
+    const dir = path.join(P.cacheDir(), 'selfupdate');
+    fs.mkdirSync(dir, { recursive: true });
+    const safeName = path.basename(state.asset.name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    const dest = path.join(dir, safeName);
+    const H = require('./http');
+    await H.download(proxyUrl(state.asset.url), dest, {
+      sha256: expectedSha || undefined,
+      size: state.asset.size || undefined,
+      retries: 2,
+      timeout: 90000,
+      source: 'official', // 不套用 MC 下载源的改写逻辑，直接 GitHub / 配置的 updateProxy
+      onProgress: ({ received, total }) => {
+        state.received = Number(received) || 0;
+        state.total = Number(total) || state.asset.size || 0;
+        state.percent = state.total ? Math.min(99.5, (state.received / state.total) * 100) : 0;
+        emit();
+      },
+    });
+    state.filePath = dest;
+    state.percent = 100;
+    state.received = state.total || (await fsp.stat(dest)).size;
+    state.ready = true;
+  } catch (err) {
+    state.error = err && err.message ? String(err.message) : String(err);
+  } finally {
+    state.downloading = false;
+    emit();
+    return snapshot();
+  }
+}
+
+function psQuote(s) {
+  return `'${String(s).replace(/'/g, "''")}'`;
+}
+
+async function apply() {
+  if (!state.ready || !state.filePath || !fs.existsSync(state.filePath)) {
+    throw new Error('安装包尚未下载完成');
+  }
+  if (state.applying) return { ok: true };
+  state.applying = true;
+  emit();
+
+  const file = state.filePath;
+  try {
+    if (process.platform === 'win32') {
+      const exeDir = path.dirname(app.getPath('exe'));
+      const isInstalled = !process.env.SPRUCE_PORTABLE_DIR && fs.existsSync(path.join(exeDir, 'installed.flag'));
+      if (isInstalled) {
+        // 安装版：通过 PowerShell Start-Process -Verb runAs 触发 UAC 提权，静默安装后重启启动器
+        const targetExe = path.join(exeDir, 'SpruceLauncher.exe');
+        const psScript = [
+          'Start-Sleep -Milliseconds 700',
+          `$p = Start-Process -FilePath ${psQuote(file)} -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS' -Verb runAs -PassThru`,
+          '$p.WaitForExit()',
+          `if ($p.ExitCode -eq 0) { Start-Process -FilePath ${psQuote(targetExe)} }`,
+        ].join('; ');
+        const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+        });
+        child.unref();
+        setTimeout(() => { try { app.quit(); } catch { /* ignore */ } }, 600);
+        return { ok: true, mode: 'win-installer-silent' };
+      }
+      // 便携版 / 开发版：打开安装向导界面（不静默写目录），由用户确认安装位置
+      const child = spawn(file, ['/NORESTART'], { detached: true, stdio: 'ignore' });
+      child.unref();
+      if (app.isPackaged) setTimeout(() => { try { app.quit(); } catch { /* ignore */ } }, 1200);
+      return { ok: true, mode: 'win-installer-ui' };
+    }
+
+    if (process.platform === 'darwin') {
+      const exe = app.getPath('exe');
+      // 推导当前 .app 路径
+      let appBundle = '';
+      let cur = exe;
+      for (let i = 0; i < 6 && cur && cur !== path.dirname(cur); i += 1) {
+        if (cur.endsWith('.app')) { appBundle = cur; break; }
+        cur = path.dirname(cur);
+      }
+      if (!appBundle) {
+        // 非 .app 运行（开发模式）：打开 Release 页面手动下载
+        await openPage();
+        return { ok: true, mode: 'open-page' };
+      }
+      const work = path.join(os.tmpdir(), `spruce-selfupdate-${Date.now()}`);
+      const extractDir = path.join(work, 'x');
+      fs.mkdirSync(extractDir, { recursive: true });
+      const { execFileSync } = require('child_process');
+      execFileSync('tar', ['-xzf', file, '-C', extractDir], { timeout: 180000 });
+      const entries = fs.readdirSync(extractDir);
+      const newAppName = entries.find((n) => n.endsWith('.app'));
+      if (!newAppName) throw new Error('压缩包中未找到 .app 应用包');
+      const newAppPath = path.join(extractDir, newAppName);
+      const targetApp = appBundle;
+      const backup = `${targetApp}.old-${Date.now()}`;
+      const scriptPath = path.join(work, 'apply.sh');
+      const shScript = [
+        '#!/bin/sh',
+        `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.3; done`,
+        'sleep 1',
+        `mv ${JSON.stringify(targetApp)} ${JSON.stringify(backup)} || exit 1`,
+        `if mv ${JSON.stringify(newAppPath)} ${JSON.stringify(targetApp)}; then`,
+        `  xattr -dr com.apple.quarantine ${JSON.stringify(targetApp)} 2>/dev/null || true`,
+        `  rm -rf ${JSON.stringify(backup)}`,
+        `  open -n ${JSON.stringify(targetApp)}`,
+        'else',
+        `  mv ${JSON.stringify(backup)} ${JSON.stringify(targetApp)}`,
+        'fi',
+        `rm -rf ${JSON.stringify(work)}`,
+        '',
+      ].join('\n');
+      fs.writeFileSync(scriptPath, shScript, { mode: 0o755 });
+      const child = spawn('/bin/sh', [scriptPath], { detached: true, stdio: 'ignore' });
+      child.unref();
+      setTimeout(() => { try { app.quit(); } catch { /* ignore */ } }, 600);
+      return { ok: true, mode: 'mac-replace-app' };
+    }
+
+    // Linux 等暂未自动替换的平台：打开 Release 页
+    await openPage();
+    return { ok: true, mode: 'open-page' };
+  } catch (err) {
+    state.applying = false;
+    state.error = err && err.message ? String(err.message) : String(err);
+    emit();
+    throw err;
+  }
+}
+
+async function openPage() {
+  const { shell } = require('electron');
+  const url = (state.latest && /^https:\/\/github\.com\//i.test(state.latest.htmlUrl))
+    ? state.latest.htmlUrl
+    : `https://github.com/${getRepo()}/releases/latest`;
+  await shell.openExternal(url);
+  return { ok: true };
+}
+
+function init({ send } = {}) {
+  pushToRenderer = typeof send === 'function' ? send : null;
+}
+
+module.exports = {
+  DEFAULT_REPO,
+  compareVersions,
+  versionSegments,
+  pickRelease,
+  pickAsset,
+  parseSha256Text,
+  getRepo,
+  getState: snapshot,
+  check,
+  download,
+  apply,
+  openPage,
+  init,
+};

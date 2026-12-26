@@ -1,14 +1,15 @@
 # 云杉启动器 · Spruce Launcher
 
-Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **BETA1.7**。
+Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.0.1**（正式版）。
 
 ## 功能一览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| 游戏版本下载 | ✅ | 正式版 / 快照与预发布 / 远古版本均可筛选下载，已安装版本仍会显示并可重新安装；支持 Mojang 官方、BMCLAPI 与智能多源 |
+| 游戏版本下载 | ✅ | 正式版 / 快照与预发布 / 远古版本均可筛选下载；无论是否已安装，点击「安装」都会先给版本命名再独立下载一套完整文件，同一游戏版本可同时安装多份实例；支持 Mojang 官方、BMCLAPI 与智能多源 |
 | 模组加载器 | ✅ | Fabric / Quilt 官方 meta 合并；Forge / NeoForge / OptiFine / Cleanroom 调用官方安装器（无头）自动安装；LiteLoader 按官方核心与依赖合成版本，支持 1.5.2–1.12.2 的对应版本 |
-| 版本升级 / 重装 | ✅ | 已安装版本可升级到其他游戏版本、安装或更换加载器、移除加载器或重装当前版本；可选保留升级前的版本，并将模组自动升级到兼容版本；遇到无法兼容的模组或存档时先提示冲突，由你决定「不升级」或「删除并继续升级」。版本列表每行保持单行简洁显示（已安装版本不再堆叠加载器徽标），仍可直接「安装」或「模组加载器」进行新安装 |
+| 版本升级 / 重装 | ✅ | 已安装版本可升级到其他游戏版本、安装或更换加载器、移除加载器或重装当前版本；可选保留升级前的版本，并将模组自动升级到兼容版本；遇到无法兼容的模组或存档时先提示冲突，由你决定「不升级」或「删除并继续升级」。版本列表每行保持单行简洁显示（已安装版本不再堆叠加载器徽标），点击「安装」统一走命名后下载新实例 |
+| 版本选择排序 | ✅ | 版本管理页支持按最近使用、修改日期、版本先后（按发布日期）、名称先后与占用大小排序 |
 | 版本组件管理 | ✅ | 每个版本可单独查看并管理 Minecraft 本体、Forge / NeoForge / Fabric / Quilt / OptiFine / LiteLoader / Cleanroom 与 Fabric API：安装、更换版本或移除 |
 | 下载源与镜像 | ✅ | 官方 / BMCLAPI / 智能多源三档；版本清单、依赖库、资源文件、Java、模组接口均可自动回退到备用镜像 |
 | 微软正版登录 | ✅ | 默认**内嵌登录窗口**（授权码流程），支持**邮箱验证码 / 免密码**与账号密码；设备码登录作备用 |
@@ -17,10 +18,34 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 | 皮肤 / 披风 | ✅ | 微软正版账号右键头像更换皮肤与披风 |
 | Modrinth 资源下载 | ✅ | 五个分类菜单：**模组、整合包、资源包 / 材质包、光影、数据包**（见下文规则） |
 | CurseForge | ✅ | 配置 API Key 或兼容镜像地址后可搜索与安装模组（当前仅模组分类） |
-| 基岩版 | ✅ | 商店版检测与启动、官方安装程序下载、历史版本任意版本下载（MCAPPX 版本库 + Xbox CDN 镜像节点）、`.mcpack` / `.mcaddon` / `.mcworld` 内容导入 |
-| 世界管理 | ✅ | 按版本浏览存档、打开 / 删除目录，多行弹幕式版本标签（行数可在设置中调整） |
-| 多人联机 | ✅ | 服务器列表管理与一键加入、陶瓦联机（Terracotta）内置下载与一键启动 |
+| 基岩版（仅 Windows） | ✅ | 商店版检测与启动、官方安装程序下载、历史版本任意版本下载（MCAPPX 版本库 + Xbox CDN 镜像节点）、`.mcpack` / `.mcaddon` / `.mcworld` 内容导入；非 Windows 平台自动隐藏入口 |
+| 世界管理 | ✅ | 按版本浏览存档、打开 / 删除目录；点击版本标签即启用该版本并切换到它的存档，多行弹幕式版本标签（行数可在设置中调整） |
+| 多人联机 | ✅ | 服务器列表管理与一键加入、陶瓦联机（Terracotta）内置下载与一键启动；实时显示房间人数/人数上限，玩家列表中房主始终置顶 |
+| 拖入自动安装 | ✅ | 把整合包（.zip / .mrpack）或模组（.jar）拖到左侧侧边栏即可自动下载安装；兼容 PCL 整合包（详见下文），模组自动匹配并安装到兼容的游戏版本 |
 | 主题系统 | ✅ | `.lanchtheme` 主题包导入与切换，规范见 [docs/主题制作说明.md](docs/主题制作说明.md) |
+
+### 拖入整合包 / 模组与 PCL 兼容
+
+- **怎么用**：把文件直接拖到左侧侧边栏（侧边栏会出现「松开即可安装」提示），松手后自动完成解析、下载与安装，完成后自动启用对应实例。支持一次拖入多个文件。
+- **整合包（.zip / .mrpack）**：自动安装所需 Minecraft 原版与加载器（Fabric / Forge / NeoForge / Quilt 等），下载清单中的模组并写入覆盖配置（mods / config / options.txt 等），创建独立命名的实例目录。支持 CurseForge `manifest.json`、Modrinth `modrinth.index.json`、MultiMC `mmc-pack.json`、HMCL `modpack.json`、MCBBS `mcbbs.packmeta` / `addons`，外层多套一层同名文件夹也能识别；普通包含 `.minecraft` 或 `mods/` 的压缩包同样支持。
+- **PCL 整合包兼容**：
+  - PCL 原版「导出整合包」的 `.minecraft` 目录压缩包、按版本文件夹（`versions/<版本>/…`）打包的压缩包，以及仅含 `mods/`、`config/` 等目录的打包；
+  - PCL 带启动器的压缩包（外层含 `modpack.zip` / `modpack.mrpack` 与 PCL 程序文件）会自动解开内层整合包继续安装，不使用外层自带启动器；
+  - PCL CE 默认导出的 Modrinth 格式（含打包资源模式）与 CurseForge 格式直接支持。
+  - `.rar` / `.7z` 暂不能直接读取，请先解压为 `.zip` 或直接拖入解压后的整合包文件夹。
+- **模组（.jar）**：读取模组内置元数据（`fabric.mod.json` / `quilt.mod.json` / `META-INF/mods.toml` / `META-INF/neoforge.mods.toml` / `mcmod.info`）识别加载器与兼容 MC 版本区间。本地已有兼容版本时优先安装到该版本（优先当前启用版本）；本地没有兼容版本时自动下载兼容的 Minecraft 与对应加载器后安装；Fabric 模组缺少 Fabric API 时按设置自动补装。非 `.zip` / `.mrpack` / `.jar` 文件或未识别的压缩结构会给出明确错误提示，不会写入游戏根目录。
+- 菜单导入（版本列表「导入整合包」）与侧边栏拖入共用同一套解析与安装逻辑。
+
+### 启动器自动更新（GitHub Releases）
+
+- 默认更新源：`FunnyBoxCute/SpruceLauncher` 的 GitHub Releases（无需任何第三方依赖或服务器）。
+- **发版流程（浏览器即可）**：
+  1. 用 `tools/release-assets.py`（或打包产物）准备 3 个文件：Windows `云杉启动器-<版本>-安装程序.exe`、macOS `spruce-launcher-<版本>-macos-<arch>.tar.gz`、`SHA256SUMS.txt`。
+  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.0.1` 或 `v1.0.1`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
+- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.0.1` / `v1.0.2` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
+  - 下载支持断点文件缓存复用（同大小与 SHA-256 匹配则跳过重下），若 Release 带 `SHA256SUMS.txt` 或 `.sha256` 会自动校验 SHA-256。
+  - Windows 安装版（含 `installed.flag`）：UAC 提权后 `/VERYSILENT` 静默覆盖安装并重启启动器，游戏与配置数据（`%APPDATA%\.spruce`）不受影响；Windows 便携版打开安装界面由用户确认目录。
+  - macOS：自动解压 `.tar.gz` 并在后台脚本等待进程退出后替换 `.app`、去除隔离属性并重新打开；GitHub API 限流或网络不佳时可在 `config.json` 的 `updateProxy` 配置加速前缀。
 
 ### Modrinth 下载规则
 
@@ -56,7 +81,8 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ### 版本升级、重装与组件管理
 
-- **入口**：版本列表每行的「升级 / 重装」快捷按钮、版本设置里的「升级」「重装」，或组件页底部的操作；版本管理页同样提供升级入口。弹窗提供「安装或更换加载器」「重装当前版本」两个选项。
+- **入口**：版本管理页每行的升级按钮、版本设置里的「升级」「重装」，或组件页底部的操作。弹窗提供「安装或更换加载器」「重装当前版本」两个选项。
+- **同版本多实例**：在下载页对任意版本（已安装或未安装）点击「安装」，先输入版本名称（默认自动避开已有名称），确认后把客户端与依赖直接下载到该名称的独立版本目录；同一游戏版本可同时存在多份互不影响的实例，各自的存档 / 模组 / 配置按版本隔离存放；删除或升级其中一个不会影响其他实例，显示别名可在版本设置中修改。
 - **升级游戏版本**：在「版本设置 → 组件与升级 → Minecraft → 更改版本」中选择目标版本（正式版 / 快照均可）→ 选择是否「保留升级前的版本」、是否「同时升级模组到兼容版本」→ 开始。原版的配置、资源包、光影、选项与可兼容存档会迁移到新版本；模组通过 Modrinth 文件哈希识别，当前已兼容的直接保留，不兼容的自动升级到支持目标版本的最新版本。
 - **安装或更换加载器**：为当前版本装上或更换 Forge / NeoForge / Fabric / Quilt / OptiFine / LiteLoader / Cleanroom，同样可保留旧版本与升级模组；「移除加载器」会回到对应的原版版本。
 - **冲突提示**：如果存档来自比目标更新的游戏版本，或模组无法识别、没有兼容目标版本的版本，会列出冲突清单并只提供「不升级」与「删除并继续升级」两种选择；删除只会作用于迁移后的新版本，保留旧版本时原文件不受影响（共享目录模式除外，会按提示直接删除冲突项）。
@@ -65,11 +91,11 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ## 安装与便携使用
 
-> 当前 `BETA1.7` 为测试版，同时提供安装程序、便携包与源码包。
+> 当前版本 `1.0.1` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
 
 ### 安装程序（推荐分享给别人）
 
-文件：`云杉启动器-BETA1.7-安装程序.exe`
+文件：`云杉启动器-1.0.1-安装程序.exe`
 
 - 默认强制以管理员身份运行（`requireAdministrator` 清单 + `PrivilegesRequired=admin`），弹出 UAC 提权。
 - 默认安装到 `C:\Program Files\Spruce Launcher`，可在向导中自定义目录；安装向导右侧显示松树林与太阳图，内置自动卸载。
@@ -78,22 +104,41 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ### 便携包（干净版 zip）
 
-解压 `云杉启动器-BETA1.7-干净版.zip` 后得到文件夹 `Spruce Launcher BETA1.7\`：
+解压 `云杉启动器-1.0.1-干净版.zip` 后得到文件夹 `Spruce Launcher 1.0.1\`：
 
-- `Spruce Launcher BETA1.7.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
+- `Spruce Launcher 1.0.1.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
 - `runtime\`：Electron 运行库与应用代码，其中 `SpruceLauncher.exe` 已替换为松树与太阳图标。
 - 便携模式下数据默认存放在程序目录旁的 `.spruce\`（配置、账号等），不会污染 `%APPDATA%`。
 - 未签名程序首次运行可能触发 Windows SmartScreen，选择「更多信息 → 仍要运行」。
-- 源码包：`云杉启动器-BETA1.7-干净源码.zip`，解压后为 `spruce-launcher-BETA1.7\`。
+- 源码包：`云杉启动器-1.0.1-干净源码.zip`，解压后为 `spruce-launcher-1.0.1\`。
+
+## 平台支持
+
+| 平台 | 状态 | 说明 |
+| --- | --- | --- |
+| Windows | 正式支持 | 安装程序 / 便携包 / 源码运行；全部功能可用（含基岩版、陶瓦联机） |
+| macOS | 已适配（Beta） | 原生红黄绿窗口按钮与隐藏式标题栏、Dock 图标随深浅色切换、⌘C / ⌘V / ⌘Q 等系统菜单快捷键、Java 自动检测（系统 JDK / Homebrew / SDKMAN）与 tar.gz 运行时下载、陶瓦联机使用官方 macOS 资产；基岩版相关入口自动隐藏。可源码运行或用 `npm run package:mac` 打包 `.app` |
+| Linux | 基础兼容（未充分测试） | 路径与进程管理已做跨平台处理，打包脚本可产出目录与 tar.gz；尚未完整实测，暂不作为正式支持平台 |
+
+数据目录：Windows 为 `%APPDATA%\.spruce`，macOS 为 `~/Library/Application Support/.spruce`，Linux 为 `~/.config/.spruce`。
+
+### macOS 打包与签名
+
+```bash
+npm install                  # 安装依赖（含 adm-zip 与 Electron 版本信息）
+npm run package:mac          # 默认当前架构（Apple Silicon 为 arm64），可加 -- --arch x64 生成 Intel 版
+```
+
+- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.0.1-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
+- 首次打包会从 npmmirror 镜像下载官方 Electron macOS 发行包（约 100 MB，缓存在 `tools/build/.cache/`），也可用 `-- --electron-zip <本地 zip>` 指定离线包。
+- 脚本会自动重命名主程序与 `SpruceLauncher Helper*.app`、生成 `Info.plist` 与 `icon.icns`、写入 Bundle ID `top.fuhua0209.spruce-launcher`；在 macOS 主机上还会自动做 ad-hoc 签名。
+- 分发给其他 Mac 用户前需要 Apple Developer ID 签名与公证（否则 Gatekeeper 会拦截）；临时本机运行可执行 `xattr -dr com.apple.quarantine "云杉启动器.app"`。完整命令见 `tools/README.md`。
+
+> Linux 分支：`npm run package:linux` 会生成 `dist/spruce-launcher-<版本>-linux-<arch>/` 与 tar.gz（实验性，未完整实测）；Windows 仍沿用 `tools/installer/spruce-installer.iss` 的 Inno Setup 安装包流程，`npm run package:win` 可重新生成便携运行时目录。
 
 ## 从源码运行
 
-需要 Node.js 20+（开发使用 Node 22）。唯一 npm 运行依赖为 `adm-zip`。
-
-```bash
-npm install
-npm start        # 启动；npm run dev 会打开 DevTools
-```
+需要 Node.js 20+（开发使用 Node 22）。唯一 npm 运行依赖为 `adm-zip`。Windows、macOS 与 Linux 均可直接 `npm start` 源码运行（macOS 上 `npm install` 会自动获取 macOS 版 Electron 内核）。
 
 若 Electron 二进制下载缓慢，可设置镜像后安装：
 
@@ -103,9 +148,7 @@ $env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
 npm install
 ```
 
-测试脚本说明见 [tools/README.md](tools/README.md)。离线纯逻辑单元测试可直接运行 `node tools/test-offline.js`（或 `npm run test:offline`），不需要 Electron 与网络。
-
-> 构建产物说明：`src/main/lib/optifine-headless.jar` 是由 `tools/SpruceOptiFineInstaller.java` 编译的 OptiFine 无头安装入口（不含 OptiFine 代码），属于本地构建产物，未随源码提交；不安装 OptiFine 时不影响使用，需要时请按 `tools/README.md` 的说明自行编译。
+测试脚本说明见 [tools/README.md](tools/README.md)。
 
 ## 账号登录说明
 
@@ -130,7 +173,7 @@ npm install
 ```
 src/
 ├─ main/
-│  ├─ main.js              # Electron 主进程与 IPC
+│  ├─ main.js              # Electron 主进程与 IPC（含 macOS 窗口 / 菜单 / Dock 适配）
 │  ├─ preload.js           # contextBridge 接口
 │  └─ lib/
 │     ├─ paths.js          # 数据目录 / 安装版与便携版路径判断
@@ -152,6 +195,8 @@ src/
 │     ├─ theme.js          # .lanchtheme 主题导入与应用
 │     ├─ news.js           # Mojang 新闻源
 │     └─ cancel.js         # 可取消任务上下文
+│     ├─ platform.js      # 平台差异（系统名 / Java 路径 / JRE 归档 / 陶瓦资产）
+│     ├─ archive.js       # 纯 JS tar.gz 解压与 Java 可执行文件定位
 └─ renderer/
    ├─ index.html
    ├─ css/app.css          # 设计令牌、组件样式与多行滚动动画
@@ -160,13 +205,16 @@ src/
 tools/
 ├─ installer/              # Inno Setup 5.6.1 安装脚本、中文 .islu、管理员清单补丁脚本
 ├─ launcher-sfx/           # 轻量启动入口（调用同目录 runtime）的 Go 源码
-└─ test-*.js               # 核心下载 / 安装 / 启动链路测试脚本
+├─ build/package.js        # 三平台打包脚本（macOS .app / Linux tar.gz / Windows 便携目录）
+├─ test-offline.js         # 离线纯逻辑单元测试（无需 Electron / 网络）
+├─ test-*.js               # 核心下载 / 安装 / 启动链路测试脚本
+└─ ui-contrast-scan.mjs    # 界面对比度自动扫描
 ```
 
 ## 界面设计
 
 - 主色 `#729E77`、侧栏 `#B2CAB5`、背景 `#CED0B8`、卡片 `#E5E6DA`、强调 `#959A66`，字体使用 Windows 自带微软雅黑（不内置大字体文件）。
-- 窗口自适应屏幕工作区（默认最大 `1120×720`），无外框白边；标题栏仅最小化与关闭按钮。
+- 窗口自适应屏幕工作区（默认最大 `1120×720`），无外框白边；Windows / Linux 标题栏右侧为自绘最小化与关闭按钮，macOS 使用系统原生红黄绿按钮。
 - 界面遵循简洁文案风格：只保留标题与必要控件，不堆砌小字说明段落；提示统一走右下角 Toast 与安装进度面板。
 - 完整设计稿对照见 [docs/PPT-MAPPING.md](docs/PPT-MAPPING.md)。
 
@@ -178,6 +226,8 @@ tools/
 4. **微软公共客户端 ID**：为社区共用公共 ID，若被微软回收需自行替换。
 5. **LiteLoader**：官方核心自 2017 年后未再更新，仅覆盖其已发布的 Minecraft 版本（部分版本只有 SNAPSHOT 快照构建）；现代版本（1.13+）请使用 Fabric / NeoForge。
 6. **模组升级识别**：升级模组依赖 Modrinth 文件哈希识别；无法识别（非 Modrinth 来源）或没有兼容目标版本的模组会作为冲突处理，由你决定是否删除或放弃升级。
+7. **macOS**：当前打包产物未做 Developer ID 签名与公证，首次打开需右键「打开」或执行 `xattr -dr com.apple.quarantine`（否则会被 Gatekeeper 拦截）；基岩版相关功能仅 Windows 可用，其他平台已隐藏入口。
+8. **Linux**：仅完成基础跨平台适配与打包脚本支持，尚未完整实测。
 
 ## 技术栈
 
@@ -187,6 +237,7 @@ tools/
 | 界面结构与样式 | HTML + CSS + SVG | `src/renderer/index.html`、`src/renderer/css/app.css` |
 | 可选单文件自解压壳 | Go 1.23+（标准库 `archive/zip`、`embed`） | `tools/launcher-sfx/` |
 | 安装向导与打包辅助 | Inno Setup 5.6.1 Unicode（Pascal Script）+ Python | `tools/installer/` |
+| 三平台打包 | Node.js（`tools/build/package.js`，macOS `.app` / Linux tar.gz / Windows 便携目录） | `tools/build/` |
 
 ## 作者与官方渠道
 

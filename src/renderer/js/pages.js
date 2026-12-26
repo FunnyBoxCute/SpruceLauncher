@@ -68,12 +68,12 @@
             <span class="quick-sub">Modrinth 实时搜索与安装</span>
           </span>
         </button>
-        <button class="quick-card" data-act="goto" data-page="downloads" data-tab="bedrock">
+        ${window.U.isWindows() ? `<button class="quick-card" data-act="goto" data-page="downloads" data-tab="bedrock">
           <span class="quick-copy">
             <span class="quick-title">基岩版</span>
             <span class="quick-sub">${s.bedrock && s.bedrock.installed ? `已检测到 ${s.bedrock.version || '基岩版'}` : '检测本机基岩版'}</span>
           </span>
-        </button>
+        </button>` : ''}
       </div>
     </section>`;
   };
@@ -83,13 +83,13 @@
     const tabs = [
       ['versions', '游戏版本'],
       ['mods', '模组'],
-      ['bedrock', '基岩版'],
     ];
+    if (window.U.isWindows()) tabs.push(['bedrock', '基岩版']);
     return `<section class="page downloads">
       <div class="page-head">
         <div>
           <h1 class="page-title">下载</h1>
-          <p class="page-sub">Java 原版（含快照 / 预发布 / 远古版本）、Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom、Modrinth / CurseForge 模组与基岩版。</p>
+          <p class="page-sub">Java 原版（含快照 / 预发布 / 远古版本）、Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom、Modrinth / CurseForge 模组${window.U.isWindows() ? '与基岩版' : ''}。</p>
         </div>
         <div class="page-head-actions">
           <button class="btn btn-ghost btn-sm" data-act="open-game-dir">打开目录</button>
@@ -107,7 +107,8 @@
     if (tab === 'versions') return P.versionPanel(app);
     if (tab === 'loaders') return P.loaderPanel(app);
     if (tab === 'mods') return P.modPanel(app);
-    return P.bedrockPanel(app);
+    if (tab === 'bedrock' && window.U.isWindows()) return P.bedrockPanel(app);
+    return P.versionPanel(app);
   };
 
   // ---------------- 版本 ----------------
@@ -160,8 +161,7 @@
           ? `<button class="btn btn-primary btn-sm" data-act="launch-version" data-id="${attr(v.id)}">启动</button>
              <button class="btn btn-ghost btn-sm" data-act="open-version-folder" data-id="${attr(v.id)}">打开</button>`
           : ''}
-        ${v.installed ? `<button class="btn btn-ghost btn-sm" data-act="upgrade-version" data-id="${attr(v.id)}" title="升级、重装或管理组件">升级 / 重装</button>` : ''}
-        <button class="btn ${v.installed ? 'btn-ghost' : 'btn-soft'} btn-sm" data-act="install-version" data-id="${attr(v.id)}" ${installing ? 'disabled' : ''}>${installing ? `安装中 ${s.install.percent || 0}%` : (v.installed ? '重新安装' : '安装')}</button>
+        <button class="btn btn-soft btn-sm" data-act="install-version" data-id="${attr(v.id)}" ${installing ? 'disabled' : ''}>${installing ? `安装中 ${s.install.percent || 0}%` : '安装'}</button>
       </div>
     </div>`;
   };
@@ -205,12 +205,27 @@
     if (vh.filter === 'fav') list = list.filter((v) => favSet.has(v.id));
     const sort = vh.sort || 'recent';
     const lastUsed = (v) => Number(metaOf(v.id).lastLaunched) || Number(v.modifiedAt) || 0;
+    // 版本先后（按发布日期）：用版本清单里的发布时间排序；清单里找不到的（如自定义命名 / 外部版本）退回名称排序
+    const releasedAt = new Map();
+    for (const mv of (s.versions || [])) {
+      const t = Date.parse(mv.releaseTime || mv.time || '');
+      if (mv.id && Number.isFinite(t)) releasedAt.set(mv.id, t);
+    }
+    const releaseOf = (v) => {
+      if (releasedAt.has(v.id)) return releasedAt.get(v.id);
+      const gv = v.gameVersion ? String(v.gameVersion) : '';
+      if (gv && releasedAt.has(gv)) return releasedAt.get(gv);
+      return 0;
+    };
+    const byName = (a, b) => String(a.id).localeCompare(String(b.id), 'zh-CN', { numeric: true });
     list.sort((a, b) => {
       const fa = favSet.has(a.id) ? 1 : 0;
       const fb = favSet.has(b.id) ? 1 : 0;
       if (fa !== fb) return fb - fa;
-      if (sort === 'name') return String(a.id).localeCompare(String(b.id), 'zh-CN', { numeric: true });
-      if (sort === 'size') return (Number(b.size) || 0) - (Number(a.size) || 0);
+      if (sort === 'name') return byName(a, b);
+      if (sort === 'modified') return (Number(b.modifiedAt) || 0) - (Number(a.modifiedAt) || 0) || byName(a, b);
+      if (sort === 'released') return (releaseOf(b) - releaseOf(a)) || byName(a, b);
+      if (sort === 'size') return (Number(b.size) || 0) - (Number(a.size) || 0) || byName(a, b);
       return lastUsed(b) - lastUsed(a);
     });
     return { list, folder, favSet, metaOf };
@@ -320,7 +335,9 @@
         </div>
         <select class="input vh-sort" id="vhSort" aria-label="排序方式">
           <option value="recent" ${sort === 'recent' ? 'selected' : ''}>最近使用</option>
-          <option value="name" ${sort === 'name' ? 'selected' : ''}>按名称排序</option>
+          <option value="modified" ${sort === 'modified' ? 'selected' : ''}>按修改日期</option>
+          <option value="released" ${sort === 'released' ? 'selected' : ''}>版本先后（按发布日期）</option>
+          <option value="name" ${sort === 'name' ? 'selected' : ''}>按名称先后</option>
           <option value="size" ${sort === 'size' ? 'selected' : ''}>按占用大小</option>
         </select>
       </div>
@@ -429,11 +446,20 @@
     const cfReady = Boolean(String(cfg.curseforgeApiKey || '').trim() || String(cfg.curseforgeApiBase || '').trim());
     const cfShow = cfReady && !s.cfEditing;
     const showToolbar = isModrinth || (provider === 'curseforge' && cfShow);
+    const sortActions = `
+          <div class="mod-sort-actions">
+            <select class="input" id="modSortSelect" style="height:38px;font-size:11px">
+              ${[['default', '默认排序'], ['relevance', '相关度'], ['downloads', '下载量'], ['follows', '关注数'], ['newest', '最新']].map(([k, n]) => `<option value="${k}" ${k === (f.sort || 'default') ? 'selected' : ''}>${n}</option>`).join('')}
+            </select>
+            <button class="btn btn-primary btn-sm" data-act="mod-search" style="height:34px;padding:0 15px">搜索</button>
+            <button class="btn btn-ghost btn-sm" data-act="mod-reset-filters" style="height:34px;padding:0 13px">重置条件</button>
+          </div>`;
     const typeMenu = isModrinth ? `
-        <div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap">
+        <div class="toolbar mod-type-row" style="margin-bottom:10px">
           <div class="segmented" id="modTypeSegmented">
             ${MOD_TYPE_MENUS.map(([k, n]) => `<button data-act="mod-type" data-type="${k}" class="${modType === k ? 'active' : ''}">${n}</button>`).join('')}
           </div>
+          ${sortActions}
         </div>` : '';
     const toolbar = `
         <div class="toolbar">
@@ -448,10 +474,7 @@
             <option value="" ${!f.loader ? 'selected' : ''}>全部加载器</option>
             ${[['fabric', 'Fabric'], ['forge', 'Forge'], ['neoforge', 'NeoForge'], ['quilt', 'Quilt']].map(([k, n]) => `<option value="${k}" ${k === f.loader ? 'selected' : ''}>${n}</option>`).join('')}
           </select>` : ''}
-          <select class="input" id="modSortSelect" style="height:38px;font-size:11px">
-            ${[['default', '默认排序'], ['relevance', '相关度'], ['downloads', '下载量'], ['follows', '关注数'], ['newest', '最新']].map(([k, n]) => `<option value="${k}" ${k === (f.sort || 'default') ? 'selected' : ''}>${n}</option>`).join('')}
-          </select>
-          <button class="btn btn-primary btn-sm" data-act="mod-search">搜索</button>
+          ${typeMenu ? '' : sortActions}
         </div>
         <div id="modResults">${P.modResults(app)}</div>`;
     const cfSetup = `
@@ -484,7 +507,6 @@
             <button class="btn btn-ghost btn-sm" data-act="cf-edit" style="margin-left:8px">修改配置</button>
           </div>
         </div>` : ''}
-      ${(showToolbar || !cfShow) && !(isModrinth && modType !== 'mod') ? P.installedMods(app) : ''}
     `;
   };
 
@@ -496,12 +518,40 @@
     if (m.loading && !items.length) return window.Components.loading(`正在从 ${isCf ? 'CurseForge' : 'Modrinth'} 获取模组…`);
     if (m.error) return `<div class="panel">${window.Components.empty('alert', '搜索失败', m.error)}</div>`;
     if (!items.length) return `<div class="panel">${window.Components.empty('box', isCf ? '没有找到模组' : '没有找到匹配的内容', '尝试更换关键词、游戏版本或分类。')}</div>`;
+    const limit = m.limit || 20;
+    const totalPages = Math.ceil((m.total || 0) / limit);
+    let pagination = '';
+    if (totalPages > 1) {
+      const cur = Math.min(Math.max(1, m.page || Math.floor((m.offset || 0) / limit) + 1), totalPages);
+      const nums = [];
+      if (totalPages <= 9) {
+        for (let i = 1; i <= totalPages; i += 1) nums.push(i);
+      } else {
+        let start = Math.max(1, cur - 3);
+        let end = Math.min(totalPages, start + 6);
+        start = Math.max(1, end - 6);
+        if (start > 1) {
+          nums.push(1);
+          if (start > 2) nums.push('…');
+        }
+        for (let i = start; i <= end; i += 1) nums.push(i);
+        if (end < totalPages) {
+          if (end < totalPages - 1) nums.push('…');
+          nums.push(totalPages);
+        }
+      }
+      pagination = `<nav class="mod-pagination" id="modPagination" aria-label="搜索结果分页">
+        <button class="pg-btn pg-nav" data-act="mod-page" data-page="${cur - 1}" ${cur <= 1 ? 'disabled' : ''}>上一页</button>
+        ${nums.map((p) => (p === '…'
+          ? '<span class="pg-ellipsis">…</span>'
+          : `<button class="pg-btn ${p === cur ? 'active' : ''}" data-act="mod-page" data-page="${p}" ${p === cur ? 'aria-current="page"' : ''}>${p}</button>`)).join('')}
+        <button class="pg-btn pg-nav" data-act="mod-page" data-page="${cur + 1}" ${cur >= totalPages ? 'disabled' : ''}>下一页</button>
+      </nav>`;
+    }
     return `<div class="mod-grid">
       ${items.map((mod) => P.modCard(mod)).join('')}
     </div>
-    <div class="list-more">
-      ${items.length < (m.total || 0) ? `<button class="btn btn-ghost" data-act="mod-more">加载更多（${items.length} / ${m.total}）</button>` : `<span class="muted" style="font-size:9.5px">已显示 ${items.length} 个结果</span>`}
-    </div>`;
+    ${pagination}`;
   };
 
   P.modCard = function (mod) {
@@ -524,21 +574,6 @@
         <button class="btn btn-soft btn-sm" data-act="mod-install" data-id="${attr(mod.id)}" data-title="${attr(mod.title)}">安装</button>
       </div>
     </article>`;
-  };
-
-  P.installedMods = function (app) {
-    const mods = app.state.installedMods || [];
-    return `<div class="section-title" style="margin-top:20px">已安装的模组 <span class="count">${mods.length}</span>
-      <button class="btn btn-ghost btn-sm" data-act="mods-refresh" style="margin-left:auto">刷新</button>
-    </div>
-    ${mods.length ? `<div class="installed-mods">
-      ${mods.map((m) => `<div class="installed-mod-row">
-        <span class="mod-icon" style="width:24px;height:24px;flex:0 0 24px;border-radius:7px"><span class="fallback" style="font-size:11px">${esc(m.filename[0].toUpperCase())}</span></span>
-        <span class="name" title="${attr(m.filename)}">${esc(m.filename)}</span>
-        <span class="size">${esc(window.U.formatBytes(m.size))}</span>
-        <button class="btn btn-danger btn-sm" data-act="mod-delete" data-filename="${attr(m.filename)}">删除</button>
-      </div>`).join('')}
-    </div>` : `<div class="panel">${window.Components.empty('box', '还没有安装模组', '在上方搜索并安装，文件会保存到游戏目录的 mods 文件夹。')}</div>`}`;
   };
 
   // ---------------- 基岩版 ----------------
@@ -737,7 +772,7 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">世界管理</h1>
-          <p class="page-sub">按版本查看存档，点击版本切换对应世界列表；双击行可直接打开存档目录。</p>
+          <p class="page-sub">点击版本即可启用并查看对应存档；双击行可直接打开存档目录。</p>
         </div>
         <div class="page-head-actions">
           <button class="btn btn-ghost btn-sm" data-act="worlds-refresh">刷新</button>
@@ -789,15 +824,46 @@
     return '';
   };
 
+  // 陶瓦联机房间：人数按当前玩家列表统计；Minecraft 局域网「最大玩家数」默认上限为 8 人
+  const TC_ROOM_MAX = 8;
+
+  P.terracottaPlayers = function (app, fallbackRole, list) {
+    const tc = (app.state && app.state.terracotta) || {};
+    const st = tc.state || {};
+    const accounts = (app.state && app.state.accounts) || {};
+    const accountName = accounts.active && accounts.active.name ? String(accounts.active.name) : '';
+    const selfName = (tc.playerInput && tc.playerInput.trim()) || accountName || '玩家';
+    const raw = list === undefined ? st.profiles : list;
+    let items = Array.isArray(raw) ? raw.filter((p) => p && (p.name || p.machine_id)) : [];
+    if (!items.length) {
+      if (!fallbackRole) return [];
+      items = [{ name: selfName, kind: fallbackRole === 'host' ? 'HOST' : 'LOCAL', self: true }];
+    }
+    // 房主始终置顶，其余玩家保持原有顺序（稳定排序）
+    return items
+      .map((p, i) => ({ p, i, host: String(p.kind || '').toUpperCase() === 'HOST' }))
+      .sort((a, b) => (Number(b.host) - Number(a.host)) || (a.i - b.i))
+      .map((x) => x.p);
+  };
+
+  P.terracottaRoomInfo = function (app) {
+    const tc = (app.state && app.state.terracotta) || {};
+    if (!tc.running) return { count: 0, max: TC_ROOM_MAX, show: false };
+    const st = tc.state || {};
+    const kind = String(st.state || 'waiting');
+    const role = tc.role === 'host' || tc.role === 'guest' ? tc.role : '';
+    const active = kind.indexOf('host-') === 0 || kind.indexOf('guest-') === 0;
+    const fallbackRole = kind.indexOf('host-') === 0 ? 'host' : kind.indexOf('guest-') === 0 ? 'guest' : role;
+    const count = P.terracottaPlayers(app, fallbackRole).length;
+    return { count, max: Math.max(TC_ROOM_MAX, count), show: Boolean(active || role) };
+  };
+
   P.terracottaLive = function (app) {
     const tc = (app.state && app.state.terracotta) || {};
     if (!tc.running) return '';
     const st = tc.state || {};
     const kind = st.state || 'waiting';
     const role = tc.role === 'host' || tc.role === 'guest' ? tc.role : '';
-    const accounts = (app.state && app.state.accounts) || {};
-    const accountName = accounts.active && accounts.active.name ? String(accounts.active.name) : '';
-    const selfName = (tc.playerInput && tc.playerInput.trim()) || accountName || '玩家';
     const hostCode = tc.hostCode || st.room || '';
     const roomHero = (code, withRefresh = true) => `<div class="tc-room-hero">
         <code class="tc-room-big" id="tcRoomCode">${esc(code || '')}</code>
@@ -807,11 +873,8 @@
         </span>
       </div>`;
     const players = (list, fallbackRole) => {
-      let items = Array.isArray(list) ? list.filter((p) => p && (p.name || p.machine_id)) : [];
-      if (!items.length) {
-        if (!fallbackRole) return '';
-        items = [{ name: selfName, kind: fallbackRole === 'host' ? 'HOST' : 'LOCAL', self: true }];
-      }
+      const items = P.terracottaPlayers(app, fallbackRole, list);
+      if (!items.length) return '';
       return `<div class="tc-players" id="tcPlayers">${items.map((p) => {
         const name = String(p.name || '玩家');
         const isHost = String(p.kind || '').toUpperCase() === 'HOST';
@@ -908,6 +971,7 @@
     const tc = s.terracotta || {};
     const tcState = P.terracottaStateText(tc);
     const tcTone = P.terracottaStateTone(tc);
+    const room = P.terracottaRoomInfo(app);
     const tcAction = !tc.downloading && !tc.installed
       ? `<button class="btn btn-primary btn-sm" id="tcDlBtn" data-act="tc-download">下载陶瓦联机</button>
          <button class="btn btn-ghost btn-sm" data-act="tc-refresh">重新检测</button>`
@@ -947,8 +1011,9 @@
       <div class="section-title" style="margin-top:18px">陶瓦联机 <span class="et-state ${tcTone}" id="tcBadge">${esc(tcState)}</span></div>
       <div class="panel et-panel ${tc.running ? 'et-panel-live' : ''}">
         <div class="et-head">
-          <div class="et-copy">
+          <div class="et-copy et-copy-room">
             <div class="et-title">陶瓦联机 · 一键开房联机</div>
+            <span class="tc-count" id="tcCount"${room.show ? '' : ' hidden'}>房间人数 <b>${room.count}</b>/${room.max}</span>
           </div>
           <div class="et-actions">${tcAction}</div>
         </div>
@@ -1264,7 +1329,7 @@
               <span class="setting-value" id="bgOpacityValue">${bgOpacity}%</span>
             </div>
           </div>
-          <div class="setting-row${apAttr('defaultEdition')}">
+          ${window.U.isWindows() ? `<div class="setting-row${apAttr('defaultEdition')}">
             <div class="setting-label">${apLabel('defaultEdition', '默认版本')}</div>
             <div class="setting-control">
               <select class="input" data-setting="defaultEdition" style="max-width:240px">
@@ -1272,7 +1337,7 @@
                 <option value="bedrock" ${cfg.defaultEdition === 'bedrock' ? 'selected' : ''}>基岩版</option>
               </select>
             </div>
-          </div>
+          </div>` : ''}
           <div class="setting-row${apAttr('toastDuration')}">
             <div class="setting-label">${apLabel('toastDuration', '通知显示时长')}</div>
             <div class="setting-control">
@@ -1377,7 +1442,20 @@
         </div>
 
         <div class="settings-card">
-          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : 'BETA1.7'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.0.1'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="setting-row">
+            <div class="setting-label">自动检查更新</div>
+            <div class="setting-control" style="justify-content:flex-end">
+              <button type="button" class="toggle ${cfg.autoUpdate !== false ? 'on' : ''}" data-act="toggle-auto-update" aria-label="自动检查更新"></button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">版本更新</div>
+            <div class="setting-control" style="justify-content:flex-end">
+              ${s.selfUpdate && s.selfUpdate.hasUpdate && s.selfUpdate.latest ? `<button type="button" class="btn btn-soft btn-sm" data-act="selfupdate-open-modal">新版本 ${esc(s.selfUpdate.latest.version)}</button>` : ''}
+              <button type="button" class="btn btn-ghost btn-sm" data-act="selfupdate-check" ${s.selfUpdate && s.selfUpdate.checking ? 'disabled' : ''}>${s.selfUpdate && s.selfUpdate.checking ? '检查中…' : '检查更新'}</button>
+            </div>
+          </div>
         </div>
 
         <div class="settings-card more-card">

@@ -78,8 +78,9 @@ function saveVersionJson(versionId, data) {
   return path.join(dir, `${versionId}.json`);
 }
 
-async function getVersion(versionId, { force = false } = {}) {
-  const cached = readVersionJson(versionId);
+async function getVersion(versionId, { force = false, saveAs = '', baseVersion = '' } = {}) {
+  const target = saveAs || versionId;
+  const cached = readVersionJson(target);
   if (cached && !force) return cached;
   const manifest = await getManifest();
   const entry = manifest.versions.find((v) => v.id === versionId);
@@ -88,7 +89,9 @@ async function getVersion(versionId, { force = false } = {}) {
   data._manifestUrl = entry.url;
   data._releaseTime = entry.releaseTime;
   data._type = entry.type;
-  saveVersionJson(versionId, data);
+  // 自定义命名的实例：保留原版清单，仅在档案里记录来源游戏版本，供存档分组 / 模组筛选 / 升级识别
+  if (baseVersion && target !== baseVersion) data._spruceBaseVersion = baseVersion;
+  saveVersionJson(target, data);
   return data;
 }
 
@@ -245,6 +248,7 @@ function isPlausibleGameVersion(v, manifestIds = null) {
 // 同步快速推断基础 MC 版本（不联网）：处理 inheritsFrom 链、库坐标、文件夹名前缀
 function inferGameVersionFast(id, json, manifestIds = null, readParent = null) {
   if (!json) return '';
+  if (json._spruceBaseVersion) return String(json._spruceBaseVersion);
   if (json.type === 'old_beta' || json.type === 'old_alpha') return id;
   const valid = (v) => isPlausibleGameVersion(v, manifestIds);
   let cur = json;

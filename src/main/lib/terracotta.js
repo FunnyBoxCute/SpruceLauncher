@@ -7,6 +7,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { spawn } = require('child_process');
 const P = require('./paths');
+const Platform = require('./platform');
 
 // 陶瓦联机（Terracotta）：内置下载到启动器目录，提供一键启动、创建/加入房间控制
 const FALLBACK_TAG = 'v0.4.2';
@@ -26,9 +27,11 @@ function findExe() {
     const dir = installDir();
     if (!fs.existsSync(dir)) return '';
     const entries = fs.readdirSync(dir);
-    const exact = entries.find((n) => n.toLowerCase() === 'terracotta.exe');
+    const isWin = Platform.isWindows();
+    const exactName = isWin ? 'terracotta.exe' : 'terracotta';
+    const exact = entries.find((n) => n.toLowerCase() === exactName);
     if (exact) return path.join(dir, exact);
-    const any = entries.find((n) => /^terracotta.*\.exe$/i.test(n));
+    const any = entries.find((n) => new RegExp(`^terracotta.*${isWin ? '\\.exe$' : '[^.]*$'}`, 'i').test(n));
     return any ? path.join(dir, any) : '';
   } catch { return ''; }
 }
@@ -128,10 +131,12 @@ async function downloadBuffer(url, onProgress) {
 }
 
 async function resolveAsset() {
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+  const fallbackVersion = FALLBACK_TAG.replace(/^v/i, '');
+  const fallbackName = Platform.terracottaAssetName(fallbackVersion);
   let tag = FALLBACK_TAG;
-  let name = `terracotta-0.4.2-windows-${arch}-pkg.tar.gz`;
+  let name = fallbackName;
   try {
+    const pattern = new RegExp(Platform.terracottaAssetPattern(), 'i');
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 5000);
     try {
@@ -141,7 +146,7 @@ async function resolveAsset() {
       });
       if (res.ok) {
         const rel = await res.json();
-        const asset = (rel.assets || []).find((a) => new RegExp(`windows-${arch}-pkg\\.tar\\.gz$`, 'i').test(a.name || ''));
+        const asset = (rel.assets || []).find((a) => pattern.test(a.name || ''));
         if (asset) { tag = rel.tag_name || tag; name = asset.name; }
       }
     } finally {
@@ -182,19 +187,33 @@ async function download(onProgress) {
   const entries = parseTar(tar);
   if (!entries.length) throw new Error('陶瓦联机压缩包为空');
   let wroteExe = false;
+  const isWin = Platform.isWindows();
   for (const entry of entries) {
     const base = path.basename(entry.name || '');
     if (!base || base === '.' || base === '..') continue;
     const lower = base.toLowerCase();
-    let outName = base;
-    if (lower.endsWith('.exe')) { outName = 'terracotta.exe'; wroteExe = true; }
-    else if (!lower.endsWith('.dll')) continue;
+    let outName = '';
+    let executable = false;
+    if (isWin) {
+      if (lower.endsWith('.exe')) { outName = 'terracotta.exe'; wroteExe = true; executable = true; }
+      else if (lower.endsWith('.dll')) outName = base;
+      else continue;
+    } else if (lower === 'terracotta' || /^terracotta[^.]*$/.test(lower)) {
+      outName = 'terracotta'; wroteExe = true; executable = true;
+    } else if (lower.endsWith('.dylib') || lower.endsWith('.so') || /\.so\.\d+$/.test(lower)) {
+      outName = base;
+    } else {
+      continue;
+    }
     const tmp = path.join(dir, `${outName}.tmp`);
     await fsp.writeFile(tmp, entry.data);
     await fsp.rename(tmp, path.join(dir, outName)).catch(async () => {
       await fsp.rm(path.join(dir, outName), { force: true });
       await fsp.rename(tmp, path.join(dir, outName));
     });
+    if (executable && !isWin) {
+      try { await fsp.chmod(path.join(dir, outName), 0o755); } catch { /* ignore */ }
+    }
   }
   if (!wroteExe) throw new Error('陶瓦联机压缩包中未找到主程序');
   if (onProgress) onProgress({ phase: 'done', percent: 100, received: buf.length, total: buf.length, tag });
@@ -266,8 +285,13 @@ async function stop() {
   if (alive) {
     // 仍未退出时兜底结束进程
     try {
-      const { execFile } = require('child_process');
-      await new Promise((resolve) => execFile('taskkill', ['/IM', 'terracotta.exe', '/F'], { windowsHide: true, timeout: 3000 }, () => resolve()));
+      if (Platform.isWindows()) {
+        const { execFile } = require('child_process');
+        await new Promise((resolve) => execFile('taskkill', ['/IM', 'terracotta.exe', '/F'], { windowsHide: true, timeout: 3000 }, () => resolve()));
+      } else if (child && child.pid) {
+        try { child.kill('SIGTERM'); } catch { /* ignore */ }
+        await sleep(400);
+      }
     } catch { /* ignore */ }
   }
   port = 0;

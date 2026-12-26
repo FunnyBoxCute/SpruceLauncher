@@ -1,0 +1,18 @@
+node_modules/
+dist/
+screenshots/
+.config-*/
+*.log
+screenshot*.png
+smoke.png
+chrome-smoke.png
+.DS_Store
+tools/launcher-sfx/bundle.zip
+tools/launcher-sfx/rsrc.syso
+tools/build/.cache/
+
+# 本地发版暂存目录
+release-*/
+tools/installer/installed.flag
+src/main/lib/optifine-headless.jar
+tools/build-headless/

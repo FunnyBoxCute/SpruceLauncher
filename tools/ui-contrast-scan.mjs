@@ -277,7 +277,7 @@ async function fetchTargets(port) {
 
 // ---------------- 主流程 ----------------
 async function main() {
-  if (!EXE || !fs.existsSync(EXE)) throw new Error('找不到启动器可执行文件：' + (EXE || '（未指定）') + '，请用 --exe 指定或设置环境变量 SPRUCE_EXE');
+  if (!fs.existsSync(EXE)) throw new Error('找不到启动器可执行文件：' + (EXE || '（未指定）') + '，请用 --exe 指定或设置环境变量 SPRUCE_EXE');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spruce-scan-'));
   const cfgDir = path.join(tmp, '.spruce', 'launcher');
   fs.mkdirSync(cfgDir, { recursive: true });

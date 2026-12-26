@@ -8,6 +8,7 @@ const M = require('./mojang');
 const J = require('./java');
 const I = require('./install');
 const Prefs = require('./gameprefs');
+const Platform = require('./platform');
 const { getConfig, setConfig } = require('./store');
 
 const running = new Map();
@@ -163,6 +164,10 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
       '-cp', classpath,
     ];
   }
+  // macOS：LWJGL / GLFW 需要主线程启动（新版清单自带该参数，旧版本或自定义清单在此补上）
+  if (Platform.isMac() && !jvmArgs.includes('-XstartOnFirstThread')) {
+    jvmArgs = ['-XstartOnFirstThread', ...jvmArgs];
+  }
   let gameArgs;
   if (gameArgsRaw.length) {
     gameArgs = gameArgsRaw.map((a) => replaceAll(a, vars));
@@ -262,11 +267,12 @@ function stop(versionId) {
   if (!child) return false;
   child.spruceStopping = true;
   try {
-    if (process.platform === 'win32') {
+    if (Platform.isWindows()) {
       const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
       killer.on('error', () => { try { child.kill(); } catch { /* ignore */ } });
     } else {
-      child.kill('SIGTERM');
+      // 游戏进程以独立进程组启动（detached），结束整个进程组避免遗留子进程
+      try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* ignore */ } }
     }
     return true;
   } catch {

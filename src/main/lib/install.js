@@ -212,59 +212,86 @@ async function downloadAssets(json, versionId, onProgress) {
   return { total: list.length, index };
 }
 
-async function installVersion(versionId, { onProgress } = {}) {
+// 自定义实例名称校验：允许中文 / 空格 / - _ . 等，禁止路径分隔符、Windows 保留名与首尾点号
+const INSTANCE_FORBIDDEN_RE = /[<>:"/\\|?*\u0000-\u001f]/;
+const INSTANCE_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+function validateInstanceName(name) {
+  const n = String(name == null ? '' : name).trim();
+  if (!n) return { ok: false, error: '请输入版本名称' };
+  if (n.length > 64) return { ok: false, error: '版本名称不能超过 64 个字符' };
+  if (n === '.' || n === '..' || INSTANCE_FORBIDDEN_RE.test(n)) {
+    return { ok: false, error: '版本名称不能包含 \\ / : * ? " < > | 等字符' };
+  }
+  if (/[. ]$/.test(n)) return { ok: false, error: '版本名称不能以空格或点号结尾' };
+  if (INSTANCE_RESERVED_RE.test(n)) return { ok: false, error: '这个名称是系统保留名，请换一个' };
+  return { ok: true, name: n };
+}
+
+async function installVersion(versionId, { onProgress, instanceId } = {}) {
   Cancel.check();
   const cfg = getConfig();
   const root = cfg.gameDir;
-  const dir = P.ensureDir(P.versionDir(root, versionId));
-  report(onProgress, { stage: 'start', percent: 0, message: `准备安装 ${versionId}` });
-  const json = await M.getVersion(versionId);
-  Cancel.check();
-  report(onProgress, { stage: 'meta', percent: 1, message: '已获取版本信息' });
+  const instId = String(instanceId == null ? '' : instanceId).trim() || versionId;
+  const dirPath = P.versionDir(root, instId);
+  const existed = fs.existsSync(dirPath);
+  const dir = P.ensureDir(dirPath);
+  try {
+    report(onProgress, { stage: 'start', percent: 0, message: `准备安装 ${instId}` });
+    // 每个实例独立成套文件：指定自定义名称时下载到自己的目录，不使用已有的安装版本
+    const json = await M.getVersion(versionId, { saveAs: instId, baseVersion: versionId });
+    Cancel.check();
+    report(onProgress, { stage: 'meta', percent: 1, message: '已获取版本信息' });
 
-  // 客户端 jar
-  if (json.downloads && json.downloads.client) {
-    const c = json.downloads.client;
-    report(onProgress, { stage: 'client', percent: 2, current: 0, total: c.size || 1, message: '下载客户端' });
-    await H.download(c.url, path.join(dir, `${versionId}.jar`), {
-      sha1: c.sha1, size: c.size, retries: 4,
-      onProgress: (p) => report(onProgress, {
-        stage: 'client', percent: 2 + Math.round((p.received / Math.max(p.total || c.size || 1, 1)) * 2),
-        current: p.received, total: p.total || c.size,
-      }),
-    });
-  }
-
-  // 日志配置
-  if (json.logging && json.logging.client && json.logging.client.file) {
-    const lf = json.logging.client.file;
-    const dest = path.join(root, 'assets', 'log_configs', lf.id);
-    try {
-      await H.download(lf.url, dest, { sha1: lf.sha1, size: lf.size });
-      json._loggingFile = dest;
-      M.saveVersionJson(versionId, json);
-    } catch (err) {
-      if (Cancel.isCancelError(err) || Cancel.isCancelled()) throw Cancel.makeError();
-      /* 日志配置失败不阻断 */
+    // 客户端 jar
+    if (json.downloads && json.downloads.client) {
+      const c = json.downloads.client;
+      report(onProgress, { stage: 'client', percent: 2, current: 0, total: c.size || 1, message: '下载客户端' });
+      await H.download(c.url, path.join(dir, `${instId}.jar`), {
+        sha1: c.sha1, size: c.size, retries: 4,
+        onProgress: (p) => report(onProgress, {
+          stage: 'client', percent: 2 + Math.round((p.received / Math.max(p.total || c.size || 1, 1)) * 2),
+          current: p.received, total: p.total || c.size,
+        }),
+      });
     }
+
+    // 日志配置
+    if (json.logging && json.logging.client && json.logging.client.file) {
+      const lf = json.logging.client.file;
+      const dest = path.join(root, 'assets', 'log_configs', lf.id);
+      try {
+        await H.download(lf.url, dest, { sha1: lf.sha1, size: lf.size });
+        json._loggingFile = dest;
+        M.saveVersionJson(instId, json);
+      } catch (err) {
+        if (Cancel.isCancelError(err) || Cancel.isCancelled()) throw Cancel.makeError();
+        /* 日志配置失败不阻断 */
+      }
+    }
+
+    Cancel.check();
+    report(onProgress, { stage: 'libraries', percent: 4, message: '下载依赖库', current: 0, total: 1 });
+    await downloadLibraries(json.libraries || [], onProgress);
+
+    Cancel.check();
+    report(onProgress, { stage: 'assets', percent: 30, message: '校验资源文件', current: 0, total: 1 });
+    await downloadAssets(json, instId, onProgress);
+
+    Cancel.check();
+    report(onProgress, { stage: 'natives', percent: 90, message: '解压原生库' });
+    extractNatives(instId, json.libraries || []);
+
+    Cancel.check();
+    applyVersionDefaults(instId);
+    report(onProgress, { stage: 'done', percent: 100, message: `${instId} 安装完成` });
+    return { id: instId, gameVersion: versionId, json };
+  } catch (err) {
+    // 新建目录安装失败 / 取消时清理残留，避免留下半成品版本
+    if (!existed) {
+      try { fs.rmSync(dirPath, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+    throw err;
   }
-
-  Cancel.check();
-  report(onProgress, { stage: 'libraries', percent: 4, message: '下载依赖库', current: 0, total: 1 });
-  await downloadLibraries(json.libraries || [], onProgress);
-
-  Cancel.check();
-  report(onProgress, { stage: 'assets', percent: 30, message: '校验资源文件', current: 0, total: 1 });
-  await downloadAssets(json, versionId, onProgress);
-
-  Cancel.check();
-  report(onProgress, { stage: 'natives', percent: 90, message: '解压原生库' });
-  extractNatives(versionId, json.libraries || []);
-
-  Cancel.check();
-  applyVersionDefaults(versionId);
-  report(onProgress, { stage: 'done', percent: 100, message: `${versionId} 安装完成` });
-  return { id: versionId, json };
 }
 
 // ---------------- 加载器 ----------------
@@ -907,5 +934,5 @@ async function verifyVersion(versionId) {
 module.exports = {
   installVersion, installLoader, fetchLoaderVersions, verifyVersion,
   downloadLibraries, extractNatives, downloadAssets, libraryArtifact, nativeArtifact,
-  libraryPathForClasspath, mavenPath, cmpVersion, mapLiteLoaderEntries,
+  libraryPathForClasspath, mavenPath, cmpVersion, mapLiteLoaderEntries, validateInstanceName,
 };

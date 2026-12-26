@@ -1,15 +1,19 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, screen, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, protocol, net, screen, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 
 const P = require('./lib/paths');
 const S = require('./lib/store');
+const Platform = require('./lib/platform');
+
+const IS_MAC = Platform.isMac();
+const IS_WIN = Platform.isWindows();
 
 // 重型模块按需加载，减少启动时的主进程内存与 require 耗时
-const LIB_FILES = { J: 'java', M: 'mojang', Mem: 'memory', I: 'install', U: 'upgrade', L: 'launch', A: 'auth', MS: 'msauth', Modrinth: 'modrinth', Bedrock: 'bedrock', News: 'news', VH: 'versionhub', ET: 'terracotta', Th: 'theme' };
+const LIB_FILES = { J: 'java', M: 'mojang', Mem: 'memory', I: 'install', U: 'upgrade', L: 'launch', A: 'auth', MS: 'msauth', Modrinth: 'modrinth', Bedrock: 'bedrock', News: 'news', VH: 'versionhub', ET: 'terracotta', Th: 'theme', SU: 'selfupdate' };
 const lib = (name) => require('./lib/' + (LIB_FILES[name] || name));
 
 const startedAt = Date.now();
@@ -85,7 +89,13 @@ function applyWindowBrand(cfg) {
       } catch { /* ignore */ }
     }
     const img = nativeImage.createFromPath(iconPath);
-    if (!img.isEmpty()) win.setIcon(img);
+    if (!img.isEmpty()) {
+      win.setIcon(img);
+      // macOS 窗口图标由 Dock 显示，需单独同步；深浅色切换时一并更新
+      if (IS_MAC && app.dock) {
+        try { app.dock.setIcon(img); } catch { /* ignore */ }
+      }
+    }
   } catch { /* ignore */ }
 }
 
@@ -113,6 +123,8 @@ let windowShape = { corners: 'square', radius: 0 };
 
 function applyWindowShape() {
   if (!win || win.isDestroyed()) return;
+  // macOS 不支持窗口形状裁剪，窗口圆角由系统与 CSS 处理
+  if (IS_MAC || typeof win.setShape !== 'function') return;
   try {
     const r0 = Math.max(0, Math.min(28, Math.round(Number(windowShape.radius) || 0)));
     if (windowShape.corners !== 'rounded' || !r0) {
@@ -157,7 +169,10 @@ function createWindow() {
     minWidth: 720,
     minHeight: 464,
     center: true,
-    frame: false,
+    // macOS 保留系统窗口并隐藏标题栏文字，左上角使用原生红黄绿按钮；
+    // Windows / Linux 使用无边框窗口 + 界面自绘最小化 / 关闭按钮
+    frame: IS_MAC,
+    ...(IS_MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 17 } } : {}),
     maximizable: false,
     // 窗口背景保持不透明；主题声明圆角时通过窗口形状裁剪，界面通透仍由页面样式实现
     backgroundColor: '#ced0b8',
@@ -340,6 +355,13 @@ function registerIpc() {
     };
   });
 
+  // 启动器自身更新（GitHub Releases）
+  handle('selfupdate:state', async () => lib('SU').getState());
+  handle('selfupdate:check', async (_e, opts) => lib('SU').check({ manual: Boolean(opts && opts.manual) }));
+  handle('selfupdate:download', async () => lib('SU').download());
+  handle('selfupdate:apply', async () => lib('SU').apply());
+  handle('selfupdate:open-page', async () => lib('SU').openPage());
+
   // 设置
   handle('settings:get', async () => S.getConfig());
   // 内存动态调优：按物理内存、当前可用内存与实例模组数实时给出推荐分配
@@ -365,6 +387,18 @@ function registerIpc() {
     }
     if (clean.acrylicEnabled !== undefined) {
       clean.acrylicEnabled = Boolean(clean.acrylicEnabled);
+    }
+    if (clean.autoUpdate !== undefined) clean.autoUpdate = Boolean(clean.autoUpdate);
+    if (clean.updateRepo !== undefined) {
+      const r = String(clean.updateRepo || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+      clean.updateRepo = /^[\w.-]+\/[\w.-]+$/.test(r) ? r : 'FunnyBoxCute/SpruceLauncher';
+    }
+    if (clean.updateProxy !== undefined) {
+      const p = String(clean.updateProxy || '').trim();
+      clean.updateProxy = (!p || /^https?:\/\//i.test(p)) ? p.slice(0, 200) : '';
+    }
+    if (clean.dismissedUpdateVersion !== undefined) {
+      clean.dismissedUpdateVersion = String(clean.dismissedUpdateVersion || '').slice(0, 40);
     }
     if (clean.memoryAuto !== undefined) clean.memoryAuto = Boolean(clean.memoryAuto);
     if (clean.downloadSource !== undefined && !['official', 'bmclapi', 'smart'].includes(clean.downloadSource)) {
@@ -666,6 +700,7 @@ function registerIpc() {
   handle('versions:manifest', async (_e, opts = {}) => {
     const manifest = await lib('M').getManifest({ force: Boolean(opts.force) });
     const installed = await lib('M').enrichGameVersions(lib('M').listInstalled(), manifest);
+    const installedIds = new Set(installed.filter((x) => x.installed).map((x) => x.id));
     const byGame = new Map();
     for (const v of installed) {
       if (!byGame.has(v.gameVersion)) byGame.set(v.gameVersion, []);
@@ -675,7 +710,8 @@ function registerIpc() {
       latest: manifest.latest,
       versions: manifest.versions.map((v) => ({
         ...v,
-        installed: byGame.has(v.id),
+        // 只有目录本身存在才算「已安装」：自定义命名的副本不会让该行变成可启动的已安装版本
+        installed: installedIds.has(v.id),
         installedLoaders: [...new Set((byGame.get(v.id) || []).map((x) => x.loader).filter((x) => x !== 'vanilla'))],
       })),
       installed,
@@ -694,12 +730,31 @@ function registerIpc() {
     lib('cancel').cancel();
     return true;
   });
-  handle('versions:install', async (_e, versionId) => lib('cancel').task(async () => {
-    const taskId = `${versionId}-${Date.now()}`;
+  handle('versions:install', async (_e, payload) => lib('cancel').task(async () => {
+    const versionId = typeof payload === 'string' ? payload : String((payload && payload.versionId) || '');
+    const rawName = typeof payload === 'object' && payload ? payload.name : '';
+    if (!versionId) throw new Error('缺少版本号');
+    let instanceId = versionId;
+    if (rawName != null && String(rawName).trim() !== '') {
+      const checked = lib('I').validateInstanceName(rawName);
+      if (!checked.ok) throw new Error(checked.error);
+      instanceId = checked.name;
+    }
+    const root = P.versionsDir(S.getConfig().gameDir);
+    const targetDir = path.join(root, instanceId);
+    if (fs.existsSync(targetDir)) {
+      // 已有完整版本不允许覆盖；只允许继续安装上次未完成的空壳目录
+      const hasJson = fs.existsSync(path.join(targetDir, `${instanceId}.json`));
+      if (!hasJson || lib('M').isInstalled(instanceId)) {
+        throw new Error(`版本“${instanceId}”已存在，请换一个名称`);
+      }
+    }
+    const taskId = `${instanceId}-${Date.now()}`;
     const result = await lib('I').installVersion(versionId, {
-      onProgress: (p) => send('install:progress', { taskId, versionId, ...p }),
+      instanceId,
+      onProgress: (p) => send('install:progress', { taskId, versionId, instanceId, ...p }),
     });
-    S.setConfig({ selectedVersion: versionId, lastLaunchVersion: versionId });
+    S.setConfig({ selectedVersion: result.id, lastLaunchVersion: result.id });
     return { ...result, taskId };
   }));
   handle('versions:delete', async (_e, versionId) => {
@@ -758,7 +813,7 @@ function registerIpc() {
       title: '导入整合包',
       properties: ['openFile'],
       filters: [
-        { name: '整合包（.mrpack / .zip）', extensions: ['mrpack', 'zip'] },
+        { name: '整合包（.mrpack / .zip，含 PCL 格式）', extensions: ['mrpack', 'zip'] },
         { name: '所有文件', extensions: ['*'] },
       ],
     });
@@ -771,7 +826,56 @@ function registerIpc() {
       const result = await lib('VH').importPack(file, {
         onProgress: (p) => send('install:progress', { taskId, versionId: `整合包 ${name}`, loader: 'pack', ...p }),
       });
+      if (result && result.versionId) S.setConfig({ selectedVersion: result.versionId, lastLaunchVersion: result.versionId });
       return { canceled: false, ...result };
+    });
+  });
+
+  // 侧边栏拖入：整合包自动下载安装、模组 jar 自动安装到兼容版本（无兼容版本时自动下载）
+  handle('versions:import-dropped', async (_e, payload) => {
+    const raw = Array.isArray(payload) ? payload : (payload && payload.paths) || [];
+    const list = [...new Set((raw || []).map((p) => String(p || '').trim()).filter(Boolean))].slice(0, 30);
+    if (!list.length) throw new Error('没有收到拖入的文件路径');
+    const DropImport = lib('dropimport');
+    return lib('cancel').task(async () => {
+      const taskId = `drop-${Date.now()}`;
+      const results = [];
+      const total = list.length;
+      for (let i = 0; i < total; i += 1) {
+        lib('cancel').check();
+        const item = list[i];
+        const label = path.basename(item);
+        const base = (i / total) * 100;
+        const span = 100 / total;
+        const report = (p) => {
+          const ip = p && p.percent != null ? Number(p.percent) : 0;
+          send('install:progress', {
+            taskId,
+            versionId: label,
+            loader: 'pack',
+            stage: (p && p.stage) || 'pack',
+            percent: Math.max(0, Math.min(100, Math.round(base + (ip / 100) * span))),
+            message: (p && p.message) || label,
+          });
+        };
+        report({ percent: 1, message: `（${i + 1}/${total}）正在处理 ${label}` });
+        try {
+          const kind = DropImport.classifyDroppedPath(item);
+          let r;
+          if (kind === 'pack') r = await DropImport.importPack(item, { onProgress: report });
+          else if (kind === 'mod') r = await DropImport.installModJar(item, { onProgress: report });
+          else throw new Error('不支持的文件类型：请拖入 .zip / .mrpack 整合包或 .jar 模组（也可拖入解压好的整合包文件夹）');
+          results.push({ ok: true, kind: r.kind, ...r });
+        } catch (err) {
+          if (lib('cancel').isCancelError(err)) throw err;
+          results.push({ ok: false, kind: 'error', fileName: label, error: err && err.message ? err.message : String(err) });
+        }
+      }
+      const okItems = results.filter((r) => r.ok);
+      const lastOk = okItems[okItems.length - 1];
+      if (lastOk && lastOk.versionId) S.setConfig({ selectedVersion: lastOk.versionId, lastLaunchVersion: lastOk.versionId });
+      send('install:progress', { taskId, versionId: '拖入文件', loader: 'pack', stage: 'done', percent: 100, message: '处理完成' });
+      return { results, okCount: okItems.length, failCount: results.length - okItems.length, versionId: lastOk ? lastOk.versionId : '' };
     });
   });
 
@@ -1046,10 +1150,57 @@ function registerIpc() {
   handle('game-dir:open', async () => shell.openPath(S.getConfig().gameDir));
 }
 
+// 应用菜单：macOS 需要标准「编辑 / 窗口」菜单才能使用 ⌘C / ⌘V / ⌘Q 等系统快捷键；
+// Windows / Linux 为无边框窗口，不需要应用菜单
+function setupApplicationMenu() {
+  if (!IS_MAC) {
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  const template = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about', label: '关于 云杉启动器' },
+        { type: 'separator' },
+        { role: 'hide', label: '隐藏云杉启动器' },
+        { role: 'hideOthers', label: '隐藏其他' },
+        { role: 'unhide', label: '全部显示' },
+        { type: 'separator' },
+        { role: 'quit', label: '退出云杉启动器' },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'zoom', label: '缩放' },
+        { type: 'separator' },
+        { role: 'front', label: '前置全部窗口' },
+        { role: 'close', label: '关闭窗口' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 app.whenReady().then(() => {
   if (!gotLock) return;
   P.ensureBaseDirs();
-  app.setAppUserModelId('com.spruce.launcher');
+  if (IS_WIN) app.setAppUserModelId('com.spruce.launcher');
+  setupApplicationMenu();
 
   protocol.handle('spruce-asset', async (request) => {
     try {
@@ -1100,6 +1251,18 @@ app.whenReady().then(() => {
 
   registerIpc();
   createWindow();
+
+  // 启动器自动更新：注入事件推送并按设置延迟检查一次
+  try {
+    lib('SU').init({ send });
+    setTimeout(() => {
+      try {
+        if (win && !win.isDestroyed() && S.getConfig().autoUpdate !== false) {
+          lib('SU').check({ manual: false }).catch(() => {});
+        }
+      } catch { /* ignore */ }
+    }, 9000);
+  } catch { /* ignore */ }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

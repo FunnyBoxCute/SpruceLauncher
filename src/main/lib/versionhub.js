@@ -1,15 +1,13 @@
 'use strict';
 
 /**
- * 版本大菜单后端：版本文件夹列表、外部版本读取、整合包（.mrpack / .zip）导入。
+ * 版本大菜单后端：版本文件夹列表、外部版本读取、整合包导入（解析逻辑见 dropimport.js）。
  */
 const fs = require('fs');
 const path = require('path');
-const AdmZip = require('adm-zip');
 const P = require('./paths');
 const S = require('./store');
 const M = require('./mojang');
-const Cancel = require('./cancel');
 
 function samePath(a, b) {
   if (!a || !b) return false;
@@ -189,131 +187,13 @@ function removeFolder(dirPath) {
   return true;
 }
 
-function safeJoin(root, rel) {
-  const base = path.resolve(root);
-  const target = path.resolve(base, rel);
-  if (target !== base && !target.startsWith(base + path.sep)) return null;
-  return target;
-}
-
-async function importMrpack(zip, indexEntry, filePath, root, cfg, onProgress) {
-  let index;
-  try { index = JSON.parse(indexEntry.getData().toString('utf8')); } catch { throw new Error('整合包内的 modrinth.index.json 无法解析'); }
-  const deps = index.dependencies || {};
-  const gameVersion = String(deps.minecraft || '').trim();
-  if (!gameVersion || !/^[0-9A-Za-z._-]+$/.test(gameVersion)) throw new Error('整合包没有指定有效的 Minecraft 版本');
-
-  const I = require('./install');
-  const H = require('./http');
-  const report = (stage, percent, message) => {
-    if (onProgress) onProgress({ stage: stage || 'pack', percent: Math.max(0, Math.min(100, percent)), message });
-  };
-
-  report('pack', 3, `检查基础版本 ${gameVersion}`);
-  if (!M.isInstalled(gameVersion)) {
-    report('pack', 5, `安装原版 ${gameVersion}`);
-    await I.installVersion(gameVersion, {
-      onProgress: (p) => report(p.stage === 'start' ? 'pack' : p.stage, Math.min(45, Math.round((p.percent || 0) * 0.4)), p.message),
-    });
-  }
-
-  let loader = '';
-  let loaderVersion = '';
-  if (deps['fabric-loader']) { loader = 'fabric'; loaderVersion = String(deps['fabric-loader']); }
-  else if (deps['quilt-loader']) { loader = 'quilt'; loaderVersion = String(deps['quilt-loader']); }
-  else if (deps.neoforge) { loader = 'neoforge'; loaderVersion = String(deps.neoforge); }
-  else if (deps.forge) { loader = 'forge'; loaderVersion = String(deps.forge); }
-
-  let versionId = gameVersion;
-  if (loader) {
-    report('pack', 45, `安装加载器 ${loader} ${loaderVersion}`);
-    const res = await I.installLoader(gameVersion, loader, loaderVersion, {
-      onProgress: (p) => report(p.stage === 'start' ? 'pack' : p.stage, 45 + Math.min(33, Math.round((p.percent || 0) * 0.33)), p.message),
-    });
-    versionId = res.id;
-  }
-
-  const instanceDir = P.versionGameDir(cfg, versionId);
-  P.ensureDir(instanceDir);
-
-  const files = Array.isArray(index.files) ? index.files : [];
-  let downloaded = 0;
-  let skipped = 0;
-  for (const f of files) {
-    Cancel.check();
-    if (!f) { skipped += 1; continue; }
-    if (f.env && f.env.client === 'unsupported') { skipped += 1; continue; }
-    const rel = String(f.path || '').replace(/\\/g, '/');
-    const target = safeJoin(instanceDir, rel);
-    const url = Array.isArray(f.downloads) ? f.downloads[0] : '';
-    if (!target || !url) { skipped += 1; continue; }
-    P.ensureDir(path.dirname(target));
-    try {
-      await H.download(url, target, { sha1: f.hashes && f.hashes.sha1, size: f.fileSize });
-      downloaded += 1;
-    } catch {
-      skipped += 1;
-    }
-    report('pack', 78 + Math.round(((downloaded + skipped) / Math.max(1, files.length)) * 16), `下载整合包文件 ${downloaded + skipped}/${files.length}`);
-  }
-
-  let overrides = 0;
-  for (const prefix of ['overrides/', 'client-overrides/']) {
-    for (const entry of zip.getEntries()) {
-      Cancel.check();
-      let name = entry.entryName.replace(/\\/g, '/');
-      if (!name.startsWith(prefix) || name.endsWith('/')) continue;
-      const rel = name.slice(prefix.length);
-      if (!rel || rel.startsWith('__MACOSX/') || rel.endsWith('.DS_Store')) continue;
-      const target = safeJoin(instanceDir, rel);
-      if (!target) continue;
-      P.ensureDir(path.dirname(target));
-      try { fs.writeFileSync(target, entry.getData()); overrides += 1; } catch { /* ignore */ }
-    }
-  }
-
-  report('pack', 100, `整合包「${index.name || path.basename(filePath)}」导入完成`);
-  return {
-    kind: 'mrpack',
-    name: index.name || path.basename(filePath),
-    files: downloaded,
-    overrides,
-    skipped,
-    gameVersion,
-    loader: loader || 'vanilla',
-    loaderVersion,
-    versionId,
-  };
-}
-
-async function importPack(filePath, { onProgress } = {}) {
-  const cfg = S.getConfig();
-  const root = path.resolve(cfg.gameDir);
-  P.ensureDir(root);
-  let zip;
-  try { zip = new AdmZip(filePath); } catch { throw new Error('无法读取压缩包，可能文件损坏或格式不受支持'); }
-  const entries = zip.getEntries();
-  const indexEntry = entries.find((e) => e.entryName.replace(/\\/g, '/') === 'modrinth.index.json');
-  if (indexEntry) return importMrpack(zip, indexEntry, filePath, root, cfg, onProgress);
-
-  const names = entries.map((e) => e.entryName.replace(/\\/g, '/'));
-  const hasMcPrefix = names.some((n) => n === '.minecraft/' || n.startsWith('.minecraft/'));
-  let count = 0;
-  for (const entry of entries) {
-    let name = entry.entryName.replace(/\\/g, '/');
-    if (!name || name.endsWith('/')) continue;
-    if (hasMcPrefix) {
-      if (!name.startsWith('.minecraft/')) continue;
-      name = name.slice('.minecraft/'.length);
-    }
-    if (!name || name.startsWith('__MACOSX/') || name.endsWith('.DS_Store')) continue;
-    const target = safeJoin(root, name);
-    if (!target) continue;
-    P.ensureDir(path.dirname(target));
-    try { fs.writeFileSync(target, entry.getData()); count += 1; } catch { /* ignore */ }
-  }
-  if (onProgress) onProgress({ stage: 'pack', percent: 100, message: `已解压 ${count} 个文件` });
-  return { kind: 'zip', name: path.basename(filePath), files: count, overrides: 0, skipped: 0, gameVersion: '', loader: 'vanilla', loaderVersion: '', versionId: '' };
+/**
+ * 整合包导入统一走 dropimport：支持 Modrinth .mrpack、CurseForge manifest、HMCL、MultiMC、MCBBS、
+ * PCL 压缩包与普通 .minecraft 压缩包；自动安装兼容原版与加载器并创建独立命名的实例目录。
+ */
+async function importPack(filePath, { onProgress, instanceName } = {}) {
+  const DropImport = require('./dropimport');
+  return DropImport.importPack(filePath, { onProgress, instanceName });
 }
 
 module.exports = { listFolders, addFolder, removeFolder, importPack, samePath, dirSize };

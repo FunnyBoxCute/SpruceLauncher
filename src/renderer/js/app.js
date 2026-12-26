@@ -37,8 +37,9 @@
     modProjectType: 'mod',
     modGameVersionManual: false,
     modLoaderManual: false,
-    mods: { items: [], total: 0, offset: 0, loading: false, error: '' },
-    cfMods: { items: [], total: 0, offset: 0, loading: false, error: '' },
+    selfUpdate: null,
+    mods: { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' },
+    cfMods: { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' },
     cfEditing: false,
     installedMods: [],
     bedrock: null,
@@ -245,7 +246,7 @@
     const sub = $('#playSub');
     const sel = State.selectedVersionInfo;
     const label = sel ? window.U.versionLabel(sel) : '';
-    const bedrockMode = State.settings && State.settings.defaultEdition === 'bedrock';
+    const bedrockMode = Boolean(window.U.isWindows()) && State.settings && State.settings.defaultEdition === 'bedrock';
 
     $('#versionBtnText').textContent = bedrockMode ? '基岩版' : (sel ? label : '选择版本');
 
@@ -283,6 +284,8 @@
   App.navigate = function navigate(page, opts = {}) {
     State.page = page;
     if (page === 'downloads' && opts.tab) State.downloadTab = opts.tab;
+    // 基岩版仅支持 Windows，其他平台回退到游戏版本页
+    if (State.downloadTab === 'bedrock' && !window.U.isWindows()) State.downloadTab = 'versions';
     renderPage();
     if (page === 'downloads') {
       if (!State.versions.length) App.loadVersions(false);
@@ -695,6 +698,7 @@
       State.versions = data.versions || [];
       State.installed = data.installed || [];
       State.latest = data.latest || {};
+      State.worldsData = null; // 版本增减后世界管理的版本分组缓存失效，进入页面时重新读取
       refillSelected();
       const prevGv = State.modFilters.gameVersion;
       const prevLoader = State.modFilters.loader;
@@ -1749,25 +1753,101 @@
     }
   };
 
-  App.installVersion = async function (id) {
+  // 自定义实例名称：与主进程 validateInstanceName 保持同一套规则
+  function instanceNameError(name, baseId) {
+    const n = String(name == null ? '' : name).trim();
+    if (!n) return '请输入版本名称';
+    if (n.length > 64) return '版本名称不能超过 64 个字符';
+    if (/[<>:"/\\|?*\u0000-\u001f]/.test(n)) return '版本名称不能包含 \\ / : * ? " < > | 等字符';
+    if (/[. ]$/.test(n)) return '版本名称不能以空格或点号结尾';
+    if (n === '.' || n === '..' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(n)) return '这个名称是系统保留名，请换一个';
+    const lower = n.toLowerCase();
+    if ((State.installed || []).some((v) => v.installed !== false && String(v.id).toLowerCase() === lower)) {
+      return `版本“${n}”已存在，请换一个名称`;
+    }
+    if (n !== baseId && (State.versions || []).some((v) => v.id === n)) return `“${n}”是游戏版本号，请换一个名称`;
+    return '';
+  }
+
+  App.suggestInstanceName = function (id) {
+    const taken = new Set((State.installed || []).filter((v) => v.installed !== false).map((v) => String(v.id).toLowerCase()));
+    if (!taken.has(String(id).toLowerCase())) return id;
+    for (let i = 2; i < 1000; i += 1) {
+      const name = `${id}-${i}`;
+      if (!taken.has(name.toLowerCase())) return name;
+    }
+    return `${id}-${Date.now()}`;
+  };
+
+  // 点击「安装」：先给版本命名，再按新名称独立下载一套文件（已安装版本也可以再装多份）
+  App.promptInstallVersion = function (id) {
     if (State.install.active) {
       window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
       return;
     }
-    State.install = { active: true, versionId: id, loader: '', percent: 0, stage: 'start', message: '准备安装', modApi: false };
+    const def = App.suggestInstanceName(id);
+    let submitting = false;
+    window.Components.modal({
+      title: `安装 ${id}`,
+      body: `<div class="up-form">
+        <div class="up-field">
+          <span class="up-field-label">版本名称</span>
+          <input class="input" id="instNameInput" maxlength="64" value="${window.U.attr(def)}" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="up-status is-error" id="instNameErr"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-inst-cancel>取消</button>
+        <button type="button" class="btn btn-primary" data-inst-ok>开始下载</button>
+      </div>`,
+      onMount(card, close) {
+        const input = card.querySelector('#instNameInput');
+        const errEl = card.querySelector('#instNameErr');
+        const submit = () => {
+          const err = instanceNameError(input.value, id);
+          if (err) {
+            errEl.textContent = err;
+            input.focus();
+            return;
+          }
+          if (submitting) return;
+          submitting = true;
+          close();
+          App.installVersion(id, input.value.trim());
+        };
+        input.addEventListener('input', () => { errEl.textContent = ''; });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); submit(); }
+        });
+        card.querySelector('[data-inst-cancel]').addEventListener('click', () => close());
+        card.querySelector('[data-inst-ok]').addEventListener('click', submit);
+        requestAnimationFrame(() => { input.focus(); input.select(); });
+      },
+    });
+  };
+
+  App.installVersion = async function (id, instanceName) {
+    if (State.install.active) {
+      window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
+      return;
+    }
+    const instName = String(instanceName || '').trim() || id;
+    const display = instName === id ? id : `${instName}（${id}）`;
+    State.install = { active: true, versionId: id, instanceId: instName, loader: '', percent: 0, stage: 'start', message: '准备安装', modApi: false };
     InstallUI.begin('version', {
-      title: `正在安装 ${id}`,
+      title: `正在安装 ${display}`,
       sub: '下载游戏客户端、依赖库与资源文件',
       stageText: '准备安装',
       message: '正在准备安装…',
     });
     try {
-      await api.versions.install(id);
+      const res = await api.versions.install(id, { name: instName });
+      const finalId = (res && res.id) || instName;
       State.install.active = false;
       await App.loadVersions(false);
-      if (!State.selectedVersion) await App.selectVersion(id);
+      if (State.installed.some((v) => v.id === finalId)) await App.selectVersion(finalId);
       if (State.page === 'downloads' && State.downloadTab === 'versions') updateVersionList();
-      InstallUI.done({ text: `${id} 已就绪，现在可以启动游戏了。`, launchId: id });
+      InstallUI.done({ text: `${finalId} 已就绪，现在可以启动游戏了。`, launchId: finalId });
     } catch (err) {
       State.install.active = false;
       InstallUI.fail(err);
@@ -1818,6 +1898,64 @@
       State.install.active = false;
       State.install.modApi = false;
       State.installToast = null;
+    }
+  };
+
+  // 拖入侧边栏的整合包 / 模组自动安装（多文件逐个处理，最后汇总并选中最后一个可用实例）
+  App.importDroppedPaths = async function (paths) {
+    const list = Array.from(new Set((paths || []).filter(Boolean)));
+    if (!list.length) return false;
+    if (State.install.active) {
+      window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装或导入完成。' });
+      return false;
+    }
+    const shortName = (p) => String(p).split(/[\\/]/).pop();
+    const title = list.length === 1 ? `正在安装 ${shortName(list[0])}` : `正在安装拖入的 ${list.length} 个文件`;
+    State.install = { active: true, versionId: '拖入文件', loader: 'pack', percent: 0, stage: 'pack', message: '读取文件', modApi: false };
+    InstallUI.begin('pack', {
+      title,
+      sub: '',
+      steps: ['识别格式与兼容版本', '下载整合包文件与配置', '完成'],
+      stageText: '准备安装',
+      message: '正在解析拖入的文件…',
+    });
+    try {
+      const res = await api.versions.importDropped(list);
+      await App.loadVersions(true);
+      if (res && res.versionId && (State.installed || []).some((v) => v.id === res.versionId)) {
+        await App.selectVersion(res.versionId);
+      }
+      const results = (res && res.results) || [];
+      const okItems = results.filter((r) => r.ok);
+      const failItems = results.filter((r) => !r.ok);
+      const loaderText = (r) => (r.loader && r.loader !== 'vanilla' ? `${window.U.loaderName(r.loader)}${r.loaderVersion ? ' ' + r.loaderVersion : ''}` : '原版');
+      const describe = (r) => {
+        if (r.kind === 'pack') {
+          return `整合包「${r.name}」已安装到 ${r.versionId}（${r.gameVersion} · ${loaderText(r)}，模组/文件 ${r.files || 0} 个${r.overrides ? `、配置 ${r.overrides} 个` : ''}${r.skipped ? `、跳过 ${r.skipped} 个` : ''}）`;
+        }
+        return `模组 ${r.fileName} 已安装到兼容版本 ${r.versionId}（Minecraft ${r.gameVersion}${r.downloadVersion ? '，已自动下载该版本与加载器' : ''}）${r.note || ''}`;
+      };
+      if (!okItems.length) {
+        throw new Error(failItems.map((r) => `${r.fileName || ''}：${r.error}`).join('\n') || '导入失败');
+      }
+      if (!failItems.length) {
+        const text = okItems.length === 1 ? describe(okItems[0]) : `${okItems.map(describe).join('；')}`;
+        InstallUI.done({ text, launchId: (res && res.versionId) || okItems[okItems.length - 1].versionId || '' });
+      } else {
+        InstallUI.done({
+          text: `成功 ${okItems.length} 个（${okItems.map((r) => r.versionId).join('、')}）；失败 ${failItems.length} 个：${failItems.map((r) => `${r.fileName}：${r.error}`).join('；')}`,
+          launchId: (res && res.versionId) || okItems[okItems.length - 1].versionId || '',
+        });
+      }
+      renderPage();
+      return true;
+    } catch (err) {
+      InstallUI.fail(err);
+      return false;
+    } finally {
+      State.install = { active: false, versionId: '', loader: '', percent: 0, stage: '', message: '', modApi: false };
+      State.installToast = null;
+      State.modToast = null;
     }
   };
 
@@ -1886,14 +2024,26 @@
     return Boolean(String(cfg.curseforgeApiKey || '').trim() || String(cfg.curseforgeApiBase || '').trim());
   }
 
-  App.searchMods = async function (reset = true) {
+  App.searchMods = async function (reset = true, targetPage) {
     const isCf = State.modProvider === 'curseforge';
     if (isCf && !cfConfigured()) return;
     const m = activeModState();
     if (m.loading) return;
+    const limit = 20;
+    let page = 1;
+    let jump = false;
+    if (typeof targetPage === 'number' && Number.isFinite(targetPage)) {
+      const totalPages = Math.max(1, Math.ceil((m.total || 0) / limit));
+      page = Math.min(Math.max(1, Math.floor(targetPage)), totalPages);
+      if (page === (m.page || 1) && m.items.length && !m.error) return;
+      jump = true;
+    }
     m.loading = true;
     m.error = '';
-    if (reset) { m.items = []; m.offset = 0; }
+    m.page = page;
+    m.limit = limit;
+    m.offset = (page - 1) * limit;
+    m.items = [];
     renderModResults();
     try {
       const opts = {
@@ -1902,21 +2052,30 @@
         loader: State.modFilters.loader,
         projectType: State.modProjectType || 'mod',
         offset: m.offset,
-        limit: 20,
+        limit,
         sort: State.modFilters.sort,
       };
       const data = isCf ? await api.curseforge.search(opts) : await api.modrinth.search(opts);
-      const seen = new Set(m.items.map((x) => x.id));
-      const hits = (data.hits || []).filter((x) => !seen.has(x.id));
-      m.items = reset ? hits : m.items.concat(hits);
+      m.items = data.hits || [];
       m.total = data.total || 0;
-      m.offset = m.items.length;
+      m.page = page;
+      m.offset = (page - 1) * limit;
     } catch (err) {
       m.error = window.U.errText(err);
     } finally {
       m.loading = false;
-      if (State.page === 'downloads' && State.downloadTab === 'mods') renderModResults();
+      if (State.page === 'downloads' && State.downloadTab === 'mods') {
+        renderModResults();
+        if (jump) {
+          const box = $('#modResults');
+          if (box && box.scrollIntoView) box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+      }
     }
+  };
+
+  App.goModPage = function (page) {
+    return App.searchMods(false, Number(page));
   };
 
   function ensureModInit() {
@@ -1928,20 +2087,12 @@
     }
     api.modrinth.installed().then((list) => {
       State.installedMods = list || [];
-      if (State.page === 'downloads' && State.downloadTab === 'mods') {
-        const el = $('#dlPanel');
-        if (el) { el.innerHTML = window.Pages.downloadPanel(App); window.mountIcons(el); mountPage(); }
-      }
     }).catch(() => {});
   }
 
   async function refreshInstalledMods() {
     try {
       State.installedMods = await api.modrinth.installed();
-      if (State.page === 'downloads' && State.downloadTab === 'mods') {
-        const el = $('#dlPanel');
-        if (el) { el.innerHTML = window.Pages.downloadPanel(App); window.mountIcons(el); mountPage(); }
-      }
     } catch { /* ignore */ }
   }
 
@@ -2317,6 +2468,12 @@
     if (badge) {
       badge.textContent = window.Pages.terracottaStateText(tc);
       badge.className = `et-state ${window.Pages.terracottaStateTone(tc)}`;
+    }
+    const countEl = document.getElementById('tcCount');
+    if (countEl) {
+      const room = window.Pages.terracottaRoomInfo(App);
+      countEl.hidden = !room.show;
+      countEl.innerHTML = `房间人数 <b>${room.count}</b>/${room.max}`;
     }
   }
 
@@ -3157,6 +3314,130 @@
   };
 
   // ---------------- Settings / Java ----------------
+
+  // ---------------- 启动器自动更新（GitHub Releases） ----------------
+
+  let updateModalHandle = null;
+  let autoShownTag = '';
+
+  App.checkSelfUpdate = async function (manual = true) {
+    try {
+      const st = await api.selfUpdate.check({ manual });
+      State.selfUpdate = st;
+      if (st.error) {
+        if (manual) window.Components.toast({ type: 'error', title: '检查更新失败', text: st.error });
+        return st;
+      }
+      if (st.hasUpdate) {
+        const tag = st.latest ? st.latest.tag : '';
+        const dismissed = State.settings && State.settings.dismissedUpdateVersion;
+        if (manual || (tag && tag !== dismissed && tag !== autoShownTag)) {
+          if (!manual && tag) autoShownTag = tag;
+          App.showUpdateModal();
+        }
+      } else if (manual) {
+        window.Components.toast({
+          type: 'success',
+          title: st.noRelease ? '暂未发布 Release' : '当前已是最新版本',
+          text: st.noRelease ? 'GitHub 仓库发布 Release 后即可自动更新。' : `当前版本 ${st.current}`,
+        });
+      }
+      return st;
+    } catch (err) {
+      if (manual) window.Components.toast({ type: 'error', title: '检查更新失败', text: window.U.errText(err) });
+      return null;
+    }
+  };
+
+  function renderUpdateModalState(st) {
+    if (!updateModalHandle || !st) return;
+    const q = (sel) => document.querySelector(sel);
+    const primary = q('#updPrimaryBtn');
+    const dismiss = q('#updDismissBtn');
+    const progWrap = q('#updProgWrap');
+    const progFill = q('#updProgFill');
+    const progText = q('#updProgText');
+    if (!primary) return;
+    const pct = Math.max(0, Math.min(100, Math.round(Number(st.percent) || 0)));
+    if (st.downloading) {
+      primary.disabled = true;
+      primary.textContent = '下载中…';
+      if (dismiss) dismiss.style.display = 'none';
+      if (progWrap) progWrap.style.display = 'block';
+      if (progFill) progFill.style.width = `${pct}%`;
+      if (progText) { progText.className = 'up-status'; progText.textContent = `正在下载更新包 ${pct}%`; }
+    } else if (st.ready) {
+      primary.disabled = false;
+      primary.textContent = st.applying ? '正在安装…' : '重启并安装';
+      if (dismiss) dismiss.style.display = '';
+      if (progWrap) progWrap.style.display = 'block';
+      if (progFill) progFill.style.width = '100%';
+      if (progText) { progText.className = 'up-status'; progText.textContent = '更新包已就绪'; }
+    } else if (st.error) {
+      primary.disabled = false;
+      primary.textContent = '重试';
+      if (dismiss) dismiss.style.display = '';
+      if (progWrap) progWrap.style.display = 'block';
+      if (progFill) progFill.style.width = '0%';
+      if (progText) { progText.className = 'up-status is-error'; progText.textContent = st.error; }
+    } else {
+      primary.disabled = false;
+      primary.textContent = st.asset ? '下载并安装' : '前往下载';
+      if (dismiss) dismiss.style.display = '';
+      if (progWrap) progWrap.style.display = 'none';
+    }
+  }
+
+  App.showUpdateModal = function () {
+    const st = State.selfUpdate || {};
+    const latest = st.latest || {};
+    if (!latest.tag) return;
+    if (updateModalHandle) { renderUpdateModalState(st); return; }
+    const notesHtml = latest.notes ? `<div class="upd-notes">${window.U.esc(latest.notes)}</div>` : '';
+    updateModalHandle = window.Components.modal({
+      title: `新版本 ${latest.version}`,
+      sub: '',
+      body: `
+        <div class="upd-ver-row"><span class="upd-ver-badge">${window.U.esc(latest.version)}</span><span class="upd-cur">当前 ${window.U.esc(st.current || '')}</span></div>
+        ${notesHtml}
+        <div class="upd-prog" id="updProgWrap" style="display:none">
+          <div class="progress-track"><div class="progress-fill" id="updProgFill" style="width:0%"></div></div>
+          <div class="up-status" id="updProgText"></div>
+        </div>
+        <div class="upd-actions">
+          <button type="button" class="btn btn-primary" id="updPrimaryBtn" data-act="selfupdate-primary">下载并安装</button>
+          <button type="button" class="btn btn-ghost" data-act="selfupdate-page">前往 GitHub</button>
+          <button type="button" class="btn btn-ghost" id="updDismissBtn" data-act="selfupdate-dismiss">暂不更新</button>
+        </div>`,
+      onClose: () => { updateModalHandle = null; },
+    });
+    renderUpdateModalState(st);
+  };
+
+  function handleSelfUpdateState(st) {
+    const prev = State.selfUpdate;
+    State.selfUpdate = st;
+    // 主进程静默检查发现新版本（一次检查结束）时自动弹窗；已点过「暂不更新」的版本不再打扰
+    if (prev && prev.checking && !st.checking && st.hasUpdate && !st.error && !st.downloading) {
+      const tag = st.latest && st.latest.tag;
+      const dismissed = State.settings && State.settings.dismissedUpdateVersion;
+      if (tag && tag !== dismissed && tag !== autoShownTag) {
+        autoShownTag = tag;
+        App.showUpdateModal();
+      }
+    }
+    if (updateModalHandle) renderUpdateModalState(st);
+    if (prev && prev.downloading && !st.downloading && st.ready) {
+      window.Components.toast({ type: 'success', title: '更新包下载完成', text: '点击「重启并安装」完成更新。' });
+      if (State.page === 'settings' && !updateModalHandle) renderPage();
+    } else if (prev && prev.downloading && !st.downloading && st.error && !updateModalHandle) {
+      window.Components.toast({ type: 'error', title: '更新包下载失败', text: st.error });
+    } else if (prev && prev.checking && !st.checking && State.page === 'settings' && !updateModalHandle) {
+      renderPage();
+    } else if (prev && prev.hasUpdate !== st.hasUpdate && State.page === 'settings' && !updateModalHandle) {
+      renderPage();
+    }
+  }
 
   App.saveSetting = async function (patch, opts = {}) {
     try {
@@ -4037,7 +4318,7 @@
         State.install = { active: true, versionId: '整合包', loader: 'pack', percent: 0, stage: 'pack', message: '选择整合包文件', modApi: false };
         InstallUI.begin('pack', {
           title: '正在导入整合包',
-          sub: '支持 Modrinth .mrpack 与普通 .zip 整合包',
+          sub: '',
           stageText: '选择整合包文件',
           message: '请在弹出的窗口中选择 .mrpack 或 .zip 文件…',
         });
@@ -4052,11 +4333,10 @@
           if (res.versionId && (State.installed || []).some((v) => v.id === res.versionId)) {
             await App.selectVersion(res.versionId);
           }
-          const summary = res.kind === 'mrpack'
-            ? `${res.versionId || res.gameVersion} · ${res.files} 个文件${res.skipped ? ` · 跳过 ${res.skipped} 个` : ''}`
-            : `已解压 ${res.files} 个文件到游戏目录`;
+          const loaderLabel = res.loader && res.loader !== 'vanilla' ? `${window.U.loaderName(res.loader)}${res.loaderVersion ? ' ' + res.loaderVersion : ''}` : '原版';
+          const summary = `${res.versionId || res.gameVersion}（${res.gameVersion} · ${loaderLabel}），模组/文件 ${res.files || 0} 个${res.overrides ? `、配置 ${res.overrides} 个` : ''}${res.skipped ? `、跳过 ${res.skipped} 个` : ''}`;
           InstallUI.done({
-            text: `整合包「${res.name || ''}」导入完成：${summary}`,
+            text: `整合包「${res.name || ''}」安装完成：${summary}`,
             launchId: res.versionId || '',
           });
         } catch (err) {
@@ -4096,7 +4376,7 @@
         break;
       }
       case 'install-version':
-        await App.installVersion(el.dataset.id);
+        App.promptInstallVersion(el.dataset.id);
         break;
       case 'launch-version':
         await App.launchVersion(el.dataset.id);
@@ -4163,7 +4443,7 @@
         const key = ($('#cfKeyInput') && $('#cfKeyInput').value || '').trim();
         const base = ($('#cfBaseInput') && $('#cfBaseInput').value || '').trim();
         State.cfEditing = false;
-        State.cfMods = { items: [], total: 0, offset: 0, loading: false, error: '' };
+        State.cfMods = { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' };
         await App.saveSetting({ curseforgeApiKey: key, curseforgeApiBase: base });
         renderDownloadPanel();
         if (cfConfigured()) {
@@ -4504,7 +4784,7 @@
         const nextType = el.dataset.type || 'mod';
         if (State.modProjectType !== nextType) {
           State.modProjectType = nextType;
-          State.mods = { items: [], total: 0, offset: 0, loading: false, error: '' };
+          State.mods = { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' };
           State.modFilters.query = '';
           State.modFilters.sort = 'default';
         }
@@ -4516,34 +4796,66 @@
         syncModFilters();
         App.searchMods(true);
         break;
-      case 'mod-more':
-        App.searchMods(false);
+      case 'mod-reset-filters':
+        State.modFilters.query = '';
+        State.modFilters.gameVersion = '';
+        State.modFilters.loader = '';
+        State.modFilters.sort = 'default';
+        // 保持重置后的「全部游戏版本 / 全部加载器」，不被版本列表刷新自动填回默认值
+        State.modGameVersionManual = true;
+        State.modLoaderManual = true;
+        renderDownloadPanel();
+        App.searchMods(true);
         break;
+      case 'mod-page': {
+        if (el.disabled) break;
+        const p = Number(el.dataset.page);
+        if (Number.isFinite(p)) await App.goModPage(p);
+        break;
+      }
+      case 'selfupdate-check':
+        await App.checkSelfUpdate(true);
+        break;
+      case 'selfupdate-open-modal':
+        App.showUpdateModal();
+        break;
+      case 'toggle-auto-update': {
+        const nextOn = Boolean(State.settings && State.settings.autoUpdate === false);
+        State.settings = await api.settings.set({ autoUpdate: nextOn });
+        renderPage();
+        break;
+      }
+      case 'selfupdate-primary': {
+        const st = State.selfUpdate;
+        if (!st || st.downloading || st.applying) break;
+        try {
+          if (st.ready) {
+            await api.selfUpdate.apply();
+          } else if (!st.asset) {
+            await api.selfUpdate.openPage();
+          } else {
+            await api.selfUpdate.download();
+          }
+        } catch (err) {
+          window.Components.toast({ type: 'error', title: '更新失败', text: window.U.errText(err) });
+        }
+        break;
+      }
+      case 'selfupdate-page':
+        await api.selfUpdate.openPage();
+        break;
+      case 'selfupdate-dismiss': {
+        const tag = State.selfUpdate && State.selfUpdate.latest ? State.selfUpdate.latest.tag : '';
+        if (tag) await App.saveSetting({ dismissedUpdateVersion: tag });
+        if (updateModalHandle) updateModalHandle.close();
+        break;
+      }
       case 'mod-install':
         await App.installMod(el.dataset.id, el.dataset.title || '模组', null, { projectType: State.modProjectType || 'mod' });
         break;
       case 'mod-open':
         await App.openModDetail(el.dataset.id);
         break;
-      case 'mods-refresh':
-        await refreshInstalledMods();
-        break;
-      case 'mod-delete': {
-        const filename = el.dataset.filename;
-        const ok = await window.Components.confirm({
-          title: '删除模组',
-          text: `确定删除 ${filename} 吗？`,
-          okText: '删除',
-          danger: true,
-        });
-        if (!ok) return;
-        try {
-          await api.modrinth.delete(filename);
-          await refreshInstalledMods();
-          window.Components.toast({ type: 'info', title: '模组已删除', text: filename });
-        } catch (err) { showError(err, '删除模组失败'); }
-        break;
-      }
       case 'bedrock-refresh':
         await loadBedrock(true);
         window.Components.toast({ type: 'success', title: '检测完成', text: State.bedrock && State.bedrock.installed ? '已检测到基岩版。' : '未检测到基岩版。' });
@@ -4577,10 +4889,16 @@
       case 'worlds-refresh':
         await loadWorlds(true);
         break;
-      case 'world-tab':
-        State.worldsVersion = el.dataset.version || '';
-        renderPage();
+      case 'world-tab': {
+        const vid = el.dataset.version || '';
+        State.worldsVersion = vid;
+        // 点击版本卡片直接启用该版本（切换当前启动版本），同时查看它的存档
+        if (vid && vid !== '__shared__' && (State.installed || []).some((v) => v.id === vid)) {
+          await App.selectVersion(vid);
+        }
+        if (State.page === 'worlds') renderPage();
         break;
+      }
       case 'open-saves': {
         const data = State.worldsData || await loadWorlds(true);
         const groups = (data && data.versions) || [];
@@ -4788,6 +5106,74 @@
       });
     })();
 
+    // 左侧侧边栏拖入：整合包 / 模组拖到侧边栏即可自动下载安装（同时阻止浏览器把文件当网页打开）
+    (function initSidebarDrop() {
+      const sidebar = $('#sidebar');
+      if (!sidebar || !window.api || !window.api.versions || !window.api.versions.importDropped) return;
+      const overlay = document.createElement('div');
+      overlay.className = 'sidebar-drop-overlay';
+      overlay.id = 'sidebarDropOverlay';
+      overlay.setAttribute('aria-hidden', 'true');
+      overlay.innerHTML = `
+        <div class="sdo-inner">
+          <span class="sdo-ico" data-icon="pack" data-icon-size="28"></span>
+          <div class="sdo-title">松开即可安装</div>
+          <div class="sdo-chips"><span>整合包</span><span>模组</span></div>
+        </div>`;
+      sidebar.appendChild(overlay);
+      if (window.mountIcons) window.mountIcons(overlay);
+
+      const hide = () => {
+        dragDepth = 0;
+        overlay.classList.remove('show');
+        sidebar.classList.remove('is-dropping');
+      };
+      const hasFiles = (e) => {
+        const dt = e.dataTransfer;
+        if (!dt) return false;
+        if (dt.files && dt.files.length) return true;
+        return Array.from(dt.types || []).includes('Files');
+      };
+      // 全局兜底：文件落到非侧边栏区域时不触发 Chromium 默认打开文件（避免离开启动器界面）
+      window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+      window.addEventListener('drop', (e) => { if (hasFiles(e)) e.preventDefault(); });
+
+      let dragDepth = 0;
+      sidebar.addEventListener('dragenter', (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth += 1;
+        overlay.classList.add('show');
+        sidebar.classList.add('is-dropping');
+      });
+      sidebar.addEventListener('dragover', (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try { e.dataTransfer.dropEffect = 'copy'; } catch { /* ignore */ }
+        overlay.classList.add('show');
+      });
+      sidebar.addEventListener('dragleave', (e) => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) hide();
+      });
+      sidebar.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        hide();
+        const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+        if (!files.length) return;
+        let paths = [];
+        try { paths = window.api.app.getFilePaths(files) || []; } catch { paths = []; }
+        if (!paths.length) {
+          window.Components.toast({ type: 'info', title: '无法读取文件路径', text: '请重试，或使用版本列表里的「导入整合包」。' });
+          return;
+        }
+        App.importDroppedPaths(paths);
+      });
+    })();
+
     // 标题栏下边缘可往下拖动调整高度（30–110px），双击恢复默认
     (function initTitlebarResizer() {
       const resizer = $('#titlebarResizer');
@@ -4886,7 +5272,7 @@
     });
 
     $('#playBtn').addEventListener('click', () => {
-      if (State.settings && State.settings.defaultEdition === 'bedrock') {
+      if (window.U.isWindows() && State.settings && State.settings.defaultEdition === 'bedrock') {
         App.launchBedrock();
         return;
       }
@@ -4902,6 +5288,8 @@
     });
 
     api.versions.onProgress((p) => App.onInstallProgress(p));
+    api.selfUpdate.onState((st) => handleSelfUpdateState(st));
+    api.selfUpdate.state().then((st) => { State.selfUpdate = st; }).catch(() => {});
     api.auth.onEvent((ev) => App.onAuthEvent(ev));
     api.game.onEvent((ev) => App.onGameEvent(ev));
     api.java.onProgress((p) => App.onJavaProgress(p));
@@ -4990,6 +5378,9 @@
     if (info.status === 'fulfilled') {
       State.info = info.value;
     }
+    // 平台类名：供界面做 macOS 等平台专属适配
+    const platformName = (State.info && State.info.platform) || 'unknown';
+    document.documentElement.classList.add(`platform-${platformName}`);
     if (settings.status === 'fulfilled') State.settings = settings.value;
     else State.settings = { gameDir: '', memoryMb: 2048, memoryAuto: true, javaPath: '', downloadSource: 'official', installDependencies: true, cornerRadius: 6, bgColor: '#ced0b8', bgOpacity: 58, acrylicEnabled: false, transparencyMode: 'default', bgImage: '', bgImageName: '', defaultEdition: 'java', versionIsolation: true, onboarded: false, hasLaunched: false, toastDuration: 2000, versionLayout: 'list', worldTabStyle: 'static', themeNoticeMode: 'always', favoriteVersions: [], versionMeta: {}, versionFolders: [], versionSidebarWidth: 0, titlebarHeight: 0, servers: [] };
     // 必须在应用背景前写入账号：极光流体等壁纸依赖正版登录状态解锁
@@ -5002,7 +5393,8 @@
       State.themes = themeState.value.themes || [];
       App.applyTheme(themeState.value.theme || null);
     }
-    if (State.settings.defaultEdition === 'bedrock') State.downloadTab = 'bedrock';
+    if (State.settings.defaultEdition === 'bedrock' && window.U.isWindows()) State.downloadTab = 'bedrock';
+    if (State.downloadTab === 'bedrock' && !window.U.isWindows()) State.downloadTab = 'versions';
     if (installed.status === 'fulfilled') State.installed = installed.value || [];
 
     refillSelected();

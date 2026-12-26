@@ -1,6 +1,6 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 
@@ -15,6 +15,17 @@ contextBridge.exposeInMainWorld('api', {
     info: () => invoke('app:info'),
     minimize: () => ipcRenderer.send('win:minimize'),
     close: () => ipcRenderer.send('win:close'),
+    getFilePaths: (files) => {
+      try { return Array.from(files || []).map((f) => webUtils.getPathForFile(f)).filter(Boolean); } catch { return []; }
+    },
+  },
+  selfUpdate: {
+    state: () => invoke('selfupdate:state'),
+    check: (opts) => invoke('selfupdate:check', opts || {}),
+    download: () => invoke('selfupdate:download'),
+    apply: () => invoke('selfupdate:apply'),
+    openPage: () => invoke('selfupdate:open-page'),
+    onState: (cb) => on('selfupdate:state', cb),
   },
   system: {
     memoryTune: (opts) => invoke('system:memory-tune', opts),
@@ -50,7 +61,7 @@ contextBridge.exposeInMainWorld('api', {
   versions: {
     manifest: (opts) => invoke('versions:manifest', opts),
     installed: () => invoke('versions:installed'),
-    install: (id) => invoke('versions:install', id),
+    install: (id, opts) => invoke('versions:install', { versionId: id, name: (opts && opts.name) || '' }),
     delete: (id) => invoke('versions:delete', id),
     openFolder: (id) => invoke('versions:open-folder', id),
     verify: (id) => invoke('versions:verify', id),
@@ -63,6 +74,7 @@ contextBridge.exposeInMainWorld('api', {
     addFolder: (dirPath, opts) => invoke('versions:add-folder', { dirPath, create: Boolean(opts && opts.create) }),
     removeFolder: (dirPath) => invoke('versions:remove-folder', dirPath),
     importPack: () => invoke('versions:import-pack'),
+    importDropped: (paths) => invoke('versions:import-dropped', { paths }),
     onProgress: (cb) => on('install:progress', cb),
   },
   install: {

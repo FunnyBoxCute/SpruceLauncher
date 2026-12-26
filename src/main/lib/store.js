@@ -16,6 +16,10 @@ const DEFAULT_CONFIG = {
   lastLaunchVersion: '',
   showSnapshots: false,
   autoDownloadJava: true,
+  autoUpdate: true,       // 启动后自动检查 GitHub Releases 启动器新版本
+  updateRepo: 'FunnyBoxCute/SpruceLauncher', // 自动更新来源仓库（owner/repo）
+  updateProxy: '',        // 可选 GitHub 下载加速前缀（如 https://ghproxy.net/），留空直连
+  dismissedUpdateVersion: '', // 用户点过「暂不更新」的版本 tag
   closeToTray: false,
   language: 'zh-CN',
   curseforgeApiKey: '',

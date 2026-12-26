@@ -16,7 +16,7 @@
 ;   - 安装目录内写入 installed.flag，启动器据此判断为安装版，数据改存到 %APPDATA%\.spruce。
 
 #define MyAppName "云杉启动器"
-#define MyAppVersion "BETA1.7"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "FunnyBoxCute"
 #define MyAppAuthor "FunnyBoxCute"
 #define MyAppGitHub "FunnyBoxCute"
@@ -36,14 +36,11 @@
 #ifndef DefaultDir
   #define DefaultDir "{pf}\Spruce Launcher"
 #endif
-#ifndef OutputName
-  #define OutputName "云杉启动器-" + MyAppVersion + "-安装程序"
-#endif
 
 [Setup]
 AppId={{8E6A2F7C-3B1D-4C5A-9F20-7D4E6A1B0C93}
 AppName={#MyAppName}
-AppVersion=BETA1.7
+AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
@@ -53,8 +50,8 @@ AppCopyright=Copyright (C) 2026 {#MyAppAuthor}. Licensed under GNU GPL-3.0.
 VersionInfoCompany={#MyAppAuthor}
 VersionInfoDescription={#MyAppName} 安装向导
 VersionInfoProductName={#MyAppName}
-VersionInfoVersion=1.7.0.0
-VersionInfoProductVersion=1.7.0.0
+VersionInfoVersion=1.0.1.0
+VersionInfoProductVersion=1.0.1.0
 VersionInfoCopyright=Copyright (C) 2026 {#MyAppAuthor}. GNU GPL-3.0.
 DefaultDirName={#DefaultDir}
 DefaultGroupName={#MyAppName}
@@ -66,7 +63,11 @@ ArchitecturesInstallIn64BitMode=x64
 InfoBeforeFile=author-info.txt
 LicenseFile=..\..\LICENSE
 OutputDir={#OutputDir}
+#ifdef OutputName
 OutputBaseFilename={#OutputName}
+#else
+OutputBaseFilename=云杉启动器-{#MyAppVersion}-安装程序
+#endif
 SetupIconFile=setup-icon.ico
 UninstallDisplayIcon={app}\setup-icon.ico
 UninstallDisplayName={#MyAppName} {#MyAppVersion}

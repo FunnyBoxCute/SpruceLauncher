@@ -6,6 +6,8 @@ const { execFile } = require('child_process');
 const P = require('./paths');
 const H = require('./http');
 const Cancel = require('./cancel');
+const Platform = require('./platform');
+const Archive = require('./archive');
 const { getConfig } = require('./store');
 
 let cache = null;
@@ -77,8 +79,7 @@ function addCandidate(list, p) {
 
 function javaExeIn(dir) {
   if (!dir) return null;
-  const isWin = process.platform === 'win32';
-  const p = path.join(dir, 'bin', isWin ? 'java.exe' : 'java');
+  const p = path.join(dir, 'bin', Platform.javaBinName());
   try {
     if (fs.existsSync(p)) return p;
   } catch { /* ignore */ }
@@ -103,13 +104,13 @@ function scanDirs(base, list, depth = 2, filter) {
 
 function candidatePaths() {
   const list = [];
-  const isWin = process.platform === 'win32';
+  const isWin = Platform.isWindows();
   addCandidate(list, process.env.JAVA_HOME && javaExeIn(process.env.JAVA_HOME));
 
   const cfg = (() => { try { return require('./store').getConfig(); } catch { return {}; } })();
 
   // 启动器自己下载的 JRE
-  scanDirs(path.join(P.dataRoot(), 'java'), list, 3);
+  scanDirs(path.join(P.dataRoot(), 'java'), list, 4);
 
   if (isWin) {
     const pf = process.env.ProgramFiles || 'C:\\Program Files';
@@ -141,8 +142,9 @@ function candidatePaths() {
     } catch { /* ignore */ }
     if (cfg.javaPath) addCandidate(list, cfg.javaPath);
   } else {
-    const bases = ['/usr/lib/jvm', '/usr/java', '/opt/java', '/opt/jdk', path.join(process.env.HOME || '', '.sdkman', 'candidates', 'java')];
-    for (const b of bases) scanDirs(b, list, 3);
+    // macOS / Linux：扫描包管理器与各发行版常见安装目录（macOS 的 JDK 位于 xxx.jdk/Contents/Home/bin/java）
+    for (const b of Platform.unixJavaRoots()) scanDirs(b, list, 5);
+    for (const bin of Platform.unixJavaBinaries()) addCandidate(list, bin);
     if (process.env.JAVA_HOME) addCandidate(list, javaExeIn(process.env.JAVA_HOME));
     if (cfg.javaPath) addCandidate(list, cfg.javaPath);
   }
@@ -188,13 +190,13 @@ async function pick(requiredMajor) {
 }
 
 async function downloadJava(major, { onProgress } = {}) {
-  const osName = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux';
-  const apiOs = process.platform === 'darwin' ? 'mac' : osName;
-  const arch = process.arch === 'arm64' ? 'aarch64' : 'x64';
+  const apiOs = Platform.adoptiumOs();
+  const arch = Platform.adoptiumArch();
+  const ext = Platform.jreArchiveExt();
   const config = getConfig();
   const preferMirror = ['bmclapi', 'smart'].includes(config.downloadSource);
   const dir = P.ensureDir(path.join(P.dataRoot(), 'java', `temurin-${major}`));
-  const zipPath = path.join(P.dataRoot(), 'java', `temurin-${major}.zip`);
+  const archivePath = path.join(P.dataRoot(), 'java', `temurin-${major}${ext}`);
 
   const fetchAdoptium = async () => {
     const api = `https://api.adoptium.net/v3/assets/latest/${major}/hotspot?architecture=${arch}&image_type=jre&os=${apiOs}&vendor=eclipse`;
@@ -204,11 +206,12 @@ async function downloadJava(major, { onProgress } = {}) {
     if (!pkg || !pkg.link) throw new Error('该平台没有可用的 JRE 压缩包');
     return { link: pkg.link, sha256: pkg.checksum || '', label: 'Adoptium 官方' };
   };
-  // 清华 TUNA Adoptium 镜像：无需 API，直接列目录取对应 zip
+  // 清华 TUNA Adoptium 镜像：无需 API，直接列目录取对应压缩包（Windows 为 zip，macOS / Linux 为 tar.gz）
   const fetchTuna = async () => {
-    const base = `https://mirrors.tuna.tsinghua.edu.cn/Adoptium/${major}/jre/${arch}/${osName}/`;
+    const base = `https://mirrors.tuna.tsinghua.edu.cn/Adoptium/${major}/jre/${arch}/${apiOs}/`;
     const html = await H.text(base, { retries: 1, timeout: 15000 });
-    const names = [...String(html).matchAll(/href="(OpenJDK[^"]+?\.zip)"/g)].map((m) => m[1]);
+    const escaped = ext.replace('.', '\\.');
+    const names = [...String(html).matchAll(new RegExp(`href="(OpenJDK[^"]+?${escaped})"`, 'g'))].map((m) => m[1]);
     if (!names.length) throw new Error('TUNA 镜像没有找到对应的 JRE 压缩包');
     names.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
     return { link: `${base}${encodeURIComponent(names[0])}`, sha256: '', label: '清华 TUNA 镜像' };
@@ -220,7 +223,7 @@ async function downloadJava(major, { onProgress } = {}) {
   for (const resolve of sources) {
     try {
       const pkg = await resolve();
-      await H.download(pkg.link, zipPath, {
+      await H.download(pkg.link, archivePath, {
         sha256: pkg.sha256 || undefined,
         onProgress: (p) => onProgress && onProgress({ ...p, phase: 'download', source: pkg.label }),
       });
@@ -232,23 +235,26 @@ async function downloadJava(major, { onProgress } = {}) {
     }
   }
   if (!downloaded) throw new Error(`Java ${major} 下载失败：${lastErr ? lastErr.message : '没有可用下载源'}`);
-  const AdmZip = require('adm-zip');
-  const zip = new AdmZip(zipPath);
   onProgress && onProgress({ done: 0, total: 1, phase: 'extract' });
-  zip.extractAllTo(dir, true);
+  if (ext === '.zip') {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip(archivePath);
+    zip.extractAllTo(dir, true);
+  } else {
+    // macOS / Linux 的 JRE 归档为 tar.gz：纯 JS 解压并保留可执行权限
+    const Archive = require('./archive');
+    Archive.extractTarGz(fs.readFileSync(archivePath), dir);
+  }
   onProgress && onProgress({ done: 1, total: 1, phase: 'extract' });
   // 下载完成后立即清空检测结果缓存，保证随后的 pick/detect 能识别新装的 Java
   module.exports.clearCache();
-  try { fs.rmSync(zipPath, { force: true }); } catch { /* ignore */ }
-  const isWin = process.platform === 'win32';
-  const direct = path.join(dir, 'bin', isWin ? 'java.exe' : 'java');
-  if (fs.existsSync(direct)) return { path: direct, major, version: String(major) };
-  // zip 内通常有一层目录
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.isDirectory()) {
-      const p = path.join(dir, e.name, 'bin', isWin ? 'java.exe' : 'java');
-      if (fs.existsSync(p)) return { path: p, major, version: String(major) };
+  try { fs.rmSync(archivePath, { force: true }); } catch { /* ignore */ }
+  const found = require('./archive').findJavaBinary(dir, process.platform);
+  if (found) {
+    if (!Platform.isWindows()) {
+      try { fs.chmodSync(found, 0o755); } catch { /* ignore */ }
     }
+    return { path: found, major, version: String(major) };
   }
   throw new Error('JRE 解压完成但未找到 java 可执行文件');
 }
