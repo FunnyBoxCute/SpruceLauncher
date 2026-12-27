@@ -495,6 +495,7 @@ function registerIpc() {
     if (clean.uiAnimations !== undefined) clean.uiAnimations = Boolean(clean.uiAnimations);
     if (clean.liteMode !== undefined) clean.liteMode = Boolean(clean.liteMode);
     if (clean.fireworkDanmaku !== undefined) clean.fireworkDanmaku = Boolean(clean.fireworkDanmaku);
+    if (clean.betaMode !== undefined) clean.betaMode = Boolean(clean.betaMode);
     if (clean.themeId !== undefined) {
       clean.themeId = /^[a-z0-9_-]{1,40}$/.test(String(clean.themeId || '')) ? String(clean.themeId) : '';
     }
@@ -695,6 +696,20 @@ function registerIpc() {
     onProgress: (p) => send('java:progress', { major, ...p }),
   }));
   handle('java:version', async (_e, javaPath) => lib('J').execVersion(javaPath));
+
+  // Beta模式：确保远古 Java 8 可用（缺失时从镜像源自动下载）
+  handle('beta:prepare-java', async () => {
+    const res = await lib('J').ensureLegacyJava({
+      onProgress: (p) => send('beta:java-progress', p),
+    });
+    return {
+      ready: Boolean(res && res.ready),
+      existing: Boolean(res && res.existing),
+      major: 8,
+      path: res && res.java ? res.java.path : '',
+      version: res && res.java ? res.java.version : '',
+    };
+  });
 
   // 版本
   handle('versions:manifest', async (_e, opts = {}) => {

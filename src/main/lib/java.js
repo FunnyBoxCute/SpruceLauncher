@@ -244,12 +244,15 @@ async function pick(requiredMajor) {
   return chooseJava(list, requiredMajor);
 }
 
-async function downloadJava(major, { onProgress } = {}) {
+async function downloadJava(major, { onProgress, preferMirror = false } = {}) {
   const apiOs = Platform.adoptiumOs();
-  const arch = Platform.adoptiumArch();
+  // Adoptium 不提供 macOS arm64 的 Java 8 构建：上古版本统一走 x64（Apple Silicon 可由 Rosetta 2 运行，且 LWJGL 2 原生库本身也是 x64）
+  let arch = Platform.adoptiumArch();
+  if (Number(major) === 8 && Platform.isMac()) arch = 'x64';
   const ext = Platform.jreArchiveExt();
   const config = getConfig();
-  const preferMirror = ['bmclapi', 'smart'].includes(config.downloadSource);
+  // Beta模式（远古版本）强制走国内镜像源，避免官方 API / GitHub 下载失败
+  const prefer = preferMirror || ['bmclapi', 'smart'].includes(config.downloadSource);
   const dir = P.ensureDir(path.join(P.dataRoot(), 'java', `temurin-${major}`));
   const archivePath = path.join(P.dataRoot(), 'java', `temurin-${major}${ext}`);
 
@@ -272,7 +275,7 @@ async function downloadJava(major, { onProgress } = {}) {
     return { link: `${base}${encodeURIComponent(names[0])}`, sha256: '', label: '清华 TUNA 镜像' };
   };
 
-  const sources = preferMirror ? [fetchTuna, fetchAdoptium] : [fetchAdoptium, fetchTuna];
+  const sources = prefer ? [fetchTuna, fetchAdoptium] : [fetchAdoptium, fetchTuna];
   let lastErr;
   let downloaded = false;
   for (const resolve of sources) {
@@ -314,7 +317,18 @@ async function downloadJava(major, { onProgress } = {}) {
   throw new Error('JRE 解压完成但未找到 java 可执行文件');
 }
 
+// Beta模式：确保本机有 Java 8（远古版本通用）；没有则从镜像源自动下载
+async function ensureLegacyJava({ onProgress } = {}) {
+  const existing = await pick(8);
+  if (existing) return { ready: true, existing: true, java: existing };
+  if (typeof onProgress === 'function') onProgress({ phase: 'start', major: 8 });
+  const dl = await downloadJava(8, { preferMirror: true, onProgress });
+  module.exports.clearCache();
+  const info = (await versionOf(dl.path)) || { path: dl.path, major: 8, version: dl.version || '8' };
+  return { ready: true, existing: false, java: info };
+}
+
 module.exports = {
-  detect, pick, downloadJava, execVersion, versionOf, chooseJava,
+  detect, pick, downloadJava, ensureLegacyJava, execVersion, versionOf, chooseJava,
   clearCache: () => { cache = null; cacheTime = 0; try { fs.rmSync(cacheFile(), { force: true }); } catch { /* ignore */ } },
 };

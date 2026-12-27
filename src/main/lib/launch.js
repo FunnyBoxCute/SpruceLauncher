@@ -9,6 +9,7 @@ const J = require('./java');
 const I = require('./install');
 const Prefs = require('./gameprefs');
 const Platform = require('./platform');
+const Legacy = require('./legacy');
 const { getConfig, setConfig } = require('./store');
 
 const running = new Map();
@@ -100,6 +101,9 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
   }
   const merged = M.resolveMerged(versionId);
   const chain = M.resolveChain(versionId);
+  // Beta模式：对 1.7 之前版本（Beta / Alpha / Infdev / Classic / 1.0–1.6.x）启用旧版兼容
+  const legacy = Legacy.isLegacyVersion(versionId, merged);
+  const legacyCompat = legacy && Boolean(cfg.betaMode);
   const javaMajor = merged.javaVersion && merged.javaVersion.majorVersion ? Number(merged.javaVersion.majorVersion) : 8;
   let javaInfo = null;
   let javaMismatch = null;
@@ -126,6 +130,7 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
     // 首次启动（或本机没有符合要求的 Java 环境）时自动下载对应版本 JRE，下载完成后继续启动
     onEvent({ type: 'java-auto', phase: 'start', major: javaMajor });
     const dl = await J.downloadJava(javaMajor, {
+      preferMirror: legacyCompat && javaMajor <= 8,
       onProgress: (p) => onEvent({ type: 'java-auto', phase: 'progress', major: javaMajor, ...p }),
     });
     J.clearCache();
@@ -141,6 +146,23 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
   if (!jar) throw new Error('客户端 jar 缺失，请重新安装该版本');
   const classpath = buildClasspath(merged, P.librariesDir(rootDir), jar.path);
   const loggingFile = findLoggingFile(chain);
+
+  // Beta模式：补齐 1.7 之前版本的图标 / 声音 / 语言资源（assets/virtual/<索引> 与实例目录 resources/）
+  let legacyAssets = null;
+  let legacyNote = '';
+  if (legacyCompat) {
+    try {
+      legacyAssets = await Legacy.prepareLegacyAssets({ rootDir, gameDir, merged, versionId, onEvent });
+      const parts = [];
+      if (legacyAssets.repaired) parts.push(`补齐资源 ${legacyAssets.repaired}`);
+      if (legacyAssets.failed) parts.push(`失败 ${legacyAssets.failed}`);
+      if (legacyAssets.virtualMade) parts.push(`展开虚拟资源 ${legacyAssets.virtualMade}`);
+      if (legacyAssets.resourcesMade) parts.push(`展开 resources ${legacyAssets.resourcesMade}`);
+      if (parts.length) legacyNote = `[Beta模式] 旧版资源已修复/展开（${legacyAssets.indexId}）：${parts.join('，')}\n`;
+    } catch (err) {
+      legacyNote = `[Beta模式] 旧版资源准备失败：${err && err.message ? err.message : err}\n`;
+    }
+  }
 
   const features = { is_demo_user: false, has_custom_resolution: false, has_quick_plays_support: false, is_quick_play_singleplayer: false, is_quick_play_multiplayer: false, is_quick_play_realms: false };
   const vars = {
@@ -166,7 +188,7 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
     path: loggingFile,
     user_properties: '{}',
     auth_session: `token:${account.accessToken || '0'}:${String(account.uuid || '').replace(/-/g, '')}`,
-    game_assets: path.join(P.assetsDir(rootDir), 'virtual', 'legacy'),
+    game_assets: (legacyAssets && legacyAssets.assetsDir) || path.join(P.assetsDir(rootDir), 'virtual', 'legacy'),
   };
 
   // 多人联机：直接加入服务器（1.20+ quickPlayMultiplayer，旧版本回退 --server/--port）
@@ -239,7 +261,7 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
   const logDir = P.ensureDir(P.logsDir());
   const logFile = path.join(logDir, `launch-${versionId.replace(/[^\w.-]/g, '_')}-${Date.now()}.log`);
   const logStream = fs.createWriteStream(logFile, { flags: 'a' });
-  logStream.write(`# ${new Date().toISOString()}\n# Java: ${javaInfo.path} (${javaInfo.version})\n# Version: ${versionId}\n# Args: ${args.join(' ')}\n\n`);
+  logStream.write(`# ${new Date().toISOString()}\n# Java: ${javaInfo.path} (${javaInfo.version})\n# Version: ${versionId}${legacyCompat ? ' [Beta模式]' : ''}\n# Args: ${args.join(' ')}\n${legacyNote}\n`);
   onEvent({ type: 'spawn', command: javaInfo.path, args, logFile, java: javaInfo, versionId });
   if (options.dryRun) {
     logStream.write('# DRY RUN - not spawning\n');

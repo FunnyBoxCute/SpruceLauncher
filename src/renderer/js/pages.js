@@ -1101,8 +1101,16 @@
     const animOn = !(s.settings && s.settings.uiAnimations === false);
     const fwOn = Boolean(s.settings && s.settings.fireworkDanmaku);
     const liteOn = Boolean(s.settings && s.settings.liteMode);
+    const betaOn = Boolean(s.settings && s.settings.betaMode);
     return `<div class="settings-card">
       <div class="settings-head"><span class="settings-title">实验性</span><span class="settings-sub">节省内存</span></div>
+      <div class="setting-row">
+        <div class="setting-label">Beta模式</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${betaOn ? '开启 · 远古版本兼容' : '关闭（默认）'}</span>
+          <button type="button" class="toggle ${betaOn ? 'on' : ''}" data-act="toggle-beta" aria-label="Beta模式"></button>
+        </div>
+      </div>
       <div class="setting-row">
         <div class="setting-label">低配模式</div>
         <div class="setting-control" style="justify-content:flex-end">
