@@ -72,4 +72,4 @@ node tools/ui-contrast-scan.mjs --exe "<启动器路径>/SpruceLauncher.exe" --o
 
 ## 自动更新发布文件整理
 
-`python tools/release-assets.py --version 1.0.2 --win <安装程序.exe> --mac <macos-arm64.tar.gz>`：把发布文件整理到 `release-1.0.2/` 并生成 `SHA256SUMS.txt`，直接拖进 GitHub Releases 网页即可支持客户端自动更新。加 `--set-version` 可同时修改 `package.json` 与 `.iss` 的版本号。
+`python tools/release-assets.py --version 1.0.3 --win <安装程序.exe> --mac <macos-arm64.tar.gz>`：把发布文件整理到 `release-1.0.3/` 并生成 `SHA256SUMS.txt`，直接拖进 GitHub Releases 网页即可支持客户端自动更新。加 `--set-version` 可同时修改 `package.json` 与 `.iss` 的版本号。

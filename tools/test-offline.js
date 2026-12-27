@@ -1025,6 +1025,26 @@ group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
     assert.equal(SU.parseSha256Text(h1, '任意'), h1);
     assert.equal(SU.parseSha256Text('not a hash', 'x'), '');
   });
+  test('更新下载默认镜像优先并保留官方直连兜底；自定义 updateProxy 时优先自定义前缀', () => {
+    const Store = require(path.join(ROOT, 'src', 'main', 'lib', 'store'));
+    const url = 'https://github.com/FunnyBoxCute/SpruceLauncher/releases/download/v1.0.3/SpruceLauncher-1.0.3-Setup.exe';
+    const prev = Store.getConfig().updateProxy;
+    Store.setConfig({ updateProxy: '' });
+    const def = SU.updateCandidates(url);
+    assert.ok(Array.isArray(SU.DEFAULT_MIRRORS) && SU.DEFAULT_MIRRORS.length >= 3);
+    assert.equal(def[0], `${SU.DEFAULT_MIRRORS[0]}${url}`);
+    assert.equal(def.length, SU.DEFAULT_MIRRORS.length + 1);
+    assert.equal(def[def.length - 1], url);
+    assert.ok(def.every((u, i) => (i === def.length - 1 ? u === url : u.endsWith(url) && /^https:\/\//.test(u))));
+    Store.setConfig({ updateProxy: 'https://mirror.example/' });
+    const custom = SU.updateCandidates(url);
+    assert.equal(custom[0], 'https://mirror.example/' + url);
+    assert.equal(custom[custom.length - 1], url);
+    Store.setConfig({ updateProxy: 'https://mirror.example' });
+    assert.equal(SU.updateCandidates(url)[0], 'https://mirror.example/' + url);
+    assert.deepEqual(SU.updateCandidates('https://example.com/a.exe'), ['https://example.com/a.exe']);
+    Store.setConfig({ updateProxy: prev });
+  });
 });
 
 // ---------------- 启动前 Java 版本匹配 ----------------

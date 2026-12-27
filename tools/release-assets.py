@@ -5,8 +5,8 @@
 
 用法示例：
   python tools/release-assets.py --version BETA1.8 ^
-      --win "./dist/云杉启动器-1.0.2-安装程序.exe" ^
-      --mac "./dist/spruce-launcher-1.0.2-macos-arm64.tar.gz"
+      --win "./dist/云杉启动器-1.0.3-安装程序.exe" ^
+      --mac "./dist/spruce-launcher-1.0.3-macos-arm64.tar.gz"
 
 可选：同时把 package.json 与 tools/installer/spruce-installer.iss 的版本号改为该版本（--set-version）
   python tools/release-assets.py --version BETA1.8 --set-version --win ... --mac ...
@@ -16,7 +16,7 @@
   - macOS 发布包 .tar.gz（若有提供）
   - SHA256SUMS.txt（自动更新下载后会按此文件校验 SHA-256）
 然后在 GitHub 仓库网页 → Releases → Draft a new release：
-  - Tag 填与版本一致的标签（例如 1.0.2 或 v1.0.2，带不带 v 都能识别）
+  - Tag 填与版本一致的标签（例如 1.0.3 或 v1.0.3，带不带 v 都能识别）
   - 把 release-<version>/ 里的 3 个文件全部拖进上传区
   - 点 Publish release（勾选 Pre-release 也支持识别）
 """
