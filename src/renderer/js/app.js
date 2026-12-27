@@ -3148,43 +3148,37 @@
 
   // ---------------- 主题系统 ----------------
 
-  // Beta模式：标题在 Beta / Infdev / Indev / Alpha 之间随机切换（怀旧彩蛋）
-  const BETA_TITLES = ['云杉启动器 Beta！', '云杉启动器 Infdev！', '云杉启动器 Indev！', '云杉启动器 Alpha！'];
-  let betaTitleTimer = 0;
-  let betaTitleLast = -1;
-  function nextBetaTitle() {
-    let i = Math.floor(Math.random() * BETA_TITLES.length);
-    if (i === betaTitleLast) i = (i + 1) % BETA_TITLES.length;
-    betaTitleLast = i;
-    return BETA_TITLES[i];
+  // Beta模式：每次打开启动器随机选一个怀旧标题（Beta / Infdev / Indev / Alpha），当次运行内保持不变；
+  // 节日彩蛋（见 festivals.js 注册表，如 4 月 1 日）：品牌标题、实验性卡片标题与贴图由节日配置覆盖
+  const BETA_TITLES = ['云杉启动器Beta！', '云杉启动器Infdev！', '云杉启动器Indev！', '云杉启动器Alpha！'];
+  let betaTitlePick = '';
+  function activeFestival() {
+    try { return (window.SpruceFestivals && window.SpruceFestivals.getActive()) || null; } catch { return null; }
+  }
+  function festivalImages(f) {
+    return (f && f.images) || {};
   }
   function applyTitleText(t) {
     const nameEl = document.getElementById('brandName');
     if (nameEl) nameEl.textContent = t;
     document.title = t;
   }
-  function stopBetaTitle() {
-    if (betaTitleTimer) { clearInterval(betaTitleTimer); betaTitleTimer = 0; }
-    betaTitleLast = -1;
-  }
 
-  // 标题栏名称与图标：用户自定义优先，其次主题 images.logo，最后默认图标
+  // 标题栏名称与图标：节日彩蛋 > Beta模式随机标题 > 用户自定义 > 默认
   App.applyBrand = function applyBrand(cfg) {
     const st = cfg || State.settings || {};
     const customTitle = String(st.brandTitle || '').trim();
     const nameEl = document.getElementById('brandName');
     const iconEl = document.getElementById('brandIcon');
-    if (st.betaMode) {
-      applyTitleText(nextBetaTitle());
-      if (!betaTitleTimer) {
-        betaTitleTimer = setInterval(() => {
-          const cur = (State.settings || {}).betaMode;
-          if (!cur) { stopBetaTitle(); return; }
-          applyTitleText(nextBetaTitle());
-        }, 5000);
-      }
+    const festival = activeFestival();
+    const festivalTitle = festival && festival.brandTitle ? String(festival.brandTitle) : '';
+    if (festivalTitle) {
+      applyTitleText(festivalTitle);
+    } else if (st.betaMode) {
+      if (!betaTitlePick) betaTitlePick = BETA_TITLES[Math.floor(Math.random() * BETA_TITLES.length)];
+      applyTitleText(betaTitlePick);
     } else {
-      stopBetaTitle();
+      betaTitlePick = '';
       if (nameEl) nameEl.textContent = customTitle || '云杉启动器';
     }
     if (iconEl) {
@@ -3201,10 +3195,13 @@
           src = `spruce-asset://theme/${encodeURIComponent(folder)}/${clean}?v=${encodeURIComponent(ver)}`;
         }
       }
+      // 节日贴图：标题栏图标
+      const fi = festivalImages(festival);
+      if (fi.titlebarIcon) src = String(fi.titlebarIcon);
       if (iconEl.getAttribute('src') !== src) iconEl.src = src;
     }
     if (!window.__defaultDocTitle) window.__defaultDocTitle = '云杉启动器';
-    if (!st.betaMode) document.title = customTitle || window.__defaultDocTitle;
+    if (!st.betaMode && !festivalTitle) document.title = customTitle || window.__defaultDocTitle;
   };
 
   App.applyTheme = function applyTheme(theme) {

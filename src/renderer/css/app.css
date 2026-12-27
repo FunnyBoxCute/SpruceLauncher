@@ -3952,3 +3952,7 @@ html.tc-white:not(.theme-active) .upd-cur,
 html.tc-white:not(.theme-active) .upd-prog .up-status { color: rgba(255, 255, 255, 0.85); }
 html.tc-white:not(.theme-active) .upd-prog .up-status.is-error { color: #ff9f97; }
 html.ui-solid .upd-notes { background: var(--cream); }
+
+/* 节日彩蛋贴图（festivals.js 注册表的 images.experimentalCard） */
+.festival-deco { display: flex; justify-content: center; padding: 6px 0 2px; }
+.festival-deco img { max-height: 96px; max-width: 100%; border-radius: 8px; object-fit: contain; }
