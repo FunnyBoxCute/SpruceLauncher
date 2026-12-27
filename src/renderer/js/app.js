@@ -4558,6 +4558,49 @@
         }
         break;
       }
+      case 'toggle-beta': {
+        const next = !(State.settings && State.settings.betaMode);
+        try {
+          State.settings = await api.settings.set({ betaMode: next });
+          if (State.page === 'more') renderPage();
+        } catch (err) {
+          showError(err, '保存设置失败');
+          break;
+        }
+        if (!next) {
+          window.Components.toast({ type: 'success', title: 'Beta模式已关闭', text: '' });
+          break;
+        }
+        // 开启后自动从镜像源准备远古 Java 8（本机已有则直接就绪）
+        const toast = window.Components.progressToast('正在准备远古 Java 8', '检查本机 Java 8…');
+        let off = null;
+        if (api.beta && typeof api.beta.onJavaProgress === 'function') {
+          off = api.beta.onJavaProgress((p) => {
+            if (!p) return;
+            if (p.phase === 'download') {
+              const pct = p.total ? Math.round((p.received / p.total) * 100) : 0;
+              toast.update({ title: '正在从镜像下载远古 Java 8', text: `${p.source || '镜像源'} · ${pct}%`, percent: pct });
+            } else if (p.phase === 'extract') {
+              toast.update({ title: '正在解压远古 Java 8', text: '', percent: 100 });
+            }
+          });
+        }
+        try {
+          const res = await api.beta.prepareJava();
+          toast.close();
+          window.Components.toast({
+            type: 'success',
+            title: res && res.existing ? '远古 Java 8 已就绪' : '远古 Java 8 已从镜像下载完成',
+            text: res && res.existing ? '本机已安装 Java 8' : '',
+          });
+        } catch (err) {
+          toast.close();
+          window.Components.toast({ type: 'error', title: '远古 Java 8 下载失败', text: String((err && err.message) || err).slice(0, 160) });
+        } finally {
+          if (off) { try { off(); } catch { /* ignore */ } }
+        }
+        break;
+      }
       case 'toggle-firework': {
         const next = !(State.settings && State.settings.fireworkDanmaku);
         try {

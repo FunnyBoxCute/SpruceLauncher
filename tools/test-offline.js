@@ -1047,6 +1047,67 @@ group('游戏默认选项：语言代码与版本号识别', () => {
   });
 });
 
+// ---------------- Beta模式（1.7 之前版本兼容） ----------------
+group('Beta模式：1.7 之前版本识别与旧版资源展开', () => {
+  const Legacy = require(path.join(ROOT, 'src', 'main', 'lib', 'legacy'));
+  test('isLegacyVersion 识别 Beta / Alpha / Infdev / Classic / 1.0–1.6.4 / 旧快照', () => {
+    for (const id of ['b1.7.3', 'b1.8.1', 'b1.0', 'a1.2.6', 'a1.0.4', 'inf-20100618', 'Infdev 20100313', 'Indev 20100223', 'c0.30_01c', 'rd-132211', '1.0', '1.5.2', '1.6.4', '13w36a', '12w50a']) {
+      assert.equal(Legacy.isLegacyVersion(id), true, `${id} 应视为 1.7 之前版本`);
+    }
+    assert.equal(Legacy.isLegacyVersion('b1.7.3', { type: 'old_beta' }), true);
+    assert.equal(Legacy.isLegacyVersion('我的旧版', { _releaseTime: '2011-06-30T00:00:00+00:00' }), true);
+    assert.equal(Legacy.isLegacyVersion('我的旧版2', { _spruceBaseVersion: '1.6.4' }), true);
+    assert.equal(Legacy.isLegacyVersion('我的整合', { inheritsFrom: 'b1.7.3' }), true);
+  });
+  test('isLegacyVersion 不误判 1.7 及以后版本', () => {
+    for (const id of ['1.7.2', '1.7.10', '1.7.10-Forge10.13.4.1614', '1.8.9', '1.12.2', '1.16.5', '1.20.1', '1.21.11-Fabric', '26.1.2', "26.1.2 O'the back", '26.3-NeoForge_26.3.0.119', '13w37a', '14w02a', '23w31a']) {
+      assert.equal(Legacy.isLegacyVersion(id), false, `${id} 不应视为 1.7 之前版本`);
+    }
+    assert.equal(Legacy.isLegacyVersion('1.20.1', { _releaseTime: '2023-06-12T13:25:51+00:00' }), false);
+    assert.equal(Legacy.isLegacyVersion('我的现代整合'), false);
+  });
+  test('inferLegacyIndexId 为缺少资源索引的第三方档案选择 pre-1.6 / legacy', () => {
+    assert.equal(Legacy.inferLegacyIndexId('b1.7.3', {}), 'pre-1.6');
+    assert.equal(Legacy.inferLegacyIndexId('a1.2.6', {}), 'pre-1.6');
+    assert.equal(Legacy.inferLegacyIndexId('1.5.2', {}), 'pre-1.6');
+    assert.equal(Legacy.inferLegacyIndexId('1.6.4', {}), 'legacy');
+    assert.equal(Legacy.inferLegacyIndexId('1.6.2', {}), 'legacy');
+    assert.equal(Legacy.inferLegacyIndexId('13w23b', {}), 'pre-1.6');
+    assert.equal(Legacy.inferLegacyIndexId('13w24a', {}), 'legacy');
+    assert.equal(Legacy.inferLegacyIndexId('我的旧版', { _releaseTime: '2012-03-01T00:00:00+00:00' }), 'pre-1.6');
+    assert.equal(Legacy.inferLegacyIndexId('我的旧版', { releaseTime: '2013-09-19T00:00:00+00:00' }), 'legacy');
+    assert.equal(Legacy.inferLegacyIndexId('我的远古版', {}), 'pre-1.6');
+  });
+  test('materializeTree 把图标与声音从 objects 展开成旧版目录，且阻止路径穿越', () => {
+    const root = fs.mkdtempSync(path.join(tmpRoot, 'beta-'));
+    const objects = path.join(root, 'assets', 'objects');
+    const h1 = 'a'.repeat(40);
+    const h2 = 'b'.repeat(40);
+    const h3 = 'c'.repeat(40);
+    const mk = (hash) => {
+      const p = path.join(objects, hash.slice(0, 2), hash);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, `obj-${hash}`);
+    };
+    mk(h1); mk(h2); mk(h3);
+    const index = {
+      objects: {
+        'icons/icon_16x16.png': { hash: h1, size: 44 },
+        'newsound/random/click.ogg': { hash: h2, size: 44 },
+        '../escape.txt': { hash: h3, size: 44 },
+      },
+    };
+    const virtualDir = path.join(root, 'assets', 'virtual', 'pre-1.6');
+    const made = Legacy.materializeTree(objects, index, virtualDir);
+    assert.equal(made, 2);
+    assert.ok(fs.existsSync(path.join(virtualDir, 'icons', 'icon_16x16.png')));
+    assert.ok(fs.existsSync(path.join(virtualDir, 'newsound', 'random', 'click.ogg')));
+    assert.ok(!fs.existsSync(path.join(root, 'escape.txt')));
+    // 已展开过的不重复计数
+    assert.equal(Legacy.materializeTree(objects, index, virtualDir), 0);
+  });
+});
+
 // ---------------- 汇总 ----------------
 const failed = results.filter((r) => !r.ok);
 console.log(`\n========================================`);

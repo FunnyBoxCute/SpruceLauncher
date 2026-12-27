@@ -58,6 +58,10 @@ contextBridge.exposeInMainWorld('api', {
     version: (p) => invoke('java:version', p),
     onProgress: (cb) => on('java:progress', cb),
   },
+  beta: {
+    prepareJava: () => invoke('beta:prepare-java'),
+    onJavaProgress: (cb) => on('beta:java-progress', cb),
+  },
   versions: {
     manifest: (opts) => invoke('versions:manifest', opts),
     installed: () => invoke('versions:installed'),

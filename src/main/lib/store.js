@@ -46,6 +46,7 @@ const DEFAULT_CONFIG = {
   uiAnimations: true,     // 界面动画（默认开启）；关闭为实验性省内存模式，可在 设置 → 更多 里切换
   liteMode: false,        // 低配模式：关闭全部背景模糊与玻璃半透明，统一纯色实心界面（低端 GPU / 集显更流畅）
   fireworkDanmaku: false, // 实验性：世界管理页滚动弹幕使用烟花配色（红/橙/黄系，不受深浅色模式影响）
+  betaMode: false,        // Beta模式（实验性）：对 1.7 之前版本提供旧版兼容（图标/声音资源补齐、镜像下载 Java 8）
   favoriteVersions: [],   // 喜欢 / 收藏的版本 ID
   versionMeta: {},        // 每个版本的独立设置 { [id]: { alias, memoryMb, javaPath, note, lastLaunched } }
   versionFolders: [],     // 版本管理里额外添加的游戏文件夹 [{ path, label }]
