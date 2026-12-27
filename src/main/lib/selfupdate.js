@@ -9,7 +9,7 @@
  *      可同时上传 SHA256SUMS.txt 供自动校验完整性。正式发布与 Pre-release 均可识别。
  *   2. 启动器启动后按设置自动检查（也可在「设置 → 关于」手动点「检查更新」），
  *      拉取 https://api.github.com/repos/<owner>/<repo>/releases?per_page=10，
- *      与 package.json 的 version（如 1.0.1）比较，有新版本时弹窗提示。
+ *      与 package.json 的 version（如 1.0.2）比较，有新版本时弹窗提示。
  *   3. 用户点击「下载并安装」后下载对应平台的安装包并校验 SHA-256（若提供）：
  *      - Windows 安装版（目录含 installed.flag）：提权静默运行 Inno 安装包并重启启动器，数据保留在 %APPDATA%\.spruce；
  *      - Windows 便携版：打开安装程序界面引导覆盖安装（不强制写入 Program Files）；

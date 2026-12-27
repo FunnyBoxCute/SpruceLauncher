@@ -36,8 +36,14 @@ const APPEARANCE_ITEMS = [
 ];
 
 const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
+const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac'];
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 80 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+const MAX_AUDIO_TOTAL_BYTES = 60 * 1024 * 1024;
+const MAX_AUDIO_FILES = 24;
+// 主题可提供的界面音效槽位（theme.json → sounds.<slot> = 音频文件）
+const SOUND_SLOTS = ['click', 'hover', 'toggle', 'navigate', 'notify', 'success', 'error', 'launch', 'launched', 'welcome'];
 
 const BUILTIN_DIR = path.join(__dirname, '..', 'builtin-themes');
 let builtinSynced = false;
@@ -99,6 +105,15 @@ function safeAsset(ref) {
   if (s.startsWith('/') || s.includes('..') || /^[A-Za-z]:/.test(s)) return '';
   if (!/^[A-Za-z0-9._/-]+$/.test(s)) return '';
   if (!IMAGE_EXT.includes(path.extname(s).toLowerCase())) return '';
+  return s;
+}
+
+function safeAudio(ref) {
+  const s = String(ref || '').trim().replace(/\\/g, '/');
+  if (!s || s.length > 160) return '';
+  if (s.startsWith('/') || s.includes('..') || /^[A-Za-z]:/.test(s)) return '';
+  if (!/^[A-Za-z0-9._/-]+$/.test(s)) return '';
+  if (!AUDIO_EXT.includes(path.extname(s).toLowerCase())) return '';
   return s;
 }
 
@@ -178,6 +193,36 @@ function normalizeTheme(raw, folder) {
     }
   }
 
+  // 主题音效与音乐盒：sounds.<槽位> = 音频文件；sounds.music = [{ title, src }] 曲目列表
+  const sounds = { music: [] };
+  if (src.sounds && typeof src.sounds === 'object' && !Array.isArray(src.sounds)) {
+    const sd = src.sounds;
+    for (const slot of SOUND_SLOTS) {
+      const f = safeAudio(sd[slot]);
+      if (f) sounds[slot] = f;
+    }
+    const num = (v, min, max, def) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+    };
+    sounds.volume = num(sd.volume, 0, 1, 1);
+    sounds.musicVolume = num(sd.musicVolume, 0, 1, 1);
+    const list = Array.isArray(sd.music) ? sd.music : [];
+    for (const item of list.slice(0, 12)) {
+      let file = '';
+      let title = '';
+      if (typeof item === 'string') {
+        file = safeAudio(item);
+        title = path.basename(file, path.extname(file));
+      } else if (item && typeof item === 'object') {
+        file = safeAudio(item.src || item.file);
+        title = String(item.title == null ? '' : item.title).replace(/[<>]/g, '').trim().slice(0, 48);
+        if (!title) title = path.basename(file, path.extname(file));
+      }
+      if (file) sounds.music.push({ title: title || file, src: file });
+    }
+  }
+
   const appearance = { hide: [], labels: {} };
   if (src.appearance && typeof src.appearance === 'object') {
     const ap = src.appearance;
@@ -231,6 +276,7 @@ function normalizeTheme(raw, folder) {
     colors,
     background,
     images,
+    sounds,
     window: windowCfg,
     windowControls,
     keepUserBackground: Boolean(src.keepUserBackground), // 特别声明：保留用户之前设置的外观背景（默认由主题接管背景）
@@ -282,6 +328,9 @@ function summary(theme, activeId) {
     active: theme.id === activeId,
     builtin: builtinIds().includes(theme.id),
     hasBackground: Boolean(theme.background && theme.background.image),
+    hasSounds: Boolean(
+      theme.sounds && (theme.sounds.music.length > 0 || SOUND_SLOTS.some((slot) => Boolean(theme.sounds[slot])))
+    ),
   };
 }
 
@@ -392,7 +441,9 @@ function importThemeFile(filePath) {
   // 先解压到临时目录校验，再整体替换正式主题目录
   const tmpDir = path.join(P.cacheDir(), `theme-import-${process.pid}-${Date.now()}`);
   const images = [];
+  const audios = [];
   let total = 0;
+  let audioTotal = 0;
   const cleanup = () => { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ } };
   const fail = (error) => { cleanup(); return { canceled: false, error, ...activeTheme() }; };
   try {
@@ -402,11 +453,12 @@ function importThemeFile(filePath) {
       const name = entry.entryName.replace(/\\/g, '/');
       if (!name.startsWith(base)) continue;
       const rel = name.slice(base.length);
-      if (rel !== 'theme.json' && !safeAsset(rel)) continue;
+      const isImage = rel !== 'theme.json' && Boolean(safeAsset(rel));
+      const isAudio = rel !== 'theme.json' && Boolean(safeAudio(rel));
+      if (rel !== 'theme.json' && !isImage && !isAudio) continue;
       let data;
       try { data = entry.getData(); } catch { continue; }
-      const image = rel !== 'theme.json';
-      if (image) {
+      if (isImage) {
         if (!data || data.length > MAX_IMAGE_BYTES) {
           return fail(`图片 ${rel} 超过 20MB 限制`);
         }
@@ -415,11 +467,23 @@ function importThemeFile(filePath) {
           return fail('主题包图片总大小超过 80MB 限制');
         }
         images.push(rel);
+      } else if (isAudio) {
+        if (audios.length >= MAX_AUDIO_FILES) {
+          return fail(`主题包音频文件超过 ${MAX_AUDIO_FILES} 个限制`);
+        }
+        if (!data || data.length > MAX_AUDIO_BYTES) {
+          return fail(`音频 ${rel} 超过 20MB 限制`);
+        }
+        audioTotal += data.length;
+        if (audioTotal > MAX_AUDIO_TOTAL_BYTES) {
+          return fail('主题包音频总大小超过 60MB 限制');
+        }
+        audios.push(rel);
       }
       const dest = path.join(tmpDir, rel);
       if (!dest.startsWith(tmpDir + path.sep)) continue;
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      if (image) fs.writeFileSync(dest, data);
+      if (isImage || isAudio) fs.writeFileSync(dest, data);
     }
     // 校验引用的图片都真实存在
     const need = [];
@@ -428,6 +492,17 @@ function importThemeFile(filePath) {
     for (const ref of need) {
       if (!images.includes(ref)) {
         return fail(`theme.json 引用了不存在的图片：${ref}`);
+      }
+    }
+    // 校验 sounds 里引用的音频文件都真实存在
+    const needAudio = [];
+    if (theme.sounds) {
+      for (const slot of SOUND_SLOTS) if (theme.sounds[slot]) needAudio.push(theme.sounds[slot]);
+      for (const m of theme.sounds.music || []) if (m.src) needAudio.push(m.src);
+    }
+    for (const ref of needAudio) {
+      if (!audios.includes(ref)) {
+        return fail(`theme.json 引用了不存在的音频：${ref}`);
       }
     }
     fs.writeFileSync(path.join(tmpDir, 'theme.json'), JSON.stringify(theme, null, 2), 'utf8');
@@ -474,7 +549,7 @@ function openThemeFolder() {
 }
 
 module.exports = {
-  THEME_VARS, APPEARANCE_ITEMS,
+  THEME_VARS, APPEARANCE_ITEMS, SOUND_SLOTS, AUDIO_EXT,
   normalizeTheme, listThemes, activeTheme, importTheme, importThemeFile,
   applyTheme, removeTheme, openThemeFolder,
 };

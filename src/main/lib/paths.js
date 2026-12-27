@@ -68,13 +68,17 @@ function logsDir() {
   return path.join(dataRoot(), 'logs');
 }
 
+function musicDir() {
+  return path.join(dataRoot(), 'music');
+}
+
 function ensureDir(p) {
   fs.mkdirSync(p, { recursive: true });
   return p;
 }
 
 function ensureBaseDirs() {
-  [dataRoot(), configDir(), cacheDir(), logsDir(), path.join(dataRoot(), 'java')].forEach(ensureDir);
+  [dataRoot(), configDir(), cacheDir(), musicDir(), logsDir(), path.join(dataRoot(), 'java')].forEach(ensureDir);
 }
 
 function defaultGameDir() {
@@ -117,7 +121,7 @@ function versionDir(root, versionId) {
 }
 
 module.exports = {
-  appData, dataRoot, portableBase, configDir, configFile, accountsFile, cacheDir, logsDir,
+  appData, dataRoot, portableBase, configDir, configFile, accountsFile, cacheDir, musicDir, logsDir,
   ensureDir, ensureBaseDirs, defaultGameDir, gameDir, themesDir,
   versionsDir, librariesDir, assetsDir, modsDir, nativesDir, versionDir, versionGameDir,
 };

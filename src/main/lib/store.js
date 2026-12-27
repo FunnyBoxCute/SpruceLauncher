@@ -57,6 +57,11 @@ const DEFAULT_CONFIG = {
   themeId: '',            // 当前启用的主题 ID（.spruce/themes/<id>）
   themeWelcomeShown: [],  // 已展示过「首次启用欢迎通知」的主题 ID 列表
   themeNoticeMode: 'always', // 切换主题通知：always 总是通知（每次启用必弹）| default 默认（每主题仅提醒一次）
+  sfxEnabled: true,       // 主题包界面音效开关（主题 sounds 槽位）
+  sfxVolume: 80,          // 界面音效音量 0-100（与主题 sounds.volume 相乘）
+  musicVolume: 60,        // 音乐盒音量 0-100（与主题 sounds.musicVolume 相乘）
+  importedMusic: [],      // 导入到音乐盒的本地音乐 [{ title, file }]（文件存于数据目录 music/）
+  vinylSize: 68,          // 音乐唱片大小（px，40-160，实验性里可调）
 };
 
 function readJson(file, fallback) {

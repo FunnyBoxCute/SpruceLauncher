@@ -37,6 +37,9 @@ contextBridge.exposeInMainWorld('api', {
     pickBrandIcon: () => invoke('settings:pick-brand-icon'),
     bgLuminance: (url) => invoke('settings:bg-luminance', url),
   },
+  music: {
+    import: () => invoke('music:import'),
+  },
   theme: {
     list: () => invoke('theme:list'),
     active: () => invoke('theme:active'),

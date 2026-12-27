@@ -138,6 +138,15 @@ function inferLegacyIndexId(versionId, merged) {
   return 'pre-1.6';
 }
 
+// 版本实际需要的 Java 主版本：1.7 之前的版本一律按 Java 8 处理
+// （第三方启动器导出的旧版 JSON 可能误带 javaVersion 17 等字段，不能据此要求 Java 17+）
+function effectiveJavaMajor(versionId, dataJson, fallback = null) {
+  const raw = Number(dataJson && dataJson.javaVersion && dataJson.javaVersion.majorVersion);
+  let major = Number.isFinite(raw) && raw > 0 ? raw : fallback;
+  if (major && isLegacyVersion(versionId, dataJson) && major > 8) major = 8;
+  return major;
+}
+
 // 检查并补齐旧版资源：图标 / 声音 / 语言等
 async function prepareLegacyAssets({ rootDir, gameDir, merged, versionId, onEvent } = {}) {
   const cfg = getConfig();
@@ -213,4 +222,5 @@ async function prepareLegacyAssets({ rootDir, gameDir, merged, versionId, onEven
   };
 }
 
-module.exports = { isLegacyVersion, prepareLegacyAssets, materializeTree, ensureObjects, inferLegacyIndexId, PRE_17_TIME };
+module.exports = {
+  effectiveJavaMajor, isLegacyVersion, prepareLegacyAssets, materializeTree, ensureObjects, inferLegacyIndexId, PRE_17_TIME };

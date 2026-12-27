@@ -29,13 +29,15 @@
 html, body {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
   color: var(--ink);
   background: transparent;
-  overflow: hidden;
+  overflow: clip;
   user-select: none;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -55,7 +57,7 @@ svg { display: block; }
   height: 100vh;
   margin: 0;
   border-radius: 0;
-  overflow: hidden;
+  overflow: clip;
   background: var(--sand);
 }
 
@@ -3956,3 +3958,52 @@ html.ui-solid .upd-notes { background: var(--cream); }
 /* 节日彩蛋贴图（festivals.js 注册表的 images.experimentalCard） */
 .festival-deco { display: flex; justify-content: center; padding: 6px 0 2px; }
 .festival-deco img { max-height: 96px; max-width: 100%; border-radius: 8px; object-fit: contain; }
+
+/* 音乐盒（更多页）：主题包音效与曲目列表 */
+.music-list { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px 2px; }
+.music-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--glass-border-soft, rgba(0,0,0,.08)); background: var(--glass-surface-soft, transparent); color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.music-item:hover { background: var(--glass-hover, rgba(0,0,0,.05)); }
+.music-item.active { border-color: var(--green, #4f7a4a); background: var(--glass-pill, rgba(0,0,0,.06)); font-weight: 600; }
+.music-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-item-state { flex: none; font-size: 12px; opacity: .72; }
+
+/* 音乐播放中：内容区右上角滑入的旋转唱片（点击后 0.2s 淡出停止并滑出） */
+.vinyl-disc {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 35;
+  width: var(--vinyl-size, 68px);
+  height: var(--vinyl-size, 68px);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(calc(100% + 42px)) rotate(-60deg);
+  transition: transform 0.42s cubic-bezier(0.22, 1.1, 0.36, 1), opacity 0.28s ease;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.36));
+  -webkit-app-region: no-drag;
+}
+.vinyl-disc.on {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0) rotate(0deg);
+}
+.vinyl-plate {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  animation: vinylSpin 1.9s linear infinite;
+  will-change: transform;
+}
+.vinyl-disc:hover .vinyl-plate { filter: brightness(1.08); }
+.vinyl-disc:active .vinyl-plate { filter: brightness(0.88); }
+html.no-anim .vinyl-disc { transition: none; }
+html.no-anim .vinyl-plate { animation: none; }
+@keyframes vinylSpin {
+  to { transform: rotate(360deg); }
+}

@@ -496,6 +496,26 @@ function registerIpc() {
     if (clean.liteMode !== undefined) clean.liteMode = Boolean(clean.liteMode);
     if (clean.fireworkDanmaku !== undefined) clean.fireworkDanmaku = Boolean(clean.fireworkDanmaku);
     if (clean.betaMode !== undefined) clean.betaMode = Boolean(clean.betaMode);
+    if (clean.sfxEnabled !== undefined) clean.sfxEnabled = Boolean(clean.sfxEnabled);
+    if (clean.sfxVolume !== undefined) {
+      const n = Number(clean.sfxVolume);
+      clean.sfxVolume = Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 80;
+    }
+    if (clean.musicVolume !== undefined) {
+      const n = Number(clean.musicVolume);
+      clean.musicVolume = Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 60;
+    }
+    if (clean.vinylSize !== undefined) {
+      const n = Number(clean.vinylSize);
+      clean.vinylSize = Number.isFinite(n) ? Math.max(40, Math.min(160, Math.round(n))) : 68;
+    }
+    if (clean.importedMusic !== undefined) {
+      const list = Array.isArray(clean.importedMusic) ? clean.importedMusic : [];
+      clean.importedMusic = list.slice(0, 300).map((m) => ({
+        title: String((m && m.title) || '').replace(/[\r\n<>]/g, '').trim().slice(0, 100) || '音乐',
+        file: String((m && m.file) || '').replace(/[\\/:*?"<>|]/g, '').slice(0, 160),
+      })).filter((m) => /^[A-Za-z0-9._-]+\.(mp3|ogg|wav|m4a|flac|aac)$/i.test(m.file));
+    }
     if (clean.themeId !== undefined) {
       clean.themeId = /^[a-z0-9_-]{1,40}$/.test(String(clean.themeId || '')) ? String(clean.themeId) : '';
     }
@@ -549,6 +569,38 @@ function registerIpc() {
   handle('theme:import', async () => lib('Th').importTheme());
   handle('theme:remove', async (_e, id) => lib('Th').removeTheme(id));
   handle('theme:open-folder', async () => lib('Th').openThemeFolder());
+
+  // 音乐盒：导入本地音乐（复制到数据目录 music/，由 spruce-asset://music/<文件> 提供播放）
+  handle('music:import', async () => {
+    const AUDIO_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac'];
+    const r = await dialog.showOpenDialog(win, {
+      title: '导入音乐',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '音频文件', extensions: ['mp3', 'ogg', 'wav', 'm4a', 'flac', 'aac'] }],
+    });
+    if (r.canceled || !r.filePaths.length) return { canceled: true, added: 0, importedMusic: S.getConfig().importedMusic || [] };
+    const dir = P.musicDir();
+    P.ensureDir(dir);
+    const cfg = S.getConfig();
+    const list = Array.isArray(cfg.importedMusic) ? cfg.importedMusic.slice() : [];
+    let added = 0;
+    const stamp = Date.now();
+    r.filePaths.forEach((src, i) => {
+      try {
+        const ext = path.extname(src).toLowerCase();
+        if (!AUDIO_EXT.includes(ext)) return;
+        const stat = fs.statSync(src);
+        if (!stat.isFile() || stat.size <= 0 || stat.size > 120 * 1024 * 1024) return;
+        const file = `m-${stamp}-${i}${ext}`;
+        fs.copyFileSync(src, path.join(dir, file));
+        const title = path.basename(src, path.extname(src)).replace(/[\r\n<>]/g, '').trim().slice(0, 100) || '音乐';
+        list.push({ title, file });
+        added += 1;
+      } catch { /* ignore single failure */ }
+    });
+    if (added) S.setConfig({ importedMusic: list.slice(0, 300) });
+    return { canceled: false, added, importedMusic: list.slice(0, 300) };
+  });
   handle('theme:window-shape', async (_e, opts = {}) => {
     const payload = opts && typeof opts === 'object' ? opts : {};
     windowShape = {
@@ -705,7 +757,7 @@ function registerIpc() {
     return {
       ready: Boolean(res && res.ready),
       existing: Boolean(res && res.existing),
-      major: 8,
+      major: res && res.java && res.java.major ? Number(res.java.major) : 8,
       path: res && res.java ? res.java.path : '',
       version: res && res.java ? res.java.version : '',
     };
@@ -1221,7 +1273,7 @@ app.whenReady().then(() => {
     try {
       const u = new URL(request.url);
       const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
-      const base = path.resolve(u.hostname === 'theme' ? P.themesDir() : P.cacheDir());
+      const base = path.resolve(u.hostname === 'theme' ? P.themesDir() : u.hostname === 'music' ? P.musicDir() : P.cacheDir());
       const file = path.resolve(base, rel);
       if (file !== base && !file.startsWith(base + path.sep)) return new Response('Forbidden', { status: 403 });
       const stat = fs.statSync(file);
@@ -1232,6 +1284,7 @@ app.whenReady().then(() => {
         '.gif': 'image/gif', '.bmp': 'image/bmp', '.avif': 'image/avif', '.svg': 'image/svg+xml',
         '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg',
         '.ogg': 'audio/ogg', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg',
+        '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.aac': 'audio/aac',
         '.json': 'application/json; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
       }[ext] || 'application/octet-stream';
       const size = stat.size;

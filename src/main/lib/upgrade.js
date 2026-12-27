@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const Legacy = require('./legacy');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
@@ -51,7 +52,7 @@ function versionInfo(versionId) {
     loader,
     loaderVersion: M.parseLoaderVersion(versionId, loader),
     type: json.type || 'release',
-    javaMajor: json.javaVersion ? json.javaVersion.majorVersion : null,
+    javaMajor: Legacy.effectiveJavaMajor(versionId, json, null),
     installed: M.isInstalled(versionId),
     modifiedAt: 0,
     path: M.versionDir(versionId),

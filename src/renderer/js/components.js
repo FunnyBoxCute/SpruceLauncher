@@ -31,6 +31,12 @@
     el.querySelector('.toast-title').textContent = title || '';
     el.querySelector('.toast-text').textContent = text || '';
     root.appendChild(el);
+    // 主题包音效：通知按类型触发 notify / success / error（进度通知不触发）
+    if (!progress) {
+      try {
+        if (window.Sfx) window.Sfx.play(type === 'error' ? 'error' : type === 'success' ? 'success' : 'notify');
+      } catch { /* ignore */ }
+    }
     let timer = null;
     let closed = false;
     function close() {

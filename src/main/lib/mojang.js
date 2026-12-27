@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const P = require('./paths');
+const Legacy = require('./legacy');
 const H = require('./http');
 const { getConfig } = require('./store');
 
@@ -420,7 +421,7 @@ function listInstalled() {
       loaderVersion: parseLoaderVersion(id, loader),
       type: json.type || 'release',
       mainClass: json.mainClass || '',
-      javaMajor: json.javaVersion ? json.javaVersion.majorVersion : null,
+      javaMajor: Legacy.effectiveJavaMajor(id, json, null),
       installed,
       modifiedAt,
       path: path.join(root, id),

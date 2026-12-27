@@ -4,6 +4,7 @@
  * 版本大菜单后端：版本文件夹列表、外部版本读取、整合包导入（解析逻辑见 dropimport.js）。
  */
 const fs = require('fs');
+const Legacy = require('./legacy');
 const path = require('path');
 const P = require('./paths');
 const S = require('./store');
@@ -84,7 +85,7 @@ function readExternalVersions(root) {
       loader,
       loaderVersion: M.parseLoaderVersion(id, loader),
       type: json.type || 'release',
-      javaMajor: json.javaVersion ? json.javaVersion.majorVersion : null,
+      javaMajor: Legacy.effectiveJavaMajor(id, json, null),
       installed: true,
       modifiedAt,
       path: dir,

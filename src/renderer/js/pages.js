@@ -1085,7 +1085,7 @@
     ${themes.length ? themes.map((t) => `<div class="theme-item ${t.active ? 'active' : ''}">
       <div class="theme-item-main">
         <div class="theme-item-name">${esc(t.name)}</div>
-        <div class="theme-item-meta">${esc([t.author ? `by ${t.author}` : '', `v${t.version || '1.0.0'}`, t.builtin ? '内置自带' : '', t.hasBackground ? '含背景图' : ''].filter(Boolean).join(' · '))}</div>
+        <div class="theme-item-meta">${esc([t.author ? `by ${t.author}` : '', `v${t.version || '1.0.0'}`, t.builtin ? '内置自带' : '', t.hasBackground ? '含背景图' : '', t.hasSounds ? '含音效' : ''].filter(Boolean).join(' · '))}</div>
       </div>
       <div class="theme-item-actions">
         ${t.active ? '<span class="badge">使用中</span>' : `<button type="button" class="btn btn-soft btn-sm" data-act="theme-apply" data-id="${attr(t.id)}">应用</button>`}
@@ -1096,12 +1096,63 @@
 </div>`;
   };
 
+  // 音乐盒：主题包音效开关 / 音量 + 主题提供曲目的播放控制（见 sound.js 与 theme.json → sounds）
+  P.musicBoxCard = function (app) {
+    const s = app.state;
+    const st = s.settings || {};
+    const sfxOn = st.sfxEnabled !== false;
+    const sfxVol = Number.isFinite(Number(st.sfxVolume)) ? Math.max(0, Math.min(100, Math.round(Number(st.sfxVolume)))) : 80;
+    const musVol = Number.isFinite(Number(st.musicVolume)) ? Math.max(0, Math.min(100, Math.round(Number(st.musicVolume)))) : 60;
+    const sfx = window.Sfx || null;
+    const m = (sfx && sfx.getMusic) ? sfx.getMusic() : { list: [], index: 0, playing: false, title: '' };
+    const list = Array.isArray(m.list) ? m.list : [];
+    const cur = list[m.index] || null;
+    const hasSfx = Boolean(sfx && sfx.hasSlot && ['click', 'hover', 'toggle', 'navigate', 'notify', 'success', 'error', 'launch', 'launched', 'welcome'].some((k) => sfx.hasSlot(k)));
+    return `<div class="settings-card music-box-card">
+      <div class="settings-head"><span class="settings-title">音乐盒</span><button type="button" class="btn btn-ghost btn-sm" data-act="music-import">导入音乐</button><span class="settings-sub">${cur ? esc(cur.title) : (list.length ? '未选择曲目' : '当前主题暂无曲目')}</span></div>
+      <div class="setting-row">
+        <div class="setting-label">界面音效</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${!hasSfx ? '当前主题无音效' : (sfxOn ? '开启' : '关闭')}</span>
+          <button type="button" class="toggle ${sfxOn ? 'on' : ''}" data-act="toggle-sfx" aria-label="界面音效"${hasSfx ? '' : ' disabled'}></button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">音效音量</div>
+        <div class="setting-control">
+          <input type="range" class="range" id="sfxVolumeRange" min="0" max="100" step="1" value="${sfxVol}"${hasSfx ? '' : ' disabled'}>
+          <span class="setting-value" id="sfxVolumeValue">${sfxVol}%</span>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">音乐播放</div>
+        <div class="setting-control">
+          <button type="button" class="btn btn-ghost btn-sm" data-act="music-prev"${list.length ? '' : ' disabled'}>上一首</button>
+          <button type="button" class="btn btn-soft btn-sm" data-act="music-toggle"${list.length ? '' : ' disabled'}>${m.playing ? '暂停' : '播放'}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-act="music-next"${list.length ? '' : ' disabled'}>下一首</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">音乐音量</div>
+        <div class="setting-control">
+          <input type="range" class="range" id="musicVolumeRange" min="0" max="100" step="1" value="${musVol}"${list.length ? '' : ' disabled'}>
+          <span class="setting-value" id="musicVolumeValue">${musVol}%</span>
+        </div>
+      </div>
+      ${list.length ? `<div class="music-list">${list.map((t, i) => `<button type="button" class="music-item${i === m.index ? ' active' : ''}" data-act="music-play" data-index="${i}">
+        <span class="music-item-title">${esc(t.title || `曲目 ${i + 1}`)}</span>
+        <span class="music-item-state">${i === m.index ? (m.playing ? '播放中' : '已选') : ''}</span>
+      </button>`).join('')}</div>` : ''}
+    </div>`;
+  };
+
   P.experimentalCard = function (app) {
     const s = app.state;
     const animOn = !(s.settings && s.settings.uiAnimations === false);
     const fwOn = Boolean(s.settings && s.settings.fireworkDanmaku);
     const liteOn = Boolean(s.settings && s.settings.liteMode);
     const betaOn = Boolean(s.settings && s.settings.betaMode);
+    const vinylSize = Number.isFinite(Number(s.settings && s.settings.vinylSize)) ? Math.max(40, Math.min(160, Math.round(Number(s.settings.vinylSize)))) : 68;
     // 节日彩蛋：文案与贴图来自 festivals.js 注册表（如 4 月 1 日 → 标题「惊喜！」/ 卡片贴图）
     const festival = (() => { try { return (window.SpruceFestivals && window.SpruceFestivals.getActive()) || null; } catch { return null; } })();
     const expTitle = (festival && festival.experimentalTitle) || '实验性';
@@ -1137,6 +1188,13 @@
           <button type="button" class="toggle ${fwOn ? 'on' : ''}" data-act="toggle-firework" aria-label="烟花弹幕"></button>
         </div>
       </div>
+      <div class="setting-row">
+        <div class="setting-label">唱片大小</div>
+        <div class="setting-control">
+          <input type="range" class="range" id="vinylSizeRange" min="40" max="160" step="2" value="${vinylSize}">
+          <span class="setting-value" id="vinylSizeValue">${vinylSize}px</span>
+        </div>
+      </div>
     </div>`;
   };
 
@@ -1152,6 +1210,7 @@
       </div>
       <div class="settings">
         ${P.themeCard(app)}
+        ${P.musicBoxCard(app)}
         ${P.experimentalCard(app)}
       </div>
     </section>`;
@@ -1450,7 +1509,7 @@
         </div>
 
         <div class="settings-card">
-          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.0.1'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.0.2'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
           <div class="setting-row">
             <div class="setting-label">自动检查更新</div>
             <div class="setting-control" style="justify-content:flex-end">

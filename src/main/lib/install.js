@@ -10,6 +10,7 @@ const Cancel = require('./cancel');
 const M = require('./mojang');
 const J = require('./java');
 const Prefs = require('./gameprefs');
+const Legacy = require('./legacy');
 const { getConfig } = require('./store');
 
 const MC_RESOURCES = 'https://resources.download.minecraft.net';
@@ -627,7 +628,7 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     await installVersion(gameVersion, { onProgress });
   }
   const vanilla = M.readVersionJson(gameVersion);
-  let requiredJava = vanilla && vanilla.javaVersion ? vanilla.javaVersion.majorVersion : 8;
+  let requiredJava = Legacy.effectiveJavaMajor(gameVersion, vanilla, 8);
   if (loader === 'cleanroom') requiredJava = CLEANROOM_JAVA;
   let java = javaPath ? await J.execVersion(javaPath) : null;
   if (java && loader === 'cleanroom' && Number(java.major) < 21) java = null;

@@ -544,6 +544,52 @@ group('主题配置清洗 Theme.normalizeTheme', () => {
     assert.deepEqual(th.window, { corners: 'square', radius: 12 });
     assert.equal(th.keepUserBackground, false);
   });
+  test('主题音效 sounds 归一化：槽位白名单、路径安全、曲目与音量夹紧', () => {
+    const th = Theme.normalizeTheme({
+      sounds: {
+        click: 'sounds/click.mp3',
+        hover: '../escape.wav',
+        toggle: 'sounds/toggle.ogg',
+        navigate: 'sounds/tab.txt',
+        notify: '/abs/notify.mp3',
+        success: 'sounds/success.m4a',
+        error: 'c:/x/error.mp3',
+        launch: 'sounds/launch.flac',
+        launched: 'sounds/launched.wav',
+        welcome: 'sounds/welcome.aac',
+        hacked: 'sounds/hack.mp3',
+        volume: 9,
+        musicVolume: -3,
+        music: [
+          { title: ' 开场 <主题> ', src: 'music/one.mp3' },
+          'music/two.ogg',
+          { title: '坏路径', src: '../up.mp3' },
+          { title: '不存在扩展名', src: 'music/no.txt' },
+        ],
+      },
+    });
+    assert.equal(th.sounds.click, 'sounds/click.mp3');
+    assert.equal(th.sounds.toggle, 'sounds/toggle.ogg');
+    assert.equal(th.sounds.success, 'sounds/success.m4a');
+    assert.equal(th.sounds.launch, 'sounds/launch.flac');
+    assert.equal(th.sounds.launched, 'sounds/launched.wav');
+    assert.equal(th.sounds.welcome, 'sounds/welcome.aac');
+    assert.equal(th.sounds.hover, undefined);
+    assert.equal(th.sounds.navigate, undefined);
+    assert.equal(th.sounds.notify, undefined);
+    assert.equal(th.sounds.error, undefined);
+    assert.equal(th.sounds.hacked, undefined);
+    assert.equal(th.sounds.volume, 1);
+    assert.equal(th.sounds.musicVolume, 0);
+    assert.deepEqual(th.sounds.music, [
+      { title: '开场 主题', src: 'music/one.mp3' },
+      { title: 'two', src: 'music/two.ogg' },
+    ]);
+    // 未声明 sounds 时默认空曲目列表
+    assert.deepEqual(Theme.normalizeTheme({}).sounds, { music: [] });
+    assert.deepEqual(Theme.SOUND_SLOTS, ['click', 'hover', 'toggle', 'navigate', 'notify', 'success', 'error', 'launch', 'launched', 'welcome']);
+    assert.deepEqual(Theme.AUDIO_EXT, ['.mp3', '.ogg', '.wav', '.m4a', '.flac', '.aac']);
+  });
   test('欢迎语清除标签并限制默认文本', () => {
     const th = Theme.normalizeTheme({ welcome: { title: ' 你好<> ', text: ' 欢迎使用 ' } });
     assert.deepEqual(th.welcome, { title: '你好', text: '欢迎使用' });
@@ -984,8 +1030,9 @@ group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
 // ---------------- 启动前 Java 版本匹配 ----------------
 group('启动前 Java 版本匹配（选错 Java 时触发提示）', () => {
   const L = require(path.join(ROOT, 'src', 'main', 'lib', 'launch'));
-  test('要求 Java 8 时必须精确为 8', () => {
+  test('要求 Java 8 时接受 Java 8 或 Java 7，更高版本仍不匹配', () => {
     assert.equal(L.javaSatisfies(8, 8), true);
+    assert.equal(L.javaSatisfies(7, 8), true);
     assert.equal(L.javaSatisfies(17, 8), false);
     assert.equal(L.javaSatisfies(21, 8), false);
   });
@@ -1003,8 +1050,10 @@ group('启动前 Java 版本匹配（选错 Java 时触发提示）', () => {
     assert.equal(J.chooseJava(list, 17).path, 'b');
     assert.equal(J.chooseJava(list, 21).path, 'c');
     assert.equal(J.chooseJava(list, 22).path, 'a'); // 无 22 → 向上取 25
-    assert.equal(J.chooseJava(list, 8).path, 'd'); // Java 8 必须精确为 8
-    assert.equal(J.chooseJava([{ major: 17 }], 8), null); // 没有 Java 8 时不能用高版本替代
+    assert.equal(J.chooseJava(list, 8).path, 'd'); // Java 8 优先
+    assert.equal(J.chooseJava([{ major: 8, path: 'd' }, { major: 7, path: 'g' }], 8).path, 'd'); // 8 与 7 共存时优先 Java 8
+    assert.equal(J.chooseJava([{ major: 7, path: 'g' }], 8).path, 'g'); // 没有 Java 8 时接受 Java 7（不强制只用 Java 8）
+    assert.equal(J.chooseJava([{ major: 17 }], 8), null); // 不能用更高版本替代
     assert.equal(J.chooseJava([], 17), null);
   });
 });
@@ -1126,6 +1175,133 @@ group('Beta模式：1.7 之前版本识别与旧版资源展开', () => {
     assert.ok(!fs.existsSync(path.join(root, 'escape.txt')));
     // 已展开过的不重复计数
     assert.equal(Legacy.materializeTree(objects, index, virtualDir), 0);
+  });
+  test('effectiveJavaMajor 对 1.7 之前版本一律按 Java 8 处理（忽略误写的 javaVersion 17）', () => {
+    assert.equal(Legacy.effectiveJavaMajor('b1.7.3', { javaVersion: { majorVersion: 17 } }, 8), 8);
+    assert.equal(Legacy.effectiveJavaMajor('Infdev 20100313', { type: 'old_alpha', javaVersion: { majorVersion: 17 } }, 8), 8);
+    assert.equal(Legacy.effectiveJavaMajor('1.20.1', { javaVersion: { majorVersion: 17 } }, 8), 17);
+    assert.equal(Legacy.effectiveJavaMajor('b1.7.3', {}, 8), 8);
+    assert.equal(Legacy.effectiveJavaMajor('b1.7.3', {}, null), null);
+  });
+});
+
+group('主题包音效与音乐盒（Sfx 渲染层配置）', () => {
+  require(path.join(ROOT, 'src', 'renderer', 'js', 'sound.js'));
+  const Sfx = globalThis.Sfx;
+  test('Sfx.configure 解析槽位与曲目、切换主题重置，且默认配置含音效字段', () => {
+    assert.ok(Sfx && typeof Sfx.play === 'function');
+    Sfx.configure({
+      folder: 'demo', assetVersion: '1',
+      sounds: {
+        click: 'sounds/click.mp3', volume: 0.5, musicVolume: 1,
+        music: [{ title: '一', src: 'music/a.mp3' }, { title: '二', src: 'music/b.mp3' }],
+      },
+    }, { sfxEnabled: true, sfxVolume: 80, musicVolume: 50 });
+    assert.equal(Sfx.hasSlot('click'), true);
+    assert.equal(Sfx.hasSlot('error'), false);
+    assert.equal(Sfx.play('click'), false); // 无 Audio 环境安全返回 false
+    const m = Sfx.getMusic();
+    assert.equal(m.list.length, 2);
+    assert.equal(m.index, 0);
+    assert.equal(m.title, '一');
+    assert.equal(m.playing, false);
+    Sfx.nextTrack();
+    assert.equal(Sfx.getMusic().index, 1);
+    assert.equal(Sfx.getMusic().title, '二');
+    Sfx.prevTrack();
+    assert.equal(Sfx.getMusic().index, 0);
+    // 切换主题：曲目清空、回到第一首、旧槽位失效
+    Sfx.configure({ folder: 'other', assetVersion: '2' }, {});
+    assert.equal(Sfx.getMusic().list.length, 0);
+    assert.equal(Sfx.getMusic().index, 0);
+    assert.equal(Sfx.hasSlot('click'), false);
+    // 默认配置包含音效与音乐盒音量
+    assert.equal(Store.DEFAULT_CONFIG.sfxEnabled, true);
+    assert.equal(Store.DEFAULT_CONFIG.sfxVolume, 80);
+    assert.equal(Store.DEFAULT_CONFIG.musicVolume, 60);
+    assert.equal(Store.DEFAULT_CONFIG.vinylSize, 68);
+  });
+
+  test('Sfx 支持导入的本机音乐（与主题曲目合并、无主题也可播放）', () => {
+    Sfx.configure({
+      folder: 'imp', assetVersion: '1',
+      sounds: { music: [{ title: '主题曲', src: 'music/t.mp3' }] },
+    }, { importedMusic: [{ title: '本地一', file: 'm-1.mp3' }] });
+    let m = Sfx.getMusic();
+    assert.equal(m.list.length, 2);
+    assert.equal(m.list[0].title, '主题曲');
+    assert.equal(m.list[1].title, '本地一');
+    assert.equal(m.list[1].local, true);
+    assert.ok(m.list[1].src.startsWith('spruce-asset://music/'));
+    Sfx.playTrack(1);
+    assert.equal(Sfx.getMusic().index, 1);
+    // 无主题时导入音乐仍可用
+    Sfx.configure(null, { importedMusic: [{ title: '本地一', file: 'm-1.mp3' }, { title: '本地二', file: 'm-2.mp3' }] });
+    m = Sfx.getMusic();
+    assert.equal(m.list.length, 2);
+    assert.equal(m.list[0].local, true);
+    // 音量变化不丢导入列表
+    Sfx.applySettings({ musicVolume: 30 });
+    assert.equal(Sfx.getMusic().list.length, 2);
+    // 清理
+    Sfx.configure(null, { importedMusic: [] });
+    assert.equal(Sfx.getMusic().list.length, 0);
+  });
+
+  test('Sfx.stopMusicFade 在 0.2s 内把音乐音量缓慢淡出到 0 并停止', () => {
+    const audios = [];
+    class FakeAudio {
+      constructor(src) { this.src = src; this.volume = 1; this.paused = false; audios.push(this); }
+      addEventListener() {}
+      play() { return Promise.resolve(); }
+      pause() { this.paused = true; }
+      removeAttribute() {}
+      load() {}
+    }
+    const prevAudio = globalThis.Audio;
+    const prevSetInterval = globalThis.setInterval;
+    const prevClearInterval = globalThis.clearInterval;
+    const prevPerf = globalThis.performance;
+    let tick = null;
+    let now = 0;
+    globalThis.Audio = FakeAudio;
+    globalThis.setInterval = (fn) => { tick = fn; return 1; };
+    globalThis.clearInterval = () => { tick = null; };
+    try { Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, configurable: true }); } catch { /* ignore */ }
+    try {
+      Sfx.configure({
+        folder: 'fade', assetVersion: '1',
+        sounds: { musicVolume: 1, music: [{ title: 'a', src: 'music/a.mp3' }] },
+      }, { musicVolume: 100 });
+      // 未播放时调用：安全立即结束并回调
+      let idleDone = 0;
+      Sfx.stopMusicFade(200, () => { idleDone += 1; });
+      assert.equal(idleDone, 1);
+      // 开始播放：音量满值
+      Sfx.playTrack(0);
+      assert.equal(Sfx.getMusic().playing, true);
+      const audio = audios[audios.length - 1];
+      assert.ok(audio && audio.volume === 1);
+      let done = 0;
+      Sfx.stopMusicFade(200, () => { done += 1; });
+      assert.ok(typeof tick === 'function', '应启动淡出计时器');
+      now = 100; tick();
+      assert.ok(audio.volume > 0 && audio.volume < 0.6, `100ms 时音量应已明显减小，实际 ${audio.volume}`);
+      assert.equal(Sfx.getMusic().playing, true);
+      assert.equal(done, 0);
+      now = 200; tick();
+      assert.equal(audio.volume, 0);
+      assert.equal(audio.paused, true);
+      assert.equal(Sfx.getMusic().playing, false);
+      assert.equal(done, 1);
+      assert.equal(tick, null);
+    } finally {
+      globalThis.Audio = prevAudio;
+      globalThis.setInterval = prevSetInterval;
+      globalThis.clearInterval = prevClearInterval;
+      try { Object.defineProperty(globalThis, 'performance', { value: prevPerf, configurable: true }); } catch { /* ignore */ }
+      Sfx.configure({ folder: 'reset-fade', assetVersion: '2' }, {});
+    }
   });
 });
 
