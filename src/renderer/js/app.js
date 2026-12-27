@@ -3148,13 +3148,45 @@
 
   // ---------------- 主题系统 ----------------
 
+  // Beta模式：标题在 Beta / Infdev / Indev / Alpha 之间随机切换（怀旧彩蛋）
+  const BETA_TITLES = ['云杉启动器 Beta！', '云杉启动器 Infdev！', '云杉启动器 Indev！', '云杉启动器 Alpha！'];
+  let betaTitleTimer = 0;
+  let betaTitleLast = -1;
+  function nextBetaTitle() {
+    let i = Math.floor(Math.random() * BETA_TITLES.length);
+    if (i === betaTitleLast) i = (i + 1) % BETA_TITLES.length;
+    betaTitleLast = i;
+    return BETA_TITLES[i];
+  }
+  function applyTitleText(t) {
+    const nameEl = document.getElementById('brandName');
+    if (nameEl) nameEl.textContent = t;
+    document.title = t;
+  }
+  function stopBetaTitle() {
+    if (betaTitleTimer) { clearInterval(betaTitleTimer); betaTitleTimer = 0; }
+    betaTitleLast = -1;
+  }
+
   // 标题栏名称与图标：用户自定义优先，其次主题 images.logo，最后默认图标
   App.applyBrand = function applyBrand(cfg) {
     const st = cfg || State.settings || {};
     const customTitle = String(st.brandTitle || '').trim();
     const nameEl = document.getElementById('brandName');
-    if (nameEl) nameEl.textContent = customTitle || '云杉启动器';
     const iconEl = document.getElementById('brandIcon');
+    if (st.betaMode) {
+      applyTitleText(nextBetaTitle());
+      if (!betaTitleTimer) {
+        betaTitleTimer = setInterval(() => {
+          const cur = (State.settings || {}).betaMode;
+          if (!cur) { stopBetaTitle(); return; }
+          applyTitleText(nextBetaTitle());
+        }, 5000);
+      }
+    } else {
+      stopBetaTitle();
+      if (nameEl) nameEl.textContent = customTitle || '云杉启动器';
+    }
     if (iconEl) {
       let src = State.darkTone ? 'assets/icon-dark.png' : 'assets/icon.png';
       if (typeof st.brandIcon === 'string' && /^spruce-asset:\/\/cache\/brand\/brand-icon\.[a-z0-9]+(\?v=\d+)?$/i.test(st.brandIcon)) {
@@ -3171,8 +3203,8 @@
       }
       if (iconEl.getAttribute('src') !== src) iconEl.src = src;
     }
-    if (!window.__defaultDocTitle) window.__defaultDocTitle = document.title || '云杉启动器';
-    document.title = customTitle || window.__defaultDocTitle;
+    if (!window.__defaultDocTitle) window.__defaultDocTitle = '云杉启动器';
+    if (!st.betaMode) document.title = customTitle || window.__defaultDocTitle;
   };
 
   App.applyTheme = function applyTheme(theme) {
@@ -4562,6 +4594,7 @@
         const next = !(State.settings && State.settings.betaMode);
         try {
           State.settings = await api.settings.set({ betaMode: next });
+          App.applyBrand(State.settings);
           if (State.page === 'more') renderPage();
         } catch (err) {
           showError(err, '保存设置失败');
