@@ -1078,6 +1078,27 @@ group('Beta模式：1.7 之前版本识别与旧版资源展开', () => {
     assert.equal(Legacy.inferLegacyIndexId('我的旧版', { releaseTime: '2013-09-19T00:00:00+00:00' }), 'legacy');
     assert.equal(Legacy.inferLegacyIndexId('我的远古版', {}), 'pre-1.6');
   });
+  test('节日彩蛋注册表（festivals.js）：4 月 1 日标题与实验性卡片文案，可扩展贴图', () => {
+    require(path.join(ROOT, 'src', 'renderer', 'js', 'festivals.js'));
+    const F = globalThis.SpruceFestivals;
+    assert.ok(F && Array.isArray(F.list) && F.list.length >= 1);
+    const apr = F.getActive(new Date(2027, 3, 1));
+    assert.ok(apr && apr.id === 'april-fools');
+    assert.equal(apr.brandTitle, '器动启衫云');
+    assert.equal(apr.experimentalTitle, '惊喜！');
+    assert.equal(F.getActive(new Date(2027, 3, 2)), null);
+    assert.equal(F.getActive(new Date(2027, 2, 31)), null);
+    // 贴图钩子：images.titlebarIcon / images.experimentalCard 可为未来节日提供
+    assert.equal(typeof F.getImages, 'function');
+  });
+  test('Beta模式 标题：每次打开随机一个且不加空格', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'app.js'), 'utf8');
+    for (const t of ['云杉启动器Beta！', '云杉启动器Infdev！', '云杉启动器Indev！', '云杉启动器Alpha！']) {
+      assert.ok(src.includes(`'${t}'`), `缺少标题 ${t}`);
+    }
+    assert.ok(!/云杉启动器 (?:Beta|Infdev|Indev|Alpha)！/.test(src), '标题中不应含空格');
+    assert.ok(!/setInterval\s*\(\s*\(\)\s*=>\s*\{[\s\S]{0,200}betaTitlePick/.test(src), '标题不应定时轮换');
+  });
   test('materializeTree 把图标与声音从 objects 展开成旧版目录，且阻止路径穿越', () => {
     const root = fs.mkdtempSync(path.join(tmpRoot, 'beta-'));
     const objects = path.join(root, 'assets', 'objects');

@@ -1102,8 +1102,13 @@
     const fwOn = Boolean(s.settings && s.settings.fireworkDanmaku);
     const liteOn = Boolean(s.settings && s.settings.liteMode);
     const betaOn = Boolean(s.settings && s.settings.betaMode);
+    // 节日彩蛋：文案与贴图来自 festivals.js 注册表（如 4 月 1 日 → 标题「惊喜！」/ 卡片贴图）
+    const festival = (() => { try { return (window.SpruceFestivals && window.SpruceFestivals.getActive()) || null; } catch { return null; } })();
+    const expTitle = (festival && festival.experimentalTitle) || '实验性';
+    const expImg = (festival && festival.images && festival.images.experimentalCard) || '';
     return `<div class="settings-card">
-      <div class="settings-head"><span class="settings-title">实验性</span><span class="settings-sub">节省内存</span></div>
+      <div class="settings-head"><span class="settings-title">${expTitle}</span><span class="settings-sub">节省内存</span></div>
+      ${expImg ? `<div class="festival-deco"><img src="${attr(expImg)}" alt=""></div>` : ''}
       <div class="setting-row">
         <div class="setting-label">Beta模式</div>
         <div class="setting-control" style="justify-content:flex-end">
