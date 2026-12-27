@@ -245,7 +245,8 @@
     const title = $('#playTitle');
     const sub = $('#playSub');
     const sel = State.selectedVersionInfo;
-    const label = sel ? window.U.versionLabel(sel) : '';
+    // 底部版本胶囊与启动按钮副标题显示「版本号」（与版本列表一致：自定义别名 > 版本文件夹名），不再显示加载器名
+    const label = sel ? (App.versionMeta(sel.id).alias || sel.id) : '';
     const bedrockMode = Boolean(window.U.isWindows()) && State.settings && State.settings.defaultEdition === 'bedrock';
 
     $('#versionBtnText').textContent = bedrockMode ? '基岩版' : (sel ? label : '选择版本');
@@ -344,6 +345,54 @@
         wTabs.scrollLeft += e.deltaY;
       }, { passive: false });
     });
+    if (State.page === 'more') {
+      // 音乐盒：音效音量 / 音乐音量滑块（即时生效 + 防抖保存）
+      const sfxRange = $('#sfxVolumeRange');
+      if (sfxRange) {
+        const saveSfx = window.U.debounce(async (v) => {
+          try { State.settings = await api.settings.set({ sfxVolume: Number(v) }); } catch { /* ignore */ }
+        }, 300);
+        sfxRange.addEventListener('input', () => {
+          const v = Math.max(0, Math.min(100, Math.round(Number(sfxRange.value) || 0)));
+          const lbl = $('#sfxVolumeValue');
+          if (lbl) lbl.textContent = `${v}%`;
+          if (State.settings) State.settings.sfxVolume = v;
+          if (window.Sfx) {
+            window.Sfx.applySettings({ sfxVolume: v });
+            window.Sfx.play('click');
+          }
+          saveSfx(v);
+        });
+      }
+      const musRange = $('#musicVolumeRange');
+      if (musRange) {
+        const saveMus = window.U.debounce(async (v) => {
+          try { State.settings = await api.settings.set({ musicVolume: Number(v) }); } catch { /* ignore */ }
+        }, 300);
+        musRange.addEventListener('input', () => {
+          const v = Math.max(0, Math.min(100, Math.round(Number(musRange.value) || 0)));
+          const lbl = $('#musicVolumeValue');
+          if (lbl) lbl.textContent = `${v}%`;
+          if (State.settings) State.settings.musicVolume = v;
+          if (window.Sfx) window.Sfx.applySettings({ musicVolume: v });
+          saveMus(v);
+        });
+      }
+      // 实验性：唱片大小滑块（即时生效 + 防抖保存）
+      const vinRange = $('#vinylSizeRange');
+      if (vinRange) {
+        const saveVin = window.U.debounce(async (v) => {
+          try { State.settings = await api.settings.set({ vinylSize: Number(v) }); } catch { /* ignore */ }
+        }, 300);
+        vinRange.addEventListener('input', () => {
+          const px = App.applyVinylSize(vinRange.value);
+          const lbl = $('#vinylSizeValue');
+          if (lbl) lbl.textContent = `${px}px`;
+          if (State.settings) State.settings.vinylSize = px;
+          saveVin(px);
+        });
+      }
+    }
     if (State.page === 'multiplayer') {
       bindTerracottaInputs();
       if (State.terracotta.running) startTcPoll();
@@ -2636,12 +2685,14 @@
       const vm = App.versionMeta(id);
       const memoryMb = await resolveLaunchMemory(id, vm);
       const javaPath = vm.javaPath || State.settings.javaPath;
+      if (window.Sfx) window.Sfx.play('launch');
       await api.game.launch({
         versionId: id,
         memoryMb,
         javaPath,
       });
       State.runningId = id;
+      if (window.Sfx) window.Sfx.play('launched');
       // 主进程在启动成功时写入 hasLaunched 与 lastLaunched，这里同步本地状态
       State.settings.hasLaunched = true;
       const nextMeta = { ...(State.settings.versionMeta || {}) };
@@ -2689,6 +2740,7 @@
       const vm = App.versionMeta(id);
       const memoryMb = await resolveLaunchMemory(id, vm);
       const javaPath = vm.javaPath || State.settings.javaPath;
+      if (window.Sfx) window.Sfx.play('launch');
       await api.game.launch({
         versionId: id,
         memoryMb,
@@ -2696,6 +2748,7 @@
         server: { address: server.address, port: Number(server.port) || 25565 },
       });
       State.runningId = id;
+      if (window.Sfx) window.Sfx.play('launched');
       State.settings.hasLaunched = true;
       const nextMeta = { ...(State.settings.versionMeta || {}) };
       nextMeta[id] = { ...(nextMeta[id] || {}), lastLaunched: Date.now() };
@@ -2721,8 +2774,9 @@
       const text = (State.gameLogs[key] || '') + (ev.text || '');
       State.gameLogs[key] = text.length > 60000 ? text.slice(-60000) : text;
     } else if (ev.type === 'java-mismatch') {
+      const verId = String(ev.versionId || '');
       const need = Number(ev.required) || 8;
-      const needLabel = need > 8 ? `Java ${need} 及以上` : 'Java 8';
+      const needLabel = need > 8 ? `Java ${need} 及以上` : 'Java 8 或 Java 7';
       const chosen = ev.selected || {};
       const chosenLabel = chosen.major ? `Java ${chosen.major}` : '所选 Java';
       const fallback = ev.fallback;
@@ -2732,7 +2786,7 @@
       window.Components.toast({
         type: 'error',
         title: 'Java 版本不匹配',
-        text: `《${ev.versionId || ''}》需要 ${needLabel}，你选择的是 ${chosenLabel}。${next}`,
+        text: `版本${verId}需要 ${needLabel}，你选择的是 ${chosenLabel}。${next}`,
         duration: 10000,
       });
     } else if (ev.type === 'java-auto') {
@@ -3295,6 +3349,7 @@
       api.theme.setWindowShape({ corners: rounded ? 'rounded' : 'square', radius: rounded ? winRadius : 0, bgColor: shapeBg }).catch(() => {});
     } catch { /* ignore */ }
 
+    if (window.Sfx) window.Sfx.configure(State.theme || null, State.settings);
     App.applyBrand(State.settings);
     // 按当前主题是否接管背景重新计算页面背景
     if (State.settings) App.applyBackground(State.settings.bgColor, State.settings.bgOpacity, transparencyMode(State.settings), State.settings.bgImage);
@@ -3303,6 +3358,55 @@
   };
 
   // 界面动画：默认开启；关闭后停用全部过渡/动画（实验性，节省内存占用）
+  // 正在播放音乐时右上角滑入旋转唱片；停止播放后滑出（见 index.html #vinylDisc）
+  let vinylRaf = 0;
+  App.syncVinyl = function syncVinyl() {
+    const el = document.getElementById('vinylDisc');
+    if (!el) return;
+    const playing = Boolean(window.Sfx && window.Sfx.getMusic && window.Sfx.getMusic().playing);
+    const plate = el.querySelector('.vinyl-plate');
+    if (playing) {
+      if (vinylRaf) { cancelAnimationFrame(vinylRaf); vinylRaf = 0; }
+      el.classList.remove('stopping');
+      if (plate && plate.getAnimations) {
+        for (const a of plate.getAnimations()) { try { a.playbackRate = 1; } catch { /* ignore */ } }
+      }
+      el.classList.add('on');
+    } else {
+      if (vinylRaf) { cancelAnimationFrame(vinylRaf); vinylRaf = 0; }
+      el.classList.remove('on', 'stopping');
+    }
+  };
+
+  // 点击唱片：音乐音量在 0.2 秒内缓慢减小到 0 并停止，唱片同步减速停下后滑出
+  App.stopMusicByVinyl = function stopMusicByVinyl() {
+    const el = document.getElementById('vinylDisc');
+    if (!el || el.classList.contains('stopping')) return;
+    if (!window.Sfx || !window.Sfx.getMusic || !window.Sfx.getMusic().playing) return;
+    el.classList.add('stopping');
+    const plate = el.querySelector('.vinyl-plate');
+    if (plate && plate.getAnimations) {
+      const t0 = performance.now();
+      const step = (now) => {
+        const k = Math.min(1, (now - t0) / 200);
+        for (const a of plate.getAnimations()) {
+          try { a.playbackRate = Math.max(0, 1 - k); } catch { /* ignore */ }
+        }
+        vinylRaf = k < 1 ? requestAnimationFrame(step) : 0;
+      };
+      vinylRaf = requestAnimationFrame(step);
+    }
+    window.Sfx.stopMusicFade(200);
+  };
+
+  // 唱片大小（实验性）：px，40-160，默认 68
+  App.applyVinylSize = function applyVinylSize(size) {
+    const n = Number(size);
+    const px = Number.isFinite(n) ? Math.max(40, Math.min(160, Math.round(n))) : 68;
+    document.documentElement.style.setProperty('--vinyl-size', `${px}px`);
+    return px;
+  };
+
   App.applyAnimations = function applyAnimations() {
     const on = !(State.settings && State.settings.uiAnimations === false);
     document.documentElement.classList.toggle('no-anim', !on);
@@ -3331,6 +3435,7 @@
     const text = String(notice.text || '').trim();
     if (!title && !text) return false;
     window.Components.toast({ type: 'info', title, text });
+    if (window.Sfx) window.Sfx.play('welcome');
     return true;
   }
 
@@ -3496,6 +3601,7 @@
         renderPage();
       }
       App.applyBrand(State.settings);
+      if (window.Sfx) window.Sfx.applySettings(State.settings);
       if (patch.textColorMode !== undefined) App.applyTextColorMode();
       if (patch.downloadSource && patch.downloadSource !== prevSource) {
         const names = { official: 'Mojang 官方源', bmclapi: 'BMCLAPI 镜像（失败自动回退官方 / 阿里云 / 腾讯云）', smart: '智能多源（官方优先，失败自动切换 BMCLAPI / 阿里云 / 腾讯云）' };
@@ -4587,6 +4693,38 @@
         }
         break;
       }
+      case 'toggle-sfx': {
+        const next = !(State.settings && State.settings.sfxEnabled !== false);
+        try {
+          State.settings = await api.settings.set({ sfxEnabled: next });
+          if (window.Sfx) {
+            window.Sfx.applySettings(State.settings);
+            if (next) window.Sfx.play('toggle');
+          }
+          if (State.page === 'more') renderPage();
+        } catch (err) {
+          showError(err, '保存设置失败');
+        }
+        break;
+      }
+      case 'music-import': {
+        try {
+          const r = await api.music.import();
+          if (!r || r.canceled) break;
+          State.settings = await api.settings.get();
+          if (window.Sfx) window.Sfx.configure(State.theme || null, State.settings);
+          if (State.page === 'more') renderPage();
+          if (r.added > 0) window.Components.toast({ type: 'success', title: `已导入 ${r.added} 首音乐` });
+          else if (r.added === 0) window.Components.toast({ type: 'info', title: '没有可导入的音乐' });
+        } catch (err) {
+          showError(err, '导入音乐失败');
+        }
+        break;
+      }
+      case 'music-prev': if (window.Sfx) window.Sfx.prevTrack(); break;
+      case 'music-next': if (window.Sfx) window.Sfx.nextTrack(); break;
+      case 'music-toggle': if (window.Sfx) window.Sfx.toggleMusic(); break;
+      case 'music-play': if (window.Sfx) window.Sfx.playTrack(Number(el.dataset.index) || 0); break;
       case 'toggle-beta': {
         const next = !(State.settings && State.settings.betaMode);
         try {
@@ -4601,32 +4739,30 @@
           window.Components.toast({ type: 'success', title: 'Beta模式已关闭', text: '' });
           break;
         }
-        // 开启后自动从镜像源准备远古 Java 8（本机已有则直接就绪）
-        const toast = window.Components.progressToast('正在准备远古 Java 8', '检查本机 Java 8…');
+        // 开启后自动从镜像源准备远古 Java（优先 Java 8，其次 Java 7；本机已有则静默跳过，仅在真正下载时显示进度）
+        let toast = null;
+        const ensureToast = () => {
+          if (!toast) toast = window.Components.progressToast('正在从镜像下载远古 Java', '');
+          return toast;
+        };
         let off = null;
         if (api.beta && typeof api.beta.onJavaProgress === 'function') {
           off = api.beta.onJavaProgress((p) => {
             if (!p) return;
             if (p.phase === 'download') {
               const pct = p.total ? Math.round((p.received / p.total) * 100) : 0;
-              toast.update({ title: '正在从镜像下载远古 Java 8', text: `${p.source || '镜像源'} · ${pct}%`, percent: pct });
+              ensureToast().update({ title: '正在从镜像下载远古 Java 8', text: `${p.source || '镜像源'} · ${pct}%`, percent: pct });
             } else if (p.phase === 'extract') {
-              toast.update({ title: '正在解压远古 Java 8', text: '', percent: 100 });
+              ensureToast().update({ title: '正在解压远古 Java 8', text: '', percent: 100 });
             }
           });
         }
         try {
-          const res = await api.beta.prepareJava();
-          toast.close();
-          window.Components.toast({
-            type: 'success',
-            title: res && res.existing ? '远古 Java 8 已就绪' : '远古 Java 8 已从镜像下载完成',
-            text: res && res.existing ? '本机已安装 Java 8' : '',
-          });
+          await api.beta.prepareJava();
         } catch (err) {
-          toast.close();
           window.Components.toast({ type: 'error', title: '远古 Java 8 下载失败', text: String((err && err.message) || err).slice(0, 160) });
         } finally {
+          if (toast) { try { toast.close(); } catch { /* ignore */ } }
           if (off) { try { off(); } catch { /* ignore */ } }
         }
         break;
@@ -5359,6 +5495,9 @@
       InstallUI.open();
     });
 
+    const vinylBtn = $('#vinylDisc');
+    if (vinylBtn) vinylBtn.addEventListener('click', () => App.stopMusicByVinyl());
+
     $('#playBtn').addEventListener('click', () => {
       if (window.U.isWindows() && State.settings && State.settings.defaultEdition === 'bedrock') {
         App.launchBedrock();
@@ -5375,6 +5514,15 @@
       if (e.key === 'F5') { e.preventDefault(); App.loadVersions(true); }
     });
 
+    if (window.Sfx) {
+      window.Sfx.install();
+      window.Sfx.applySettings(State.settings);
+      window.Sfx.onChange(() => {
+        App.syncVinyl();
+        if (State.page === 'more' && $('#pageStack')) renderPage();
+      });
+      App.syncVinyl();
+    }
     api.versions.onProgress((p) => App.onInstallProgress(p));
     api.selfUpdate.onState((st) => handleSelfUpdateState(st));
     api.selfUpdate.state().then((st) => { State.selfUpdate = st; }).catch(() => {});
@@ -5427,6 +5575,21 @@
     });
 
     window.addEventListener('resize', window.U.debounce(() => App.renderShell(), 150));
+
+    // 防止整页容器被程序化滚动（scrollIntoView / 聚焦等）：.app-frame 与 body 一旦被滚动，
+    // 整个界面会向上偏移并在底部露出空白，导致标题栏与顶部内容移出可视区域。
+    const lockFrameScroll = () => {
+      const f = document.getElementById('appFrame');
+      if (f && (f.scrollTop || f.scrollLeft)) { f.scrollTop = 0; f.scrollLeft = 0; }
+      const b = document.body;
+      if (b && (b.scrollTop || b.scrollLeft)) { b.scrollTop = 0; b.scrollLeft = 0; }
+      const h = document.documentElement;
+      if (h && (h.scrollTop || h.scrollLeft)) { h.scrollTop = 0; h.scrollLeft = 0; }
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+    };
+    document.addEventListener('scroll', lockFrameScroll, true);
+    window.addEventListener('resize', lockFrameScroll);
+    lockFrameScroll();
   }
 
   // ---------------- Init ----------------
@@ -5470,11 +5633,12 @@
     const platformName = (State.info && State.info.platform) || 'unknown';
     document.documentElement.classList.add(`platform-${platformName}`);
     if (settings.status === 'fulfilled') State.settings = settings.value;
-    else State.settings = { gameDir: '', memoryMb: 2048, memoryAuto: true, javaPath: '', downloadSource: 'official', installDependencies: true, cornerRadius: 6, bgColor: '#ced0b8', bgOpacity: 58, acrylicEnabled: false, transparencyMode: 'default', bgImage: '', bgImageName: '', defaultEdition: 'java', versionIsolation: true, onboarded: false, hasLaunched: false, toastDuration: 2000, versionLayout: 'list', worldTabStyle: 'static', themeNoticeMode: 'always', favoriteVersions: [], versionMeta: {}, versionFolders: [], versionSidebarWidth: 0, titlebarHeight: 0, servers: [] };
+    else State.settings = { gameDir: '', memoryMb: 2048, memoryAuto: true, javaPath: '', downloadSource: 'official', installDependencies: true, cornerRadius: 6, bgColor: '#ced0b8', bgOpacity: 58, acrylicEnabled: false, transparencyMode: 'default', bgImage: '', bgImageName: '', defaultEdition: 'java', versionIsolation: true, onboarded: false, hasLaunched: false, toastDuration: 2000, versionLayout: 'list', worldTabStyle: 'static', themeNoticeMode: 'always', favoriteVersions: [], versionMeta: {}, versionFolders: [], versionSidebarWidth: 0, titlebarHeight: 0, servers: [], vinylSize: 68 };
     // 必须在应用背景前写入账号：极光流体等壁纸依赖正版登录状态解锁
     if (accounts.status === 'fulfilled') State.accounts = accounts.value;
     App.applyCornerRadius(State.settings.cornerRadius);
     App.applyAnimations();
+    App.applyVinylSize(State.settings.vinylSize);
     document.documentElement.classList.toggle('lite-mode', Boolean(State.settings.liteMode));
     App.applyBackground(State.settings.bgColor, State.settings.bgOpacity, transparencyMode(State.settings), State.settings.bgImage);
     if (themeState.status === 'fulfilled' && themeState.value) {

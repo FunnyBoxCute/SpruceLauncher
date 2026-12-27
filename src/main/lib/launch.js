@@ -34,11 +34,13 @@ function replaceAll(str, vars) {
   return String(str).replace(/\$\{([^}]+)\}/g, (m, key) => (vars[key] !== undefined ? String(vars[key]) : ''));
 }
 
-// 选择的 Java 是否满足版本要求：Java 8 及更老必须精确匹配；较新版本允许 >= 要求的更高版本
+// 选择的 Java 是否满足版本要求：
+// - 远古 / 老版本（要求 8 及以下）：Java 8 与 Java 7 都可用（不强制只用 Java 8）；不能用更高版本替代
+// - 较新版本：允许 >= 要求的更高版本
 function javaSatisfies(javaMajor, requiredMajor) {
   const major = Number(javaMajor) || 0;
   const req = Number(requiredMajor) || 8;
-  if (req <= 8) return major === 8;
+  if (req <= 8) return major === 8 || major === 7;
   return major >= req;
 }
 
@@ -104,7 +106,7 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
   // Beta模式：对 1.7 之前版本（Beta / Alpha / Infdev / Classic / 1.0–1.6.x）启用旧版兼容
   const legacy = Legacy.isLegacyVersion(versionId, merged);
   const legacyCompat = legacy && Boolean(cfg.betaMode);
-  const javaMajor = merged.javaVersion && merged.javaVersion.majorVersion ? Number(merged.javaVersion.majorVersion) : 8;
+  const javaMajor = Legacy.effectiveJavaMajor(versionId, merged, 8);
   let javaInfo = null;
   let javaMismatch = null;
   if (options.javaPath) {

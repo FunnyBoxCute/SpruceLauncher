@@ -196,14 +196,22 @@ async function detect(force = false) {
   return results;
 }
 
-// 纯函数：从已检测的 Java 列表中按版本要求挑选（精确匹配优先；Java 8 必须有 8，较新版本允许取最小的 >= 要求版本）
+// 纯函数：从已检测的 Java 列表中按版本要求挑选
+// - 远古 / 老版本（要求 8 及以下）：优先精确匹配；Java 8 优先，其次接受 Java 7（Beta模式 兼容远古版本，不强制只用 Java 8）
+// - 较新版本：精确匹配优先，否则取满足要求的最低更高版本
 function chooseJava(list, requiredMajor) {
   if (!Array.isArray(list) || !list.length) return null;
-  const exact = list.find((j) => j.major === requiredMajor);
-  if (exact) return exact;
   const req = requiredMajor || 8;
-  // 旧版本（Java 8）对高版本 JDK 兼容性很差，必须使用 Java 8
-  if (req <= 8) return null;
+  if (req <= 8) {
+    const order = req === 7 ? [7, 8] : [8, 7];
+    for (const m of order) {
+      const hit = list.find((j) => j.major === m);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const exact = list.find((j) => j.major === req);
+  if (exact) return exact;
   const higher = list.filter((j) => j.major >= req).sort((a, b) => a.major - b.major)[0];
   return higher || null;
 }
@@ -317,7 +325,7 @@ async function downloadJava(major, { onProgress, preferMirror = false } = {}) {
   throw new Error('JRE 解压完成但未找到 java 可执行文件');
 }
 
-// Beta模式：确保本机有 Java 8（远古版本通用）；没有则从镜像源自动下载
+// Beta模式：确保本机有远古 Java（优先 Java 8，其次 Java 7）；都没有则从镜像源自动下载 Java 8
 async function ensureLegacyJava({ onProgress } = {}) {
   const existing = await pick(8);
   if (existing) return { ready: true, existing: true, java: existing };
