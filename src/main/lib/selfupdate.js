@@ -4,16 +4,18 @@
  * 启动器自身自动更新（基于 GitHub Releases，无需 electron-updater 原生依赖）。
  *
  * 工作流：
- *   1. 你在 GitHub 网页仓库的 Releases 页面点「Draft a new release」，填写 tag（如 1.0.2），
+ *   1. 你在 GitHub 网页仓库的 Releases 页面点「Draft a new release」，填写 tag（如 1.0.3），
  *      上传 Windows 安装包（云杉启动器-BETA1.8-安装程序.exe）或 macOS 发布包（*-macos-arm64.tar.gz），
  *      可同时上传 SHA256SUMS.txt 供自动校验完整性。正式发布与 Pre-release 均可识别。
  *   2. 启动器启动后按设置自动检查（也可在「设置 → 关于」手动点「检查更新」），
  *      拉取 https://api.github.com/repos/<owner>/<repo>/releases?per_page=10，
- *      与 package.json 的 version（如 1.0.2）比较，有新版本时弹窗提示。
+ *      与 package.json 的 version（如 1.0.3）比较，有新版本时弹窗提示。
  *   3. 用户点击「下载并安装」后下载对应平台的安装包并校验 SHA-256（若提供）：
  *      - Windows 安装版（目录含 installed.flag）：提权静默运行 Inno 安装包并重启启动器，数据保留在 %APPDATA%\.spruce；
  *      - Windows 便携版：打开安装程序界面引导覆盖安装（不强制写入 Program Files）；
  *      - macOS：解压 tar.gz，后台脚本等待主进程退出后替换 .app、去除隔离属性并重新打开。
+ *   4. 下载更新包与校验文件默认优先走内置 GitHub 加速镜像（DEFAULT_MIRRORS，按顺序尝试），
+ *      全部失败后回退官方 GitHub 直连；设置项 updateProxy 非空时则以自定义加速前缀优先。
  */
 
 const fs = require('fs');
@@ -27,6 +29,14 @@ const S = require('./store');
 
 const DEFAULT_REPO = 'FunnyBoxCute/SpruceLauncher';
 const API_TIMEOUT = 16000;
+// 默认 GitHub 加速镜像（下载更新包 / 校验文件时按顺序尝试，全部失败后回退官方直连）
+const DEFAULT_MIRRORS = [
+  'https://hk.gh-proxy.com/',
+  'https://cdn.gh-proxy.com/',
+  'https://edgeone.gh-proxy.com/',
+  'https://gh-proxy.com/',
+  'https://ghfast.top/',
+];
 
 let pushToRenderer = null;
 const state = {
@@ -71,11 +81,33 @@ function currentVersion() {
   return state.current || '0.0.0';
 }
 
+function normalizePrefix(p) {
+  const s = String(p || '').trim();
+  if (!s || !/^https?:\/\//i.test(s)) return '';
+  return s.endsWith('/') ? s : `${s}/`;
+}
+
+/** 用户自定义的更新加速前缀（设置项 updateProxy）；为空时使用内置 DEFAULT_MIRRORS */
 function getProxyPrefix() {
   const cfg = S.getConfig();
-  const p = String(cfg.updateProxy || '').trim();
-  if (!p || !/^https?:\/\//i.test(p)) return '';
-  return p.endsWith('/') ? p : `${p}/`;
+  return normalizePrefix(cfg.updateProxy);
+}
+
+/** 更新包 / 校验文件的候选地址：自定义前缀或内置镜像优先，官方直连兜底 */
+function updateCandidates(url) {
+  const src = String(url || '');
+  if (!src) return [];
+  if (!/^https:\/\/(?:github\.com|objects\.githubusercontent\.com)\//i.test(src)) return [src];
+  const out = [];
+  const push = (u) => { if (u && !out.includes(u)) out.push(u); };
+  const custom = getProxyPrefix();
+  if (custom) {
+    push(`${custom}${src}`);
+  } else {
+    for (const prefix of DEFAULT_MIRRORS) push(`${prefix}${src}`);
+  }
+  push(src); // 官方直连兜底
+  return out;
 }
 
 /** 提取版本数字段用于比较：BETA1.7 -> [1,7]，BETA1.10 -> [1,10]，v1.7.0 -> [1,7,0] */
@@ -192,6 +224,15 @@ async function fetchText(url, timeout = 15000) {
   }
 }
 
+/** 依次尝试镜像与直连读取文本（用于 SHA256SUMS.txt 等校验文件） */
+async function fetchTextMirror(url, timeout = 12000) {
+  for (const candidate of updateCandidates(url)) {
+    const txt = await fetchText(candidate, timeout);
+    if (txt) return txt;
+  }
+  return '';
+}
+
 function snapshot() {
   return JSON.parse(JSON.stringify({
     ...state,
@@ -285,7 +326,7 @@ async function download() {
     // 1) 读取期望 SHA-256（优先 .sha256 / SHA256SUMS.txt，其次 Release 正文）
     let expectedSha = state.asset.sha256 || '';
     if (state.asset.sha256Url) {
-      const txt = await fetchText(proxyUrl(state.asset.sha256Url));
+      const txt = await fetchTextMirror(state.asset.sha256Url);
       expectedSha = parseSha256Text(txt, state.asset.name);
     }
     if (!expectedSha && state.latest && state.latest.notes) {
@@ -293,25 +334,45 @@ async function download() {
       if (m) expectedSha = m[0].toLowerCase();
     }
 
-    // 2) 下载到缓存目录
+    // 2) 下载到缓存目录：默认镜像优先，逐个回退，最后官方直连
     const dir = path.join(P.cacheDir(), 'selfupdate');
     fs.mkdirSync(dir, { recursive: true });
     const safeName = path.basename(state.asset.name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
     const dest = path.join(dir, safeName);
     const H = require('./http');
-    await H.download(proxyUrl(state.asset.url), dest, {
-      sha256: expectedSha || undefined,
-      size: state.asset.size || undefined,
-      retries: 2,
-      timeout: 90000,
-      source: 'official', // 不套用 MC 下载源的改写逻辑，直接 GitHub / 配置的 updateProxy
-      onProgress: ({ received, total }) => {
-        state.received = Number(received) || 0;
-        state.total = Number(total) || state.asset.size || 0;
-        state.percent = state.total ? Math.min(99.5, (state.received / state.total) * 100) : 0;
+    const candidates = updateCandidates(state.asset.url);
+    let lastErr = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const target = candidates[i];
+      state.percent = 0;
+      state.received = 0;
+      state.total = Number(state.asset.size) || 0;
+      emit();
+      try {
+        await H.download(target, dest, {
+          sha256: expectedSha || undefined,
+          size: state.asset.size || undefined,
+          retries: i === candidates.length - 1 ? 2 : 1,
+          timeout: 30000,
+          source: 'official', // 不套用 MC 下载源改写逻辑，使用更新候选（镜像 / 自定义前缀 / 官方直连）
+          onProgress: ({ received, total }) => {
+            state.received = Number(received) || 0;
+            state.total = Number(total) || state.asset.size || 0;
+            state.percent = state.total ? Math.min(99.5, (state.received / state.total) * 100) : 0;
+            emit();
+          },
+        });
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        state.percent = 0;
+        state.received = 0;
         emit();
-      },
-    });
+        await fsp.rm(dest, { force: true }).catch(() => {});
+      }
+    }
+    if (lastErr) throw lastErr;
     state.filePath = dest;
     state.percent = 100;
     state.received = state.total || (await fsp.stat(dest)).size;
@@ -441,6 +502,8 @@ function init({ send } = {}) {
 
 module.exports = {
   DEFAULT_REPO,
+  DEFAULT_MIRRORS,
+  updateCandidates,
   compareVersions,
   versionSegments,
   pickRelease,
