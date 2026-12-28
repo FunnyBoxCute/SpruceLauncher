@@ -791,6 +791,95 @@
     </section>`;
   };
 
+  // ---------------- 种子地图 ----------------
+
+  P.seedmap = function (app) {
+    const prefs = (window.SeedMap && window.SeedMap.getPrefs)
+      ? window.SeedMap.getPrefs()
+      : { seed: '云杉', version: 'java:1.21.4', size: 128, chunks: 20, mode: '2d' };
+    const versionKey = prefs.version || 'java:1.21.4';
+    const versionLabel = (window.SeedMap && window.SeedMap.resolveVersion)
+      ? window.SeedMap.resolveVersion(versionKey).label
+      : 'Java 1.21.4';
+    const versionOpts = ['<option value="bedrock:latest">基岩版（最新）</option>'];
+    if (versionKey !== 'bedrock:latest') {
+      versionOpts.push(`<option value="${attr(versionKey)}" selected>${attr(versionLabel)}</option>`);
+    }
+    const sizes = [96, 128, 160];
+    const chunks = Number(prefs.chunks) || 20;
+    const allow3d = Boolean(app && app.state && app.state.settings && app.state.settings.seedmap3d);
+    const mode3d = allow3d && prefs.mode === '3d';
+    return `<section class="page seedmap-page ${mode3d ? 'mode-3d' : 'mode-2d'}">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">种子地图</h1>
+          <p class="page-sub">输入世界种子并选择游戏版本（Java 全部版本 / 基岩版最新），默认以 2D 地图显示 20×20 区块（400 个区块）的群系与 Chunkbase 同类结构标点（村庄、神殿、要塞、矿井等），滚动鼠标滚轮缩放地图即可调整区块范围（放大范围变小、缩小范围变大，5×5 至 512×512），也可以直接打开本地存档查询。</p>
+        </div>
+        <div class="page-head-actions">
+          <button class="btn btn-ghost btn-sm" data-sm="random">随机种子</button>
+          <button class="btn btn-ghost btn-sm" data-sm="copy">复制种子</button>
+        </div>
+      </div>
+      <div class="sm-modebar">
+        <div class="segmented sm-mode-seg" id="smModeSeg" aria-label="地图模式">
+          <button type="button" data-sm-mode="2d" class="${mode3d ? '' : 'active'}">2D 地图</button>
+          ${allow3d ? `<button type="button" data-sm-mode="3d" class="${mode3d ? 'active' : ''}">3D 地形</button>` : ''}
+        </div>
+        <span class="sm-mode-tip">${allow3d ? '2D 区块地图（默认 20×20 区块，滚轮缩放调整范围 5×5–512×512）· 3D 地形预览已开启（默认仍为 2D）' : '默认 2D 区块地图 · 20×20 区块默认范围 · 滚轮平滑缩放并调整区块范围（5×5–512×512）'}</span>
+      </div>
+      <div class="sm-controls">
+        <div class="sm-field sm-field-seed">
+          <span class="sm-label">世界种子</span>
+          <div class="sm-seed-row">
+            <input id="smSeedInput" class="input" type="text" maxlength="48" spellcheck="false" autocomplete="off" placeholder="输入数字或文字种子" value="${attr(prefs.seed)}">
+            <button type="button" class="btn btn-primary btn-sm" data-sm="generate">生成地形</button>
+          </div>
+        </div>
+        <div class="sm-field sm-field-version">
+          <span class="sm-label">游戏版本</span>
+          <select id="smVersionSelect" class="input sm-select" data-search="1" title="选择要查询的游戏版本" aria-label="游戏版本">${versionOpts.join('')}</select>
+        </div>
+        <div class="sm-field sm-field-3d">
+          <span class="sm-label">采样范围</span>
+          <div class="segmented sm-seg" id="smSizeSeg">
+            ${sizes.map((n) => `<button type="button" data-sm-size="${n}" class="${Number(prefs.size) === n ? 'active' : ''}">${n}</button>`).join('')}
+          </div>
+        </div>
+        <div class="sm-field sm-field-world">
+          <span class="sm-label">本地存档</span>
+          <select id="smWorldSelect" class="input sm-select" data-search="1" disabled><option value="">正在读取存档…</option></select>
+        </div>
+      </div>
+      <div class="sm-stage" id="smStage">
+        <canvas id="smCanvas2d" class="sm-canvas2d" aria-label="2D 区块地图"></canvas>
+        <canvas id="smCanvas" aria-label="3D 种子地形预览"></canvas>
+        <div class="sm-hud sm-hud-info" id="smHudInfo"></div>
+        <div class="sm-hud-actions">
+          <button type="button" class="sm-chip-btn" data-sm="auto" title="让地形缓慢自动旋转">自动旋转</button>
+          <button type="button" class="sm-chip-btn" data-sm="top" title="从正上方俯视">俯视</button>
+          <button type="button" class="sm-chip-btn" data-sm="reset" title="${mode3d ? '重置相机视角' : '恢复整图居中显示'}">重置视角</button>
+          <button type="button" class="sm-chip-btn" data-sm="save" title="把当前画面保存为 PNG 图片">保存图片</button>
+        </div>
+        <div class="sm-legend" id="smLegend"></div>
+        <div class="sm-hint">${mode3d ? '左键拖动旋转 · 滚轮缩放 · 右键拖动平移 · 双击重置 · 悬停/点击图钉查看标记' : '滚轮缩放调整区块范围（放大变少 / 缩小变多）· 双击恢复 20×20 · 悬停/点击图钉查看标记'}</div>
+        <div class="sm-notice" id="smNotice" hidden></div>
+        <div class="sm-tip" id="smTip" hidden></div>
+      </div>
+      <div class="sm-markers" id="smMarkers">
+        <div class="sm-markers-head">
+          <span class="sm-markers-title">结构标记</span>
+          <span class="sm-markers-sub">按种子与群系确定性估算的 Chunkbase 同类标点；点击圆片开关图层，点击地图上的图钉固定查看坐标与说明。</span>
+          <span class="sm-markers-actions">
+            <button type="button" class="sm-chip-btn sm-chip-btn-sm" data-sm="all-on">全部显示</button>
+            <button type="button" class="sm-chip-btn sm-chip-btn-sm" data-sm="all-off">全部隐藏</button>
+          </span>
+        </div>
+        <div class="sm-marker-chips" id="smMarkerChips"></div>
+      </div>
+      <div class="sm-stats" id="smStats"></div>
+    </section>`;
+  };
+
   // ---------------- 多人 / 联系 ----------------
 
   P.terracottaStateText = function (tc) {
@@ -1152,6 +1241,8 @@
     const fwOn = Boolean(s.settings && s.settings.fireworkDanmaku);
     const liteOn = Boolean(s.settings && s.settings.liteMode);
     const betaOn = Boolean(s.settings && s.settings.betaMode);
+    const anyLocalOn = Boolean(s.settings && s.settings.seedmapAnyLocal);
+    const sm3dOn = Boolean(s.settings && s.settings.seedmap3d);
     const vinylSize = Number.isFinite(Number(s.settings && s.settings.vinylSize)) ? Math.max(40, Math.min(160, Math.round(Number(s.settings.vinylSize)))) : 68;
     // 节日彩蛋：文案与贴图来自 festivals.js 注册表（如 4 月 1 日 → 标题「惊喜！」/ 卡片贴图）
     const festival = (() => { try { return (window.SpruceFestivals && window.SpruceFestivals.getActive()) || null; } catch { return null; } })();
@@ -1186,6 +1277,20 @@
         <div class="setting-control" style="justify-content:flex-end">
           <span class="setting-value">${fwOn ? '开启' : '关闭（默认）'}</span>
           <button type="button" class="toggle ${fwOn ? 'on' : ''}" data-act="toggle-firework" aria-label="烟花弹幕"></button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">种子地图 3D 预览<div class="setting-desc">${sm3dOn ? '已开启：种子地图页可在 2D 地图与 3D 地形之间切换（默认仍是 2D）。' : '实验性功能，默认隐藏 3D；开启后种子地图页才会出现「2D 地图 / 3D 地形」切换。'}</div></div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${sm3dOn ? '开启 · 可切换到 3D 地形' : '关闭（默认）· 仅 2D 区块地图'}</span>
+          <button type="button" class="toggle ${sm3dOn ? 'on' : ''}" data-act="toggle-seedmap-3d" aria-label="种子地图 3D 预览"></button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">种子地图：任意本地版本</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${anyLocalOn ? '开启 · 列出全部本地版本' : '关闭（默认）· 只列可启动版本'}</span>
+          <button type="button" class="toggle ${anyLocalOn ? 'on' : ''}" data-act="toggle-seedmap-any" aria-label="种子地图任意本地版本"></button>
         </div>
       </div>
       <div class="setting-row">
@@ -1509,7 +1614,7 @@
         </div>
 
         <div class="settings-card">
-          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.0.3'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.1.0'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
           <div class="setting-row">
             <div class="setting-label">自动检查更新</div>
             <div class="setting-control" style="justify-content:flex-end">

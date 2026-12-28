@@ -1325,6 +1325,422 @@ group('主题包音效与音乐盒（Sfx 渲染层配置）', () => {
   });
 });
 
+group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', () => {
+  require(path.join(ROOT, 'src', 'renderer', 'js', 'seedmap.js'));
+  const SM = globalThis.SeedMap;
+
+  test('parseSeed：数字 / 负数 / 超大整数 / 文字种子与 Java hashCode 一致', () => {
+    assert.equal(SM.javaHash('hello'), 99162322);
+    assert.equal(SM.javaHash(''), 0);
+    const text = SM.parseSeed('云杉');
+    assert.equal(text.numeric, false);
+    assert.equal(text.hash, SM.javaHash('云杉') >>> 0);
+    const num = SM.parseSeed('12345');
+    assert.equal(num.numeric, true);
+    assert.equal(num.value, '12345');
+    assert.equal(num.hash, 12345);
+    const neg = SM.parseSeed('  -1  ');
+    assert.equal(neg.value, '-1');
+    assert.equal(neg.raw, '-1');
+    const big = SM.parseSeed('-4172144997902289642');
+    assert.equal(big.numeric, true);
+    assert.equal(big.value, '-4172144997902289642');
+    assert.equal(typeof big.hash, 'number');
+    const empty = SM.parseSeed('   ');
+    assert.equal(empty.hash, 0);
+    // 数字种子必须保留 BigInt 精度，不能走 Number 丢位
+    const digits = '9007199254740993123';
+    assert.equal(SM.parseSeed(digits).value, '9007199254740993123');
+  });
+
+  test('generate：同种子完全确定，不同种子产生不同地形', () => {
+    const a = SM.generate({ seed: '云杉', profile: 'modern', size: 96 });
+    const b = SM.generate({ seed: ' 云杉 ', profile: 'modern', size: 96 });
+    const c = SM.generate({ seed: '云杉2', profile: 'modern', size: 96 });
+    assert.deepEqual(Array.from(a.heights), Array.from(b.heights));
+    assert.deepEqual(Array.from(a.biomes), Array.from(b.biomes));
+    assert.notDeepEqual(Array.from(a.heights), Array.from(c.heights));
+    assert.equal(a.size, 96);
+    assert.equal(a.seaLevel, 30);
+    assert.equal(a.heights.length, 96 * 96);
+    assert.equal(a.biomes.length, 96 * 96);
+  });
+
+  test('generate：高度在风格范围内、统计与图例自洽', () => {
+    for (const profile of ['modern', 'classic', 'beta', 'bedrock']) {
+      const g = SM.generate({ seed: '114514', profile, size: 96 });
+      const max = SM.PROFILES[profile].maxHeight;
+      let minH = 255, maxH = 0, water = 0;
+      for (let i = 0; i < g.heights.length; i += 1) {
+        const h = g.heights[i];
+        assert.ok(h >= 2 && h <= max, `${profile} 高度越界 ${h}`);
+        assert.ok(g.biomes[i] < SM.BIOMES.length, '群系 id 越界');
+        if (h < minH) minH = h;
+        if (h > maxH) maxH = h;
+        if (h <= g.seaLevel) water += 1;
+      }
+      assert.equal(g.stats.minHeight, minH);
+      assert.equal(g.stats.maxHeight, maxH);
+      assert.ok(Math.abs(g.stats.waterPct - (water / g.heights.length) * 100) < 0.2);
+      assert.ok(g.stats.waterPct > 5 && g.stats.waterPct < 90, `${profile} 水域占比异常 ${g.stats.waterPct}`);
+      assert.ok(g.stats.biomeCount >= 3, '群系过少');
+      const pctSum = g.legend.reduce((n, b) => n + b.pct, 0);
+      assert.ok(Math.abs(pctSum - 100) < 1.5, `图例占比之和应约等于 100，实际 ${pctSum}`);
+      assert.equal(g.legend[0].count, Math.max(...g.legend.map((x) => x.count)));
+    }
+    // 不同风格的高度特征应确实不同
+    const modern = SM.generate({ seed: '云杉', profile: 'modern', size: 96 });
+    const beta = SM.generate({ seed: '云杉', profile: 'beta', size: 96 });
+    assert.notDeepEqual(Array.from(modern.heights), Array.from(beta.heights));
+    assert.ok(modern.stats.maxHeight > beta.stats.maxHeight);
+  });
+
+  test('generate：种子范围与尺寸边界处理', () => {
+    const small = SM.generate({ seed: 'x', size: 10 });
+    assert.equal(small.size, 64);
+    const big = SM.generate({ seed: 'x', size: 9999 });
+    assert.equal(big.size, 192);
+    const invalid = SM.generate({ seed: 'x', profile: 'unknown', size: 'abc' });
+    assert.equal(invalid.profile, 'modern');
+    assert.equal(invalid.size, 128);
+    const zero = SM.generate({ seed: 0, size: 96 });
+    assert.equal(zero.seedInfo.value, '0');
+  });
+
+  test('版本映射：Java 全版本到地形风格（含快照 / 远古），基岩版固定为最新版', () => {
+    const pv = SM.profileForJavaVersion;
+    // 按发布日期
+    assert.equal(pv('1.21.4', '2024-12-03T10:00:00+00:00', 'release'), 'modern');
+    assert.equal(pv('1.18', '2021-11-30T08:00:00+00:00', 'release'), 'modern');
+    assert.equal(pv('1.17.1', '2021-07-06T12:00:00+00:00', 'release'), 'classic');
+    assert.equal(pv('1.7.10', '2014-06-26T00:00:00+00:00', 'release'), 'classic');
+    assert.equal(pv('1.6.4', '2013-09-19T00:00:00+00:00', 'release'), 'beta');
+    assert.equal(pv('b1.7.3', '2011-07-08T00:00:00+00:00', 'old_beta'), 'beta');
+    assert.equal(pv('20w06a', '2020-02-05T00:00:00+00:00', 'snapshot'), 'classic');
+    assert.equal(pv('24w14a', '2024-04-03T00:00:00+00:00', 'snapshot'), 'modern');
+    // 没有发布日期时按版本号 / 类型回退
+    assert.equal(pv('1.21.4'), 'modern');
+    assert.equal(pv('1.16.5'), 'classic');
+    assert.equal(pv('1.6.4'), 'beta');
+    assert.equal(pv('a1.2.6', '', 'old_alpha'), 'beta');
+    assert.equal(pv('spc-1.0', '2010-01-01T00:00:00+00:00', 'release'), 'beta');
+
+    // 解析：基岩版只对应最新版一个条目
+    for (const key of ['bedrock', 'bedrock:latest']) {
+      const b = SM.resolveVersion(key);
+      assert.equal(b.key, 'bedrock:latest');
+      assert.equal(b.type, 'bedrock');
+      assert.equal(b.profile, 'bedrock');
+      assert.equal(b.group, 'bedrock');
+    }
+    const j = SM.resolveVersion('java:1.16.5');
+    assert.equal(j.key, 'java:1.16.5');
+    assert.equal(j.type, 'java');
+    assert.equal(j.profile, 'classic');
+    assert.equal(j.label, 'Java 1.16.5');
+    const def = SM.resolveVersion('');
+    assert.equal(def.key, 'java:1.21.4');
+    assert.equal(SM.BEDROCK_VERSION, 'bedrock:latest');
+
+    // 回退清单覆盖全部风格
+    const profiles = new Set(SM.FALLBACK_JAVA_VERSIONS.map((v) => pv(v[0], v[1], v[2])));
+    for (const p of ['modern', 'classic', 'beta']) assert.ok(profiles.has(p), `回退清单缺少 ${p} 风格`);
+
+    // generate 接受版本标签并支持 bedrock 风格
+    const g = SM.generate({ seed: '114514', profile: 'bedrock', size: 96, label: '基岩版（最新）' });
+    assert.equal(g.profile, 'bedrock');
+    assert.equal(g.profileLabel, '基岩版（最新）');
+    assert.equal(g.seaLevel, 32);
+    assert.equal(g.maxHeight, 100);
+    const max = SM.PROFILES.bedrock.maxHeight;
+    for (let i = 0; i < g.heights.length; i += 1) assert.ok(g.heights[i] >= 2 && g.heights[i] <= max);
+    assert.ok(g.stats.waterPct > 5 && g.stats.waterPct < 90);
+    const labeled = SM.generate({ seed: '114514', profile: 'modern', size: 64, label: 'Java 1.21.4' });
+    assert.equal(labeled.profileLabel, 'Java 1.21.4');
+  });
+
+  test('buildMesh：顶点/颜色数量一致、数值有限且在范围里', () => {
+    const g = SM.generate({ seed: 'minecraft', profile: 'modern', size: 96 });
+    const m = SM.buildMesh(g);
+    assert.ok(m.vertexCount > g.size * g.size * 6, '应至少包含每个格子的顶面三角形');
+    assert.equal(m.vertexCount % 6, 0, '非索引三角形按四边形 6 个顶点分组');
+    assert.equal(m.triangleCount, m.vertexCount / 3);
+    assert.equal(m.pos.length, m.vertexCount * 3);
+    assert.equal(m.col.length, m.vertexCount * 3);
+    for (let i = 0; i < m.pos.length; i += 1) assert.ok(Number.isFinite(m.pos[i]), '顶点坐标出现非有限值');
+    for (let i = 0; i < m.col.length; i += 1) {
+      assert.ok(m.col[i] >= 0 && m.col[i] <= 1.05, `颜色越界 ${m.col[i]}`);
+    }
+    // 确定性：同种子重复构建得到逐字节一致的网格
+    const m2 = SM.buildMesh(SM.generate({ seed: 'minecraft', profile: 'modern', size: 96 }));
+    assert.equal(m2.vertexCount, m.vertexCount);
+    assert.deepEqual(Array.from(m2.pos.slice(0, 300)), Array.from(m.pos.slice(0, 300)));
+    assert.deepEqual(Array.from(m2.col), Array.from(m.col));
+  });
+
+  test('readWorldSeed：读取 level.dat 种子（含大整数、gzip、WorldGenSettings 回退）', () => {
+    // 主进程 world:list 通过 lib('U').readWorldSeed 取值，必须挂在模块顶层导出上
+    const readWorldSeed = U.readWorldSeed;
+    assert.equal(typeof readWorldSeed, 'function', 'upgrade 模块应导出 readWorldSeed');
+    const mkLong = (v) => { const b = Buffer.alloc(8); b.writeBigInt64BE(BigInt(v), 0); return b; };
+    const makeDat = (seed, opts = {}) => {
+      const parts = [];
+      if (opts.genSettings) parts.push(nbtTag(10, 'WorldGenSettings', Buffer.concat([nbtTag(4, 'seed', mkLong(seed)), Buffer.from([0])])));
+      else parts.push(nbtTag(4, 'Seed', mkLong(seed)));
+      if (opts.withVersion) {
+        parts.push(nbtTag(10, 'Version', Buffer.concat([nbtTag(8, 'Name', nbtString('1.21.4')), Buffer.from([0])])));
+      }
+      const data = Buffer.concat([...parts, Buffer.from([0])]);
+      return Buffer.concat([Buffer.from([10, 0, 0]), nbtTag(10, 'Data', data), Buffer.from([0])]);
+    };
+    const root = fs.mkdtempSync(path.join(tmpRoot, 'seed-'));
+    const mkWorld = (name, buf, gz) => {
+      const dir = path.join(root, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'level.dat'), gz ? zlib.gzipSync(buf) : buf);
+      return dir;
+    };
+    assert.equal(readWorldSeed(mkWorld('plain', makeDat('-4172144997902289642'), false)), '-4172144997902289642');
+    assert.equal(readWorldSeed(mkWorld('gz', makeDat('0'), true)), '0');
+    assert.equal(readWorldSeed(mkWorld('big', makeDat('9007199254740993123'), false)), '9007199254740993123');
+    // 没有 Data.Seed 时回退到 WorldGenSettings.seed
+    const genOnly = (() => {
+      const longB = mkLong('123456789012345');
+      const data = Buffer.concat([nbtTag(10, 'WorldGenSettings', Buffer.concat([nbtTag(4, 'seed', longB), Buffer.from([0])])), Buffer.from([0])]);
+      return Buffer.concat([Buffer.from([10, 0, 0]), nbtTag(10, 'Data', data), Buffer.from([0])]);
+    })();
+    assert.equal(readWorldSeed(mkWorld('gen', genOnly, false)), '123456789012345');
+    const emptyDir = path.join(root, 'none');
+    fs.mkdirSync(emptyDir);
+    assert.equal(readWorldSeed(emptyDir), null);
+    assert.equal(readWorldSeed(path.join(root, 'missing')), null);
+  });
+
+  test('结构标记目录：23 项 Chunkbase 同类标点，key 唯一且字段完整', () => {
+    const list = SM.MARKERS;
+    assert.equal(Array.isArray(list), true);
+    assert.equal(list.length, 23);
+    const keys = new Set(list.map((m) => m.key));
+    assert.equal(keys.size, list.length, '标记 key 必须唯一');
+    for (const need of ['spawn', 'village', 'outpost', 'desert_pyramid', 'jungle_temple', 'swamp_hut', 'igloo', 'mansion',
+      'monument', 'ocean_ruins', 'shipwreck', 'buried_treasure', 'ruined_portal', 'trail_ruins', 'trial_chambers',
+      'ancient_city', 'stronghold', 'mineshaft', 'dungeon', 'desert_well', 'fossil', 'amethyst_geode', 'slime']) {
+      assert.ok(keys.has(need), `缺少标记类型 ${need}`);
+    }
+    for (const m of list) {
+      assert.ok(typeof m.name === 'string' && m.name.length > 0, `${m.key} 缺少名称`);
+      assert.ok(/^#[0-9a-fA-F]{6}$/.test(m.color), `${m.key} 颜色格式异常 ${m.color}`);
+      assert.ok([0, 1, 2, 3].includes(m.shape), `${m.key} shape 异常`);
+      assert.ok(typeof m.note === 'string' && m.note.length > 0, `${m.key} 缺少说明`);
+    }
+    assert.equal(list.find((m) => m.key === 'spawn').shape, 2);
+    assert.equal(list.find((m) => m.key === 'slime').shape, 3);
+  });
+
+  test('placeMarkers：确定性、范围合法、出生点 1 个、要塞固定 3 座', () => {
+    const g1 = SM.generate({ seed: '云杉', profile: 'modern', size: 128 });
+    const g2 = SM.generate({ seed: ' 云杉 ', profile: 'modern', size: 128 });
+    const g3 = SM.generate({ seed: '云杉2', profile: 'modern', size: 128 });
+    assert.ok(Array.isArray(g1.markers) && g1.markers.length >= 80 && g1.markers.length <= 320, `标记数量异常 ${g1.markers.length}`);
+    assert.deepEqual(g1.markers, g2.markers, '同种子标记应逐项一致');
+    assert.notDeepEqual(g1.markers, g3.markers, '不同种子标记应不同');
+    const keys = new Set(SM.MARKERS.map((m) => m.key));
+    const byType = {};
+    for (const m of g1.markers) {
+      assert.ok(keys.has(m.type), `未知标记类型 ${m.type}`);
+      assert.ok(Number.isInteger(m.col) && m.col >= 0 && m.col < g1.size, `${m.type} col 越界 ${m.col}`);
+      assert.ok(Number.isInteger(m.row) && m.row >= 0 && m.row < g1.size, `${m.type} row 越界 ${m.row}`);
+      assert.ok(Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.z), `${m.type} 坐标非有限值`);
+      assert.ok(m.x >= m.col - g1.size / 2 && m.x <= m.col - g1.size / 2 + 1, `${m.type} x 不在所属格内`);
+      assert.ok(typeof m.biomeName === 'string' && m.biomeName.length > 0, `${m.type} 缺少群系名`);
+      assert.equal(typeof m.deep, 'boolean');
+      byType[m.type] = (byType[m.type] || 0) + 1;
+    }
+    assert.equal(byType.spawn, 1, '出生点应恰好 1 个');
+    assert.equal(byType.stronghold, 3, '要塞应固定 3 座');
+    assert.equal(byType.slime, undefined, '史莱姆区块由独立覆盖层绘制，不进入图钉列表');
+    // 同格同类型不允许重复（出生点除外）
+    const seen = new Set();
+    for (const m of g1.markers) {
+      if (m.type === 'spawn') continue;
+      const k = `${m.type}:${m.col}:${m.row}`;
+      assert.ok(!seen.has(k), `同格出现重复标记 ${k}`);
+      seen.add(k);
+    }
+    // 出生点落在陆地中心附近
+    const spawn = g1.markers.find((m) => m.type === 'spawn');
+    const dist = Math.hypot(spawn.x, spawn.z);
+    assert.ok(dist < g1.size * 0.35, `出生点离中心过远 ${dist}`);
+    // 排序稳定：按目录顺序、行、列
+    for (let i = 1; i < g1.markers.length; i += 1) {
+      const a = g1.markers[i - 1];
+      const b = g1.markers[i];
+      const ia = SM.MARKERS.findIndex((x) => x.key === a.type);
+      const ib = SM.MARKERS.findIndex((x) => x.key === b.type);
+      assert.ok(ia < ib || (ia === ib && (a.row < b.row || (a.row === b.row && a.col <= b.col))), '标记排序不稳定');
+    }
+  });
+
+  test('史莱姆区块：Java 公式约 10% 命中率、确定性与覆盖层网格', () => {
+    // 世界种子必须是完整 64 位：数字种子保留原值，文字种子取有符号 String.hashCode()
+    assert.equal(SM.parseSeed('云杉').seed64, String(SM.javaHash('云杉')));
+    assert.equal(SM.parseSeed('  -1  ').seed64, '-1');
+    assert.equal(SM.parseSeed('-4172144997902289642').seed64, '-4172144997902289642');
+    assert.equal(SM.parseSeed('9007199254740993123').seed64, '9007199254740993123');
+    assert.equal(SM.javaHash('polygenelubricants'), -2147483648);
+    assert.equal(SM.parseSeed('polygenelubricants').seed64, '-2147483648');
+
+    const seed64 = SM.parseSeed('云杉').seed64;
+    let hits = 0;
+    for (let cx = -50; cx < 50; cx += 1) for (let cz = -50; cz < 50; cz += 1) if (SM.isSlimeChunk(seed64, cx, cz)) hits += 1;
+    assert.equal(SM.isSlimeChunk(seed64, 12, -34), SM.isSlimeChunk(seed64, 12, -34));
+    assert.ok(hits >= 700 && hits <= 1300, `史莱姆区块比例异常 ${hits}/10000`);
+    // 与 Java java.util.Random 的独立实现逐位对照（大数值种子，验证 64 位种子未折叠）
+    const javaSlime = (seedStr, cx, cz) => {
+      const M48 = (1n << 48n) - 1n;
+      const x = BigInt(cx);
+      const z = BigInt(cz);
+      let s = ((BigInt.asIntN(64, BigInt(seedStr)) + x * x * 4987142n + x * 5947611n + z * z * 4392871n + z * 389711n) ^ 987234911n);
+      s = (s ^ 0x5deece66dn) & M48;
+      for (let attempt = 0; attempt < 16; attempt += 1) {
+        s = (s * 0x5deece66dn + 0xbn) & M48;
+        const bits = Number(s >> 17n);
+        const val = bits % 10;
+        if (((bits - val + 9) | 0) >= 0) return val === 0;
+      }
+      return false;
+    };
+    for (const raw of ['-4172144997902289642', '9007199254740993123', '114514']) {
+      let agree = 0;
+      for (let cx = -20; cx < 20; cx += 1) for (let cz = -20; cz < 20; cz += 1) {
+        if (SM.isSlimeChunk(raw, cx, cz) === javaSlime(raw, cx, cz)) agree += 1;
+      }
+      assert.equal(agree, 1600, `种子 ${raw} 的史莱姆判定与 Java 参考实现不一致`);
+    }
+
+    const g = SM.generate({ seed: '云杉', profile: 'modern', size: 128 });
+    assert.ok(g.slime instanceof Uint8Array);
+    assert.equal(g.slime.length, 128 * 128);
+    let sum = 0;
+    for (let i = 0; i < g.slime.length; i += 1) sum += g.slime[i];
+    assert.equal(sum, g.slimeCount);
+    assert.ok(g.slimeCount >= 1200 && g.slimeCount <= 2000, `128×128 史莱姆区块数异常 ${g.slimeCount}`);
+    // 格中心世界坐标为 col - half + 0.5（half = (size - 1) / 2），区块坐标为其向下取整
+    const origin = Math.floor((g.size - 1) / 2);
+    for (let row = 0; row < g.size; row += 1) {
+      for (let col = 0; col < g.size; col += 1) {
+        const expect = SM.isSlimeChunk(seed64, col - origin, row - origin) ? 1 : 0;
+        assert.equal(g.slime[row * g.size + col], expect, '史莱姆区块掩码与公式不一致');
+      }
+    }
+    const other = SM.generate({ seed: '114514', profile: 'beta', size: 96 });
+    assert.notEqual(other.slimeCount, g.slimeCount, '不同种子的史莱姆区块应不同');
+    // 覆盖层网格：只给陆地上的史莱姆区块铺片，每片 2 个三角形共 18 个 float
+    const mesh = SM.buildSlimeMesh(g);
+    let land = 0;
+    for (let i = 0; i < g.slime.length; i += 1) if (g.slime[i] && g.heights[i] > g.seaLevel) land += 1;
+    assert.equal(mesh.length, land * 18, '覆盖层顶点数应等于陆地史莱姆区块数 × 18');
+    assert.ok(mesh.length > 0, '应至少有一块陆地史莱姆区块');
+    for (let i = 0; i < mesh.length; i += 1) assert.ok(Number.isFinite(mesh[i]), '覆盖层出现非有限坐标');
+    for (let i = 1; i < mesh.length; i += 3) assert.ok(mesh[i] > g.seaLevel, '覆盖层不应出现在水面以下');
+    assert.equal(SM.buildSlimeMesh(SM.generate({ seed: '云杉', profile: 'beta', size: 64 })).length % 18, 0);
+  });
+
+  test('区块范围常量：默认 20×20、最小 5×5、最大 512×512', () => {
+    assert.equal(SM.CHUNK_MIN, 5);
+    assert.equal(SM.CHUNK_MAX, 512);
+    assert.equal(SM.CHUNK_DEFAULT, 20);
+    assert.deepEqual(SM.CHUNKS, [5, 10, 20, 50, 100, 256, 512]);
+    assert.ok(SM.CHUNKS.every((n) => n >= SM.CHUNK_MIN && n <= SM.CHUNK_MAX));
+    assert.equal(SM.clampChunks(20), 20);
+    assert.equal(SM.clampChunks('1'), 5);
+    assert.equal(SM.clampChunks(9999), 512);
+    assert.equal(SM.clampChunks('abc'), 20);
+    assert.equal(SM.clampChunks(-3), 20);
+    assert.equal(SM.clampChunks(63.6), 64);
+    const prefs = SM.getPrefs();
+    assert.equal(prefs.chunks, 20);
+    assert.equal(prefs.mode, '2d');
+  });
+
+  test('createMap：5×5 到 512×512 快速生成，同一世界方块跨范围一致', () => {
+    for (const n of [5, 20, 128, 512]) {
+      const t0 = Date.now();
+      const m = SM.createMap({ seed: '云杉', profile: 'modern', chunks: n });
+      const ms = Date.now() - t0;
+      assert.equal(m.is2dMap, true);
+      assert.equal(m.chunks, n);
+      assert.equal(m.size, n * 16);
+      assert.equal(m.origin, -Math.floor(m.size / 2));
+      assert.equal(m.heights, null, '2D 地图不应生成整张高度数组');
+      assert.ok(ms < 1500, `createMap ${n}×${n} 耗时过长 ${ms}ms`);
+      assert.ok(m.markers.length >= 80 && m.markers.length <= 400, `${n}×${n} 标记数量异常 ${m.markers.length}`);
+      for (const k of m.markers) {
+        assert.ok(k.col >= 0 && k.col < m.size && k.row >= 0 && k.row < m.size, `${k.type} 越界`);
+        assert.ok(Number.isFinite(k.x) && Number.isFinite(k.z));
+      }
+      assert.ok(m.legend.length >= 3 && m.stats.biomeCount === m.legend.length);
+      const pctSum = m.legend.reduce((s, b) => s + b.pct, 0);
+      assert.ok(Math.abs(pctSum - 100) < 2.5, `图例占比之和应约等于 100，实际 ${pctSum}`);
+      assert.ok(m.stats.waterPct > 3 && m.stats.waterPct < 95, `水域占比异常 ${m.stats.waterPct}`);
+      assert.ok(m.slimeChunks > 0 && m.slimeChunks < n * n, `史莱姆区块数异常 ${m.slimeChunks}`);
+      const byType = {};
+      for (const k of m.markers) byType[k.type] = (byType[k.type] || 0) + 1;
+      assert.equal(byType.spawn, 1, '出生点应恰好 1 个');
+      assert.equal(byType.stronghold, 3, '要塞应固定 3 座');
+    }
+    // 同一世界方块 (0,0) 在 20×20 与 512×512 地图中心应得到完全相同的群系与高度
+    const a = SM.createMap({ seed: '云杉', chunks: 20 });
+    const b = SM.createMap({ seed: '云杉', chunks: 512 });
+    const smp = SM.makeSampler({ seed: '云杉', profile: 'modern' });
+    assert.equal(a.sampleAt(160, 160), b.sampleAt(4096, 4096));
+    assert.equal(a.sampleAt(160, 160), smp.sample(0, 0));
+    const tiny = SM.createMap({ seed: '云杉', chunks: 5 });
+    assert.equal(tiny.sampleAt(40, 40), smp.sample(0, 0));
+    // 越界输入按 5..512 夹取
+    assert.equal(SM.createMap({ seed: '云杉', chunks: 1 }).chunks, 5);
+    assert.equal(SM.createMap({ seed: '云杉', chunks: 9999 }).chunks, 512);
+    // 采样值打包格式：(群系 << 8) | 高度
+    const pk = smp.sample(0, 0);
+    assert.ok((pk & 255) >= 2 && (pk & 255) <= SM.PROFILES.modern.maxHeight);
+    assert.ok((pk >> 8) >= 0 && (pk >> 8) < SM.BIOMES.length);
+  });
+
+  test('generate({chunks})：2D 区块模式史莱姆按 16×16 方块整块铺设', () => {
+    const g = SM.generate({ seed: '云杉', profile: 'modern', chunks: 20 });
+    assert.equal(g.chunks, 20);
+    assert.equal(g.size, 320);
+    assert.equal(g.is2dMap, false);
+    assert.equal(g.heights.length, 320 * 320);
+    assert.equal(g.biomes.length, 320 * 320);
+    assert.equal(g.origin, -160);
+    let sum = 0;
+    for (let i = 0; i < g.slime.length; i += 1) sum += g.slime[i];
+    assert.equal(sum, g.slimeCount);
+    assert.equal(g.slimeCount, g.slimeChunks * 256, '每个史莱姆区块应铺满 16×16 方块');
+    const seed64 = SM.parseSeed('云杉').seed64;
+    for (let cz = 0; cz < 20; cz += 1) {
+      for (let cx = 0; cx < 20; cx += 1) {
+        const hit = SM.isSlimeChunk(seed64, cx - 10, cz - 10) ? 1 : 0;
+        for (let r = 0; r < 16; r += 1) {
+          for (let c = 0; c < 16; c += 1) {
+            assert.equal(g.slime[(cz * 16 + r) * g.size + cx * 16 + c], hit, '区块内史莱姆掩码应整块一致');
+          }
+        }
+      }
+    }
+    // generate 的数组与采样器一致（同一世界）
+    const smp = SM.makeSampler({ seed: '云杉', profile: 'modern' });
+    assert.equal(g.heights[0], smp.sample(g.origin, g.origin) & 255);
+    assert.equal(g.biomes[0], smp.sample(g.origin, g.origin) >> 8);
+    // 大范围 generate 受直接生成上限保护；512 区块由界面瓦片按需采样
+    assert.equal(SM.DIRECT_CHUNK_LIMIT, 64);
+    const big = SM.generate({ seed: '云杉', chunks: 512 });
+    assert.equal(big.chunks, 64);
+    assert.equal(big.size, 1024);
+  });
+});
+
 // ---------------- 汇总 ----------------
 const failed = results.filter((r) => !r.ok);
 console.log(`\n========================================`);

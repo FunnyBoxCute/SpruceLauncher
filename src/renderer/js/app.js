@@ -304,6 +304,7 @@
   let lastRenderedPage = null;
   function renderPage() {
     const stack = $('#pageStack');
+    if (window.SeedMap && window.SeedMap.unmount) window.SeedMap.unmount();
     const samePage = Boolean(stack) && lastRenderedPage === State.page;
     const prevTop = stack ? stack.scrollTop : 0;
     const prevLeft = stack ? stack.scrollLeft : 0;
@@ -666,6 +667,9 @@
           App.saveSetting({ [key]: next });
         });
       });
+    }
+    if (State.page === 'seedmap' && window.SeedMap) {
+      window.SeedMap.mount($('#pageStack'), App);
     }
     enhanceSelects(document);
     window.mountIcons(document);
@@ -3743,11 +3747,14 @@
       menu.className = 'cselect-menu';
       wrap.appendChild(btn);
       wrap.appendChild(menu);
+      // data-search="1"：选项多（如种子地图的版本列表）时在菜单顶部显示搜索框
+      const searchable = sel.dataset.search === '1';
       const sync = () => {
         const opt = sel.options[sel.selectedIndex];
         btn.querySelector('.cselect-label').textContent = opt ? opt.textContent : '';
         btn.disabled = Boolean(sel.disabled);
-        menu.innerHTML = Array.from(sel.options).map((o, i) => `<button type="button" class="cselect-opt ${i === sel.selectedIndex ? 'active' : ''}" data-idx="${i}">${window.U.esc(o.textContent)}</button>`).join('');
+        const head = searchable ? '<input type="text" class="cselect-search" placeholder="输入关键字筛选…" spellcheck="false" autocomplete="off">' : '';
+        menu.innerHTML = head + Array.from(sel.options).map((o, i) => `<button type="button" class="cselect-opt ${i === sel.selectedIndex ? 'active' : ''}" data-idx="${i}">${window.U.esc(o.textContent)}</button>`).join('');
       };
       sync();
       wrap._syncSelect = sync;
@@ -3755,8 +3762,32 @@
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         document.querySelectorAll('.cselect.open').forEach((w) => { if (w !== wrap) w.classList.remove('open'); });
+        const opening = !wrap.classList.contains('open');
         wrap.classList.toggle('open');
+        if (opening && searchable) {
+          const box = menu.querySelector('.cselect-search');
+          if (box) {
+            box.value = '';
+            menu.querySelectorAll('.cselect-opt').forEach((b) => { b.style.display = ''; });
+            box.focus();
+            const act = menu.querySelector('.cselect-opt.active');
+            if (act) menu.scrollTop = Math.max(0, act.offsetTop - menu.clientHeight / 2);
+          }
+        }
       });
+      if (searchable) {
+        menu.addEventListener('input', (e) => {
+          const box = e.target.closest ? e.target.closest('.cselect-search') : null;
+          if (!box) return;
+          const q = box.value.trim().toLowerCase();
+          menu.querySelectorAll('.cselect-opt').forEach((b) => {
+            b.style.display = !q || b.textContent.toLowerCase().includes(q) ? '' : 'none';
+          });
+        });
+        menu.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') wrap.classList.remove('open');
+        });
+      }
       menu.addEventListener('click', (e) => {
         e.stopPropagation();
         const b = e.target.closest('.cselect-opt');
@@ -4767,6 +4798,36 @@
         }
         break;
       }
+      case 'toggle-seedmap-3d': {
+        const next = !(State.settings && State.settings.seedmap3d);
+        try {
+          State.settings = await api.settings.set({ seedmap3d: next });
+          if (State.page === 'more') renderPage();
+          window.Components.toast({
+            type: 'success',
+            title: next ? '种子地图 3D 预览已开启' : '种子地图 3D 预览已关闭',
+            text: next ? '在种子地图页可切换 2D 区块地图 / 3D 地形（默认仍为 2D）。' : '3D 已重新隐藏，种子地图页只显示 2D 区块地图。',
+          });
+        } catch (err) {
+          showError(err, '保存设置失败');
+        }
+        break;
+      }
+      case 'toggle-seedmap-any': {
+        const next = !(State.settings && State.settings.seedmapAnyLocal);
+        try {
+          State.settings = await api.settings.set({ seedmapAnyLocal: next });
+          if (State.page === 'more') renderPage();
+          window.Components.toast({
+            type: 'success',
+            title: next ? '种子地图：已允许选择任意本地版本' : '种子地图：只列出可启动的本地版本',
+            text: next ? '本地版本下拉会列出全部本地版本（含未完整安装的）。' : '',
+          });
+        } catch (err) {
+          showError(err, '保存设置失败');
+        }
+        break;
+      }
       case 'toggle-firework': {
         const next = !(State.settings && State.settings.fireworkDanmaku);
         try {
@@ -5633,7 +5694,7 @@
     const platformName = (State.info && State.info.platform) || 'unknown';
     document.documentElement.classList.add(`platform-${platformName}`);
     if (settings.status === 'fulfilled') State.settings = settings.value;
-    else State.settings = { gameDir: '', memoryMb: 2048, memoryAuto: true, javaPath: '', downloadSource: 'official', installDependencies: true, cornerRadius: 6, bgColor: '#ced0b8', bgOpacity: 58, acrylicEnabled: false, transparencyMode: 'default', bgImage: '', bgImageName: '', defaultEdition: 'java', versionIsolation: true, onboarded: false, hasLaunched: false, toastDuration: 2000, versionLayout: 'list', worldTabStyle: 'static', themeNoticeMode: 'always', favoriteVersions: [], versionMeta: {}, versionFolders: [], versionSidebarWidth: 0, titlebarHeight: 0, servers: [], vinylSize: 68 };
+    else State.settings = { gameDir: '', memoryMb: 2048, memoryAuto: true, javaPath: '', downloadSource: 'official', installDependencies: true, cornerRadius: 6, bgColor: '#ced0b8', bgOpacity: 58, acrylicEnabled: false, transparencyMode: 'default', bgImage: '', bgImageName: '', defaultEdition: 'java', versionIsolation: true, onboarded: false, hasLaunched: false, toastDuration: 2000, versionLayout: 'list', worldTabStyle: 'static', themeNoticeMode: 'always', favoriteVersions: [], versionMeta: {}, versionFolders: [], versionSidebarWidth: 0, titlebarHeight: 0, servers: [], vinylSize: 68, seedmapAnyLocal: false, seedmap3d: false };
     // 必须在应用背景前写入账号：极光流体等壁纸依赖正版登录状态解锁
     if (accounts.status === 'fulfilled') State.accounts = accounts.value;
     App.applyCornerRadius(State.settings.cornerRadius);

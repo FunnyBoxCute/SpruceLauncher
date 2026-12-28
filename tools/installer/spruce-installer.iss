@@ -3,8 +3,7 @@
 ; 源码协议：GNU GPL-3.0（见仓库根目录 LICENSE）
 ;
 ; 编译（需 Inno Setup 5.6.1 Unicode 版的 ISCC.exe，便携解包亦可）：
-;   ISCC.exe /DRuntimeDir="<已打包的 runtime 目录>" /DOutputDir="<输出目录>" spruce-installer.iss
-;   不传 /D 时使用脚本内置的相对默认值（..\..\dist\runtime 与 ..\..\dist\release）
+;   ISCC.exe /DRuntimeDir="D:\云杉启动器\runtime" /DOutputDir="D:\云杉启动器\发布" spruce-installer.iss
 ;
 ; 说明：
 ;   - 默认安装到 {pf}\Spruce Launcher（C:\Program Files\Spruce Launcher），
@@ -12,11 +11,11 @@
 ;   - 默认 PrivilegesRequired=admin：安装包内嵌 requireAdministrator 清单，
 ;     启动时自动弹出 UAC 提权，避免向 Program Files 写入时出现「拒绝访问」。
 ;   - 经典向导：除欢迎页外所有页面右侧显示大图 wizard-right.bmp（164×314），
-;     由作者原创配图《Win2K-松树林与太阳》右对齐裁切缩放而来。
+;     由 D:\下载\Win2K-松树林与太阳.png 右对齐裁切缩放而来。
 ;   - 安装目录内写入 installed.flag，启动器据此判断为安装版，数据改存到 %APPDATA%\.spruce。
 
 #define MyAppName "云杉启动器"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "FunnyBoxCute"
 #define MyAppAuthor "FunnyBoxCute"
 #define MyAppGitHub "FunnyBoxCute"
@@ -25,10 +24,10 @@
 #define MyAppExeName "SpruceLauncher.exe"
 
 #ifndef RuntimeDir
-  #define RuntimeDir "..\..\dist\runtime"
+  #define RuntimeDir "D:\云杉启动器\runtime"
 #endif
 #ifndef OutputDir
-  #define OutputDir "..\..\dist\release"
+  #define OutputDir "D:\云杉启动器\发布"
 #endif
 #ifndef Privileges
   #define Privileges "admin"
@@ -50,8 +49,8 @@ AppCopyright=Copyright (C) 2026 {#MyAppAuthor}. Licensed under GNU GPL-3.0.
 VersionInfoCompany={#MyAppAuthor}
 VersionInfoDescription={#MyAppName} 安装向导
 VersionInfoProductName={#MyAppName}
-VersionInfoVersion=1.0.3.0
-VersionInfoProductVersion=1.0.3.0
+VersionInfoVersion=1.1.0.0
+VersionInfoProductVersion=1.1.0.0
 VersionInfoCopyright=Copyright (C) 2026 {#MyAppAuthor}. GNU GPL-3.0.
 DefaultDirName={#DefaultDir}
 DefaultGroupName={#MyAppName}

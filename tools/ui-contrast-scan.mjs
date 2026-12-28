@@ -10,7 +10,7 @@
  *
  * 用法：
  *   node tools/ui-contrast-scan.mjs
- *   node tools/ui-contrast-scan.mjs --exe "<启动器路径>/SpruceLauncher.exe" --out ./report.json
+ *   node tools/ui-contrast-scan.mjs --exe "D:/云杉启动器/Sprue Launcher .../Spruce Launcher BETA1.7.exe"
  *   node tools/ui-contrast-scan.mjs --pages home,settings --themes '',twilight-demo --tones light,dark --bgs '',builtin:geometry
  *   node tools/ui-contrast-scan.mjs --out ./report.json --keep
  *
@@ -30,7 +30,7 @@ const arg = (name, def) => {
 };
 const has = (name) => argv.includes('--' + name);
 const listArg = (name, def) => String(arg(name, def)).split(',').map((s) => s.trim());
-const EXE = arg('exe', process.env.SPRUCE_EXE || '');
+const EXE = arg('exe', process.env.SPRUCE_EXE || 'D:/云杉启动器/发布/BETA1.7/Spruce Launcher BETA1.7/Spruce Launcher BETA1.7.exe');
 const PORT = Number(arg('port', '9337'));
 const OUT = arg('out', '');
 const KEEP = has('keep');
@@ -277,7 +277,7 @@ async function fetchTargets(port) {
 
 // ---------------- 主流程 ----------------
 async function main() {
-  if (!fs.existsSync(EXE)) throw new Error('找不到启动器可执行文件：' + (EXE || '（未指定）') + '，请用 --exe 指定或设置环境变量 SPRUCE_EXE');
+  if (!fs.existsSync(EXE)) throw new Error('找不到启动器可执行文件：' + EXE + '（可用 --exe 指定）');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spruce-scan-'));
   const cfgDir = path.join(tmp, '.spruce', 'launcher');
   fs.mkdirSync(cfgDir, { recursive: true });

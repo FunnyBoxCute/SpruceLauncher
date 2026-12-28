@@ -18,8 +18,11 @@ const lib = (name) => require('./lib/' + (LIB_FILES[name] || name));
 
 const startedAt = Date.now();
 
-// 启动器不需要 3D 渲染，关闭硬件加速可以显著减少 GPU 进程与显存占用
+// 关闭 GPU 硬件合成：部分机器 / 远程会话下硬件合成会导致 Electron 窗口整片白屏（渲染进程正常但画面不呈现）；
+// 种子地图的 WebGL 3D 预览改由 SwiftShader 软件渲染提供（webPreferences.webgl=true + enable-unsafe-swiftshader），
+// 显卡不可用或被屏蔽时仍可工作，最差回退 2D 俯视图
 app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 app.commandLine.appendSwitch('renderer-process-limit', '1');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=192');
 app.commandLine.appendSwitch('disable-background-networking');
@@ -186,7 +189,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
-      webgl: false,
+      webgl: true, // 种子地图的 3D 地形预览需要 WebGL（不可用时页面自动回退 2D 俯视图）
       backgroundThrottling: true,
       v8CacheOptions: 'code',
       enableWebSQL: false,
@@ -496,6 +499,8 @@ function registerIpc() {
     if (clean.liteMode !== undefined) clean.liteMode = Boolean(clean.liteMode);
     if (clean.fireworkDanmaku !== undefined) clean.fireworkDanmaku = Boolean(clean.fireworkDanmaku);
     if (clean.betaMode !== undefined) clean.betaMode = Boolean(clean.betaMode);
+    if (clean.seedmapAnyLocal !== undefined) clean.seedmapAnyLocal = Boolean(clean.seedmapAnyLocal);
+    if (clean.seedmap3d !== undefined) clean.seedmap3d = Boolean(clean.seedmap3d);
     if (clean.sfxEnabled !== undefined) clean.sfxEnabled = Boolean(clean.sfxEnabled);
     if (clean.sfxVolume !== undefined) {
       const n = Number(clean.sfxVolume);
@@ -1153,6 +1158,8 @@ function registerIpc() {
           iconUrl = 'data:image/png;base64,' + fs.readFileSync(icon).toString('base64');
         }
       } catch { iconUrl = ''; }
+      let seed = null;
+      try { seed = lib('U').readWorldSeed(full); } catch { seed = null; }
       out.push({
         name: e.name,
         folder: e.name,
@@ -1160,6 +1167,7 @@ function registerIpc() {
         mtime,
         size,
         icon: iconUrl,
+        seed,
       });
     }
     out.sort((a, b) => b.mtime - a.mtime);

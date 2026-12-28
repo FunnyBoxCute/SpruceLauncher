@@ -6,7 +6,7 @@ Inno Setup 5.6.1 的外层存根固定写入 level="asInvoker"（随后由 Setup
 以 runas 提权）。为了让 Windows 在双击 exe 的瞬间就强制弹出 UAC 提权，
 在等长字节内替换该属性值，不改变 PE 任何节偏移或长度。
 
-用法：python force-admin.py "<Inno Setup 生成的安装程序.exe 路径>"
+用法：python force-admin.py "D:\云杉启动器\发布\云杉启动器-1.0.3-安装程序.exe"
 """
 import sys
 
@@ -14,9 +14,7 @@ OLD = b'level="asInvoker"            uiAccess="false"'
 NEW = b'level="requireAdministrator" uiAccess="false"'
 assert len(OLD) == len(NEW), 'replacement must keep exact byte length'
 
-if len(sys.argv) < 2:
-    raise SystemExit('用法：python force-admin.py "<安装程序.exe 路径>"')
-path = sys.argv[1]
+path = sys.argv[1] if len(sys.argv) > 1 else r'D:\云杉启动器\发布\云杉启动器-1.0.3-安装程序.exe'
 data = open(path, 'rb').read()
 if OLD in data:
     assert data.count(OLD) == 1

@@ -98,7 +98,8 @@ function countDirs(dir) {
 
 // ---------------- NBT（读取 level.dat 的存档版本） ----------------
 
-function parseNbt(buf) {
+function parseNbt(buf, opts) {
+  const bigLong = Boolean(opts && opts.bigLong);
   let off = 0;
   const need = (n) => { if (off + n > buf.length) throw new Error('NBT 数据不完整'); };
   const u8 = () => { need(1); return buf.readUInt8(off++); };
@@ -114,7 +115,7 @@ function parseNbt(buf) {
       case 1: return u8();
       case 2: return i16();
       case 3: return i32();
-      case 4: return i64();
+      case 4: return bigLong ? (() => { need(8); const v = buf.readBigInt64BE(off); off += 8; return v; })() : i64();
       case 5: return f32();
       case 6: return f64();
       case 7: { const len = i32(); if (len < 0) throw new Error('bad NBT'); need(len); const out = buf.subarray(off, off + len); off += len; return out; }
@@ -148,6 +149,24 @@ function parseNbt(buf) {
   if (type !== 10) return null;
   str();
   return payload(10, 0);
+}
+
+// 读取存档种子（level.dat 的 Data.Seed，失败时回退 Data.WorldGenSettings.seed）；返回字符串或 null
+function readWorldSeed(worldDir) {
+  try {
+    let file = path.join(worldDir, 'level.dat');
+    if (!fs.existsSync(file)) file = path.join(worldDir, 'level.dat_old');
+    if (!fs.existsSync(file)) return null;
+    let buf = fs.readFileSync(file);
+    if (buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);
+    const root = parseNbt(buf, { bigLong: true });
+    const data = root && root.Data;
+    if (!data) return null;
+    let seed = data.Seed;
+    if (seed === undefined && data.WorldGenSettings) seed = data.WorldGenSettings.seed;
+    if (seed === undefined || seed === null) return null;
+    return String(seed);
+  } catch { return null; }
 }
 
 function readWorldInfo(worldDir) {
@@ -752,6 +771,6 @@ async function removeFabricApi(versionId) {
 }
 
 module.exports = {
-  plan, upgrade, components, installFabricApi, removeFabricApi,
-  _internal: { parseNbt, readWorldInfo, saveIncompatible, predictTargetId, versionInfo, listJarNames },
+  plan, upgrade, components, installFabricApi, removeFabricApi, readWorldSeed,
+  _internal: { parseNbt, readWorldInfo, readWorldSeed, saveIncompatible, predictTargetId, versionInfo, listJarNames },
 };
