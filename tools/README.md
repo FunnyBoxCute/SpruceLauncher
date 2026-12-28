@@ -62,7 +62,7 @@ npm run package:linux                    # Linux 目录 + tar.gz（实验性，�
 ## 界面对比度扫描
 
 ```bash
-node tools/ui-contrast-scan.mjs --exe "<启动器路径>/SpruceLauncher.exe" --out report.json
+node tools/ui-contrast-scan.mjs --exe "D:/云杉启动器/发布/BETA1.7/Spruce Launcher BETA1.7/Spruce Launcher BETA1.7.exe" --out report.json
 ```
 
 - 以独立临时便携配置启动启动器，并按「主题 × 深浅色 × 背景 × 页面」逐组截图、计算每个可见文本 / 图标的 WCAG 对比度（正文 ≥ 4.5、大字与图标 ≥ 3.0）。

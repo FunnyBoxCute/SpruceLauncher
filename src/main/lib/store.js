@@ -47,6 +47,8 @@ const DEFAULT_CONFIG = {
   liteMode: false,        // 低配模式：关闭全部背景模糊与玻璃半透明，统一纯色实心界面（低端 GPU / 集显更流畅）
   fireworkDanmaku: false, // 实验性：世界管理页滚动弹幕使用烟花配色（红/橙/黄系，不受深浅色模式影响）
   betaMode: false,        // Beta模式（实验性）：对 1.7 之前版本提供旧版兼容（图标/声音资源补齐、镜像下载 Java 8）
+  seedmapAnyLocal: false, // 种子地图（实验性）：开启后本地版本可选任意本地版本；默认只列可启动的版本
+  seedmap3d: false, // 种子地图 3D 地形预览（实验性）：默认隐藏，开启后种子地图页才出现 3D 切换；默认仍为 2D 区块地图
   favoriteVersions: [],   // 喜欢 / 收藏的版本 ID
   versionMeta: {},        // 每个版本的独立设置 { [id]: { alias, memoryMb, javaPath, note, lastLaunched } }
   versionFolders: [],     // 版本管理里额外添加的游戏文件夹 [{ path, label }]

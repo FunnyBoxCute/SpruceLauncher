@@ -12,8 +12,7 @@
 
 ```bash
 # 1. 在本目录生成 bundle.zip（把实际的 runtime 目录路径传给脚本；zip 内顶层目录名必须为 runtime）
-# root 替换为本机已打包好的 runtime 目录路径（下例以第三个参数传入）
-python -c "import os,zipfile,sys; root=sys.argv[1]; z=zipfile.ZipFile('bundle.zip','w',zipfile.ZIP_DEFLATED,allowZip64=True); [z.write(os.path.join(b,f), 'runtime/'+os.path.relpath(os.path.join(b,f),root).replace(os.sep,'/')) for b,_,fs in os.walk(root) for f in fs]; z.close()" "<runtime 目录>"
+python -c "import os,zipfile; root=r'D:\云杉启动器\runtime'; z=zipfile.ZipFile('bundle.zip','w',zipfile.ZIP_DEFLATED,allowZip64=True); [z.write(os.path.join(b,f), 'runtime/'+os.path.relpath(os.path.join(b,f),root).replace(os.sep,'/')) for b,_,fs in os.walk(root) for f in fs]; z.close()"
 
 # 2. 编译 Windows GUI 程序（嵌入 bundle.zip 后体积约 150MB）
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H windowsgui" -o "SpruceLauncher-sfx.exe" .
