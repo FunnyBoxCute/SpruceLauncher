@@ -813,7 +813,7 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">种子地图</h1>
-          <p class="page-sub">输入世界种子并选择游戏版本（Java 全部版本 / 基岩版最新），默认以 2D 地图显示 20×20 区块（400 个区块）的群系与 Chunkbase 同类结构标点（村庄、神殿、要塞、矿井等），滚动鼠标滚轮缩放地图即可调整区块范围（放大范围变小、缩小范围变大，5×5 至 512×512），也可以直接打开本地存档查询。</p>
+          <p class="page-sub">输入世界种子并选择游戏版本（Java 全部版本 / 基岩版最新），默认以 2D 地图显示 20×20 区块（400 个区块）的真实群系与结构标记（村庄、神殿、要塞、矿井等，按所选版本的世界生成算法计算），滚动鼠标滚轮缩放地图即可调整区块范围（放大范围变小、缩小范围变大，5×5 至 512×512），也可以直接打开本地存档查询。</p>
         </div>
         <div class="page-head-actions">
           <button class="btn btn-ghost btn-sm" data-sm="random">随机种子</button>
@@ -868,7 +868,7 @@
       <div class="sm-markers" id="smMarkers">
         <div class="sm-markers-head">
           <span class="sm-markers-title">结构标记</span>
-          <span class="sm-markers-sub">按种子与群系确定性估算的 Chunkbase 同类标点；点击圆片开关图层，点击地图上的图钉固定查看坐标与说明。</span>
+          <span class="sm-markers-sub">按所选版本的真实世界生成算法计算结构坐标，仅列出该版本存在的结构；点击圆片开关图层，点击地图上的图标查看坐标与说明。</span>
           <span class="sm-markers-actions">
             <button type="button" class="sm-chip-btn sm-chip-btn-sm" data-sm="all-on">全部显示</button>
             <button type="button" class="sm-chip-btn sm-chip-btn-sm" data-sm="all-off">全部隐藏</button>
@@ -1614,7 +1614,7 @@
         </div>
 
         <div class="settings-card">
-          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.1.0'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.1.1'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
           <div class="setting-row">
             <div class="setting-label">自动检查更新</div>
             <div class="setting-control" style="justify-content:flex-end">
