@@ -122,40 +122,70 @@
     return t * t * (3 - 2 * t);
   }
 
-  // ---------------- 群系与版本风格 ----------------
+  // ---------------- 群系（引擎数字 id → 中文名 / 配色） ----------------
+  // 群系 id 与名称由 Cubiomes WASM 引擎按版本给出（同一 id 在 1.12 与 1.21 名称可能不同），
+  // 这里按英文资源名映射中文名；配色取自引擎的 Cubiomes 群系调色板（与 Chunkbase 风格一致）。
 
-  const BIOMES = [
-    { key: 'deep_ocean', name: '深海', color: '#274a66', side: '#3a4a52' },
-    { key: 'ocean', name: '海洋', color: '#356580', side: '#4a5b5f' },
-    { key: 'beach', name: '沙滩', color: '#d9cc90', side: '#c6b47f' },
-    { key: 'plains', name: '平原', color: '#8fbf62', side: '#84694a' },
-    { key: 'forest', name: '森林', color: '#559a4c', side: '#765a42' },
-    { key: 'birch', name: '桦木森林', color: '#86b15e', side: '#8a7550' },
-    { key: 'taiga', name: '针叶林', color: '#4c7a57', side: '#6b5946' },
-    { key: 'snowy_plains', name: '雪原', color: '#e9eff2', side: '#9a968d' },
-    { key: 'snowy_taiga', name: '积雪针叶林', color: '#cbd9da', side: '#85837c' },
-    { key: 'mountains', name: '山地', color: '#959a90', side: '#75766f' },
-    { key: 'snowy_peaks', name: '雪山', color: '#f3f7fa', side: '#9aa0a4' },
-    { key: 'stony_peaks', name: '石峰', color: '#b4b8bc', side: '#82858a' },
-    { key: 'desert', name: '沙漠', color: '#dcc67d', side: '#c9b167' },
-    { key: 'savanna', name: '热带草原', color: '#aeae62', side: '#8a7a4d' },
-    { key: 'jungle', name: '丛林', color: '#3e9a44', side: '#66543a' },
-    { key: 'swamp', name: '沼泽', color: '#5d7c50', side: '#5b5140' },
-    { key: 'badlands', name: '恶地', color: '#c47c4d', side: '#9f5b38' },
-  ];
-  const BIOME_INDEX = {};
-  BIOMES.forEach((b, i) => { b.id = i; BIOME_INDEX[b.key] = i; });
+  const BIOME_ZH = {
+    ocean: '海洋', deep_ocean: '深海', frozen_ocean: '冻洋', deep_frozen_ocean: '深海冻洋',
+    cold_ocean: '冷水海洋', deep_cold_ocean: '深海冷水海洋', lukewarm_ocean: '温水海洋', deep_lukewarm_ocean: '深海温水海洋',
+    warm_ocean: '暖水海洋', deep_warm_ocean: '暖水深海', river: '河流', frozen_river: '冻河',
+    beach: '沙滩', snowy_beach: '积雪的沙滩', stony_shore: '石岸', stone_shore: '石岸',
+    plains: '平原', sunflower_plains: '向日葵平原', meadow: '草甸',
+    snowy_plains: '雪原', snowy_tundra: '雪原', ice_spikes: '冰刺平原',
+    desert: '沙漠', desert_lakes: '沙漠湖泊', desert_hills: '沙漠山丘',
+    swamp: '沼泽', swamp_hills: '沼泽山丘', mangrove_swamp: '红树林沼泽',
+    forest: '森林', flower_forest: '繁花森林', wooded_hills: '森林山丘',
+    birch_forest: '桦木森林', birch_forest_hills: '桦木森林山丘', tall_birch_forest: '高大桦木森林',
+    old_growth_birch_forest: '原始桦木森林', tall_birch_hills: '高大桦木山丘',
+    dark_forest: '黑森林', dark_forest_hills: '黑森林山丘', old_growth_dark_forest: '原始黑森林', pale_garden: '苍白之园',
+    taiga: '针叶林', taiga_hills: '针叶林山丘', taiga_mountains: '针叶林山地',
+    snowy_taiga: '积雪针叶林', snowy_taiga_hills: '积雪针叶林山丘', snowy_taiga_mountains: '积雪针叶林山地',
+    giant_tree_taiga: '巨型针叶林', giant_tree_taiga_hills: '巨型针叶林山丘',
+    giant_spruce_taiga: '巨型云杉针叶林', giant_spruce_taiga_hills: '巨型云杉针叶林山丘',
+    old_growth_pine_taiga: '原始松木针叶林', old_growth_spruce_taiga: '原始云杉针叶林',
+    wooded_mountains: '林地山地', windswept_forest: '风袭森林', windswept_hills: '风袭丘陵', mountains: '山地', mountain_edge: '山地边缘',
+    windswept_gravelly_hills: '风袭砂砾丘陵', gravelly_mountains: '砂砾山地', modified_gravelly_mountains: '变种砂砾山地',
+    windswept_savanna: '风袭热带草原', shattered_savanna: '破碎热带草原', shattered_savanna_plateau: '破碎热带草原高原',
+    savanna: '热带草原', savanna_plateau: '热带草原高原',
+    jungle: '丛林', jungle_hills: '丛林山丘', modified_jungle: '变种丛林', jungle_edge: '丛林边缘',
+    sparse_jungle: '稀疏丛林', modified_jungle_edge: '变种丛林边缘',
+    bamboo_jungle: '竹林', bamboo_jungle_hills: '竹林山丘',
+    badlands: '恶地', eroded_badlands: '风蚀恶地', wooded_badlands: '繁茂的恶地', wooded_badlands_plateau: '繁茂的恶地高原',
+    modified_wooded_badlands_plateau: '变种繁茂恶地高原', badlands_plateau: '恶地高原', modified_badlands_plateau: '变种恶地高原',
+    mushroom_fields: '蘑菇岛', mushroom_field_shore: '蘑菇岛岸',
+    cherry_grove: '樱花树林', grove: '雪林', snowy_slopes: '积雪山坡', frozen_peaks: '冰封山峰',
+    jagged_peaks: '尖峭山峰', stony_peaks: '裸岩山峰', snowy_mountains: '积雪山地',
+    deep_dark: '深暗之域', dripstone_caves: '溶洞', lush_caves: '繁茂洞穴',
+    seasonal_forest: '季节性森林', rainforest: '雨林', shrubland: '灌木丛', the_void: '虚空',
+    nether_wastes: '下界荒地', crimson_forest: '绯红森林', warped_forest: '诡异森林',
+    soul_sand_valley: '灵魂沙峡谷', basalt_deltas: '玄武岩三角洲',
+    the_end: '末地', small_end_islands: '末地小岛', end_midlands: '末地内陆', end_highlands: '末地高地', end_barrens: '末地荒地',
+  };
+  const BIOME_FALLBACK_RGB = [111, 133, 119];
+  // 海洋 / 河流类群系（用于水域占比统计）
+  const WATER_BIOME_IDS = new Set([0, 7, 10, 11, 24, 44, 45, 46, 47, 48, 49, 50]);
+  function isWaterBiome(id) { return WATER_BIOME_IDS.has(id); }
 
+  // 3D 网格里按群系点缀树木（键为引擎英文群系名）
   const TREE_RULES = {
-    forest: { p: 0.05, color: '#3f7d3a' },
-    birch: { p: 0.042, color: '#6f9c4a' },
-    taiga: { p: 0.045, color: '#2f5a3c' },
-    snowy_taiga: { p: 0.035, color: '#406b58' },
-    jungle: { p: 0.085, color: '#2b8a3a' },
-    swamp: { p: 0.02, color: '#4a6a40' },
-    plains: { p: 0.006, color: '#4b8543' },
-    savanna: { p: 0.012, color: '#7a8a47' },
-    snowy_plains: { p: 0.004, color: '#5d7f6a' },
+    forest: { p: 0.05, color: '#3f7d3a' }, flower_forest: { p: 0.045, color: '#4e8f3f' },
+    birch_forest: { p: 0.045, color: '#7ba64e' }, birch_forest_hills: { p: 0.045, color: '#7ba64e' },
+    tall_birch_forest: { p: 0.045, color: '#7ba64e' }, tall_birch_hills: { p: 0.045, color: '#7ba64e' },
+    old_growth_birch_forest: { p: 0.045, color: '#7ba64e' },
+    dark_forest: { p: 0.07, color: '#2f6b34' }, dark_forest_hills: { p: 0.07, color: '#2f6b34' },
+    taiga: { p: 0.05, color: '#2f5a3c' }, taiga_hills: { p: 0.05, color: '#2f5a3c' }, taiga_mountains: { p: 0.05, color: '#2f5a3c' },
+    snowy_taiga: { p: 0.04, color: '#406b58' }, snowy_taiga_hills: { p: 0.04, color: '#406b58' }, snowy_taiga_mountains: { p: 0.04, color: '#406b58' },
+    giant_tree_taiga: { p: 0.06, color: '#2c5b3c' }, giant_tree_taiga_hills: { p: 0.06, color: '#2c5b3c' },
+    giant_spruce_taiga: { p: 0.06, color: '#2c5b3c' }, giant_spruce_taiga_hills: { p: 0.06, color: '#2c5b3c' },
+    old_growth_pine_taiga: { p: 0.06, color: '#2c5b3c' }, old_growth_spruce_taiga: { p: 0.06, color: '#2c5b3c' },
+    jungle: { p: 0.09, color: '#2b8a3a' }, jungle_hills: { p: 0.09, color: '#2b8a3a' }, modified_jungle: { p: 0.09, color: '#2b8a3a' },
+    bamboo_jungle: { p: 0.09, color: '#3a9642' }, bamboo_jungle_hills: { p: 0.09, color: '#3a9642' }, sparse_jungle: { p: 0.05, color: '#2b8a3a' },
+    swamp: { p: 0.02, color: '#4a6a40' }, swamp_hills: { p: 0.02, color: '#4a6a40' }, mangrove_swamp: { p: 0.03, color: '#3d6b46' },
+    plains: { p: 0.006, color: '#4b8543' }, sunflower_plains: { p: 0.008, color: '#4b8543' }, meadow: { p: 0.004, color: '#5a8f55' },
+    savanna: { p: 0.012, color: '#7a8a47' }, windswept_savanna: { p: 0.012, color: '#7a8a47' }, shattered_savanna: { p: 0.012, color: '#7a8a47' },
+    snowy_plains: { p: 0.004, color: '#5d7f6a' }, snowy_tundra: { p: 0.004, color: '#5d7f6a' },
+    cherry_grove: { p: 0.03, color: '#e6a8c8' }, pale_garden: { p: 0.05, color: '#6f8a7a' },
   };
 
   const PROFILES = {
@@ -319,9 +349,12 @@
     const base = resolveVersion(key);
     for (const g of buildVersionGroups(true)) {
       const hit = g.items.find((it) => it.key === base.key);
-      if (hit) return { ...base, label: hit.label, profile: hit.profile };
+      if (hit) {
+        const releaseTime = hit.releaseTime || '';
+        return { ...base, label: hit.label, profile: hit.profile, releaseTime, mc: mcForVersion(base.key, releaseTime) };
+      }
     }
-    return base;
+    return { ...base, releaseTime: '', mc: mcForVersion(base.key, '') };
   }
 
   function loadLocalVersions(force) {
@@ -392,41 +425,16 @@
     return `java:${local ? local.gameVersion : vid}`;
   }
 
-  // ---------------- 地形生成 ----------------
+  // ---------------- 地形高度（近似噪声，仅用于 3D 预览网格） ----------------
+  // 2D 地图的群系、结构、出生点、要塞全部由下面的 Cubiomes WASM 引擎按真实世界生成算法计算；
+  // 只有 3D 立体预览的地表高度/海平面沿用轻量噪声近似，让 3D 预览保持流畅。
 
   function normalizeSize(size) {
     const n = Math.round(Number(size)) || 128;
     return clamp(n, 64, 192);
   }
 
-  function classify(profileKey, h, sea, temp, humid, weird) {
-    if (h <= sea - 8) return BIOME_INDEX.deep_ocean;
-    if (h <= sea) return BIOME_INDEX.ocean;
-    if (h <= sea + 1) return BIOME_INDEX.beach;
-
-    const rise = h - sea;
-    if (rise >= 46) return temp < 0.08 ? BIOME_INDEX.snowy_peaks : BIOME_INDEX.stony_peaks;
-    if (rise >= 30) return temp < -0.28 ? BIOME_INDEX.snowy_peaks : BIOME_INDEX.mountains;
-
-    if (temp < -0.3) return humid > 0.02 ? BIOME_INDEX.snowy_taiga : BIOME_INDEX.snowy_plains;
-    if (temp < 0.03) {
-      if (humid > 0.2) return BIOME_INDEX.taiga;
-      if (humid > 0.0) return BIOME_INDEX.birch;
-      return BIOME_INDEX.plains;
-    }
-    if (temp > 0.34) {
-      if (humid < -0.22) return weird > 0.3 ? BIOME_INDEX.badlands : BIOME_INDEX.desert;
-      if (humid > 0.24) return BIOME_INDEX.jungle;
-      if (humid > 0.06) return BIOME_INDEX.forest;
-      return BIOME_INDEX.savanna;
-    }
-    if (humid > 0.3) return temp > 0.2 ? BIOME_INDEX.jungle : BIOME_INDEX.forest;
-    if (humid > 0.16) return (rise <= 5 && weird > 0.05) ? BIOME_INDEX.swamp : BIOME_INDEX.forest;
-    if (humid > -0.05) return weird > 0.2 ? BIOME_INDEX.birch : BIOME_INDEX.forest;
-    return BIOME_INDEX.plains;
-  }
-
-  // 对噪声做粗采样求均值 / 标准差，把不同种子的分布归一到一致的量纲，避免某些种子全是海、某些全是陆
+  // 对噪声做粗采样求均值 / 标准差，把不同种子的分布归一到一致的量纲
   function normalizeField(noise, ox, oz, freq, octaves, gain, zMul, half, span) {
     const steps = 12;
     let sum = 0;
@@ -447,19 +455,11 @@
     return { mean, sd };
   }
 
-  // 世界坐标采样器：输入「世界方块坐标 (bx, bz)」，输出打包值 (群系 << 8 | 高度)。
-  // 归一化统计固定在世界窗口 [-1024, 1024] 上计算，温度 / 湿度梯度按世界坐标平滑变化，
-  // 因此同一世界在 5×5、20×20、512×512 区块或不同缩放瓦片下看到的地形完全一致。
-  function makeSampler(opts) {
-    const o = opts || {};
-    const profileKey = PROFILES[o.profile] ? o.profile : 'modern';
-    const profile = PROFILES[profileKey];
-    const profileLabel = o.label ? String(o.label) : profile.label;
-    const seedInfo = parseSeed(o.seed == null ? '云杉' : o.seed);
+  function makeHeightFn(seedInfo, profileKey) {
+    const profile = PROFILES[profileKey] || PROFILES.modern;
     const root = mix32((seedInfo.hash ^ 0x9e3779b9) >>> 0);
     const rand = mulberry32(root);
     const shift = () => rand() * 512;
-
     const nCont = makeNoise(mix32(root ^ 0x1b873593));
     const nEro = makeNoise(mix32(root ^ 0x2f1b3c4d));
     const nRdg = makeNoise(mix32(root ^ 0x51ed270b));
@@ -474,7 +474,6 @@
     const oTemp = shift();
     const oHumid = shift();
     const oWeird = shift();
-
     const sea = profile.sea;
     const NORM_R = 1024;
     const norm = (raw, st, targetSd) => ((raw - st.mean) / st.sd) * targetSd;
@@ -486,7 +485,7 @@
     const stHumid = normalizeField(nHumid, oHumid, oHumid, 0.0072, 2, 0.5, 0.77, NORM_R, NORM_R * 2);
     const stWeird = normalizeField(nWeird, oWeird, oWeird, 0.009, 2, 0.5, 0.61, NORM_R, NORM_R * 2);
 
-    function sample(bx, bz) {
+    return function heightAt(bx, bz) {
       const x = bx + 0.5;
       const z = bz + 0.5;
       const cont = clamp(norm(fbm(nCont, (x + oCont) * 0.0046, (z + oCont * 0.71) * 0.0046, 4, 2.0, 0.5), stCont, 0.5), -1.4, 1.4);
@@ -521,7 +520,6 @@
             + hill * (6 + mountain * 27) + det * 2.0;
         }
       } else if (profileKey === 'beta') {
-        // 远古版本：更平缓的基底 + 更狂野的脊线
         if (cont < -0.18) {
           h = sea - 1.0 + (cont + 0.18) * 30 + det * 2.2;
         } else {
@@ -529,7 +527,6 @@
           h = sea + 1.0 + cont * 15 + ridge * (12 + cont * 14) + det * (5.5 + cont * 2);
         }
       } else {
-        // 基岩版（最新）：更粗犷的山脊与更宽的海岸
         if (cont < -0.22) {
           h = sea - 2.0 + (cont + 0.22) * 38 + det * 2.5;
         } else {
@@ -540,70 +537,466 @@
             + mountain * (ridge * 40 + 6) + det * (2.2 + mountain * 2.0);
         }
       }
+      return Math.round(clamp(h, 2, profile.maxHeight));
+    };
+  }
 
-      h = Math.round(clamp(h, 2, profile.maxHeight));
-      const b = classify(profileKey, h, sea, temp, humid, weird);
-      return (b << 8) | h;
+  // ---------------- Cubiomes WASM 引擎（真实群系 / 结构 / 出生点 / 要塞） ----------------
+  // 世界生成算法来自 Cubiomes（MIT，Cubitect）编译成的 WebAssembly，打包在 js/vendor/ 下：
+  //   seed_engine_wasm.js  base64 内嵌的 wasm 字节
+  //   seed_engine.js      经典脚本版 Emscripten 加载器（挂到 __SpruceSeedEngineLoader）
+  // 群系、结构位置、出生点、要塞都按所选 Minecraft Java 版本的生成算法计算，与游戏内一致。
+
+  const ENGINE_MC_LATEST = 28;
+  const BIOME_SAMPLE_Y = 64;
+  let ENGINE = null;
+  let ENGINE_PROMISE = null;
+  let ENGINE_ERROR = '';
+
+  function decodeUtf8(bytes) {
+    if (typeof TextDecoder !== 'undefined') return new TextDecoder().decode(bytes);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 1) s += String.fromCharCode(bytes[i]);
+    return s;
+  }
+
+  function loadEngine() {
+    if (ENGINE) return Promise.resolve(ENGINE);
+    if (ENGINE_PROMISE) return ENGINE_PROMISE;
+    ENGINE_PROMISE = new Promise((resolve) => {
+      const loader = typeof globalThis !== 'undefined' ? globalThis.__SpruceSeedEngineLoader : null;
+      const b64 = typeof globalThis !== 'undefined' ? globalThis.SPRUCE_SEED_ENGINE_WASM_B64 : '';
+      if (typeof loader !== 'function' || typeof b64 !== 'string' || !b64) {
+        ENGINE_ERROR = '引擎文件未加载';
+        resolve(null);
+        return;
+      }
+      let bytes;
+      try {
+        const bin = atob(b64);
+        bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      } catch (err) {
+        ENGINE_ERROR = String((err && err.message) || err);
+        resolve(null);
+        return;
+      }
+      let settled = false;
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        ENGINE_ERROR = String((err && err.message) || err || 'engine init failed');
+        resolve(null);
+      };
+      try {
+        loader({
+          print() {},
+          printErr() {},
+          instantiateWasm(info, cb) {
+            WebAssembly.instantiate(bytes, info).then((res) => cb(res.instance), fail);
+          },
+        }).then((mod) => {
+          if (settled) return;
+          try {
+            const rc = mod._wasm_init();
+            if (rc !== 0) throw new Error(`wasm_init ${rc}`);
+            ENGINE = wrapEngine(mod);
+            settled = true;
+            ENGINE_ERROR = '';
+            resolve(ENGINE);
+          } catch (err) { fail(err); }
+        }, fail);
+      } catch (err) { fail(err); }
+    });
+    return ENGINE_PROMISE;
+  }
+
+  function rgbHex(r, g, b) {
+    const h = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0');
+    return `#${h(r)}${h(g)}${h(b)}`;
+  }
+
+  function wrapEngine(mod) {
+    const SCRATCH_BYTES = 1 << 20; // 262144 个 i32：一次最多批量生成 512×512 个群系单元
+    const scratch = mod._malloc(SCRATCH_BYTES);
+    const posPtr = mod._malloc(64);
+    const strPtr = mod._malloc(256);
+    const maxCells = SCRATCH_BYTES >> 2;
+    const eng = { mod, scratch, posPtr, maxCells, palette: null };
+
+    const utf8 = (ptr, len) => (ptr && len > 0 ? decodeUtf8(mod.HEAPU8.subarray(ptr, ptr + len)) : '');
+
+    // 群系配色表：Cubiomes 的 256×3 调色板（与 Chunkbase 风格一致）
+    try {
+      mod._wasm_biome_colors(scratch);
+      const raw = mod.HEAPU8.slice(scratch, scratch + 768);
+      const palette = new Array(256);
+      for (let i = 0; i < 256; i += 1) {
+        let r = raw[i * 3];
+        let g = raw[i * 3 + 1];
+        let b = raw[i * 3 + 2];
+        if (r + g + b < 24) { r = BIOME_FALLBACK_RGB[0]; g = BIOME_FALLBACK_RGB[1]; b = BIOME_FALLBACK_RGB[2]; }
+        palette[i] = {
+          rgb: [r, g, b],
+          color: rgbHex(r, g, b),
+          side: rgbHex(r * 0.68, g * 0.68, b * 0.68),
+        };
+      }
+      eng.palette = palette;
+    } catch { eng.palette = null; }
+
+    eng.versionFromString = function versionFromString(str) {
+      try {
+        const s = String(str || '');
+        if (!s || s.length > 60) return -1;
+        const u8 = mod.HEAPU8;
+        for (let i = 0; i < s.length; i += 1) u8[strPtr + i] = s.charCodeAt(i) & 0x7f;
+        u8[strPtr + s.length] = 0;
+        return mod._wasm_version_from_string(strPtr) | 0;
+      } catch { return -1; }
+    };
+
+    eng.biomeName = function biomeName(mc, id) {
+      try {
+        const len = mod._wasm_biome_name_length(mc, id);
+        if (!len) return '';
+        return utf8(mod._wasm_biome_name_ptr(mc, id), len);
+      } catch { return ''; }
+    };
+
+    eng.regionSize = function regionSize(stype, mc) {
+      try { return mod._wasm_structure_region_size(stype, mc) | 0; } catch { return 0; }
+    };
+
+    eng.createCtx = function createCtx(mc, lo, hi) {
+      try { return mod._wasm_create(mc, 0, lo, hi) | 0; } catch { return 0; }
+    };
+    eng.destroyCtx = function destroyCtx(ctx) {
+      try { if (ctx) mod._wasm_destroy(ctx); } catch { /* ignore */ }
+    };
+
+    // 单点群系：x、z 为方块坐标。注意引擎的 scale 参数表示「坐标单位」——
+    // scale = 1 时传入方块坐标（与 generate_biomes(scale=1) 逐方块一致），
+    // scale = 4 时必须传入 4×4 方块群系单元的坐标（方块坐标 >> 2），不能直接传方块坐标。
+    eng.biomeAt = function biomeAt(ctx, x, y, z) {
+      return mod._wasm_ctx_get_biome(ctx, 1, x, y, z) | 0;
+    };
+
+    // 批量群系：cubiomes 的 Range 坐标以「scale 单元」为单位，输出 w×h 个群系 id（行优先）
+    // 返回的视图直接指向内部暂存区，调用方需在下一次引擎调用前读取完
+    eng.fillBiomes = function fillBiomes(ctx, cellX, cellZ, w, h, scale, y) {
+      if (w <= 0 || h <= 0 || w * h > maxCells) return null;
+      const rc = mod._wasm_ctx_generate_biomes(ctx, cellX, cellZ, w, h, scale, y, scratch);
+      if (rc !== 0) return null;
+      return new Int32Array(mod.HEAP32.buffer, scratch, w * h);
+    };
+
+    eng.spawn = function spawn(ctx) {
+      try {
+        if (mod._wasm_ctx_get_spawn(ctx, posPtr) !== 1) return null;
+        const v = new Int32Array(mod.HEAP32.buffer, posPtr, 2);
+        return { x: v[0], z: v[1] };
+      } catch { return null; }
+    };
+
+    // 结构候选位置：区域坐标 (rx, rz) → 结构所在方块坐标；该区域没有候选点时返回 null
+    eng.structurePos = function structurePos(stype, mc, lo, hi, rx, rz) {
+      if (mod._wasm_structure_pos(stype, mc, lo, hi, rx, rz, posPtr) !== 1) return null;
+      const v = new Int32Array(mod.HEAP32.buffer, posPtr, 2);
+      return { x: v[0], z: v[1] };
+    };
+
+    eng.viable = function viable(ctx, stype, x, z) {
+      return mod._wasm_ctx_structure_viable(ctx, stype, x, z) === 1;
+    };
+
+    return eng;
+  }
+
+  // ---------------- 版本号 → 引擎版本枚举（mc） ----------------
+
+  // 1.M → 引擎 enum（1.7.10 = 10 … 1.12.2 = 15 … 1.21 = 28）
+  const JAVA_MINOR_MC = { 0: 3, 1: 4, 2: 5, 3: 6, 4: 7, 5: 8, 6: 9, 7: 10, 8: 11, 9: 12, 10: 13, 11: 14, 12: 15, 13: 16, 14: 17, 15: 18, 16: 19, 17: 21, 18: 22, 19: 23, 20: 25, 21: 28 };
+  const MC_RELEASE_DATES = [
+    [Date.parse('2024-06-13T00:00:00Z'), 28],
+    [Date.parse('2023-06-07T00:00:00Z'), 25],
+    [Date.parse('2022-06-07T00:00:00Z'), 24],
+    [Date.parse('2022-02-28T00:00:00Z'), 22],
+    [Date.parse('2021-06-08T00:00:00Z'), 21],
+    [Date.parse('2020-06-23T00:00:00Z'), 20],
+    [Date.parse('2019-12-10T00:00:00Z'), 19],
+    [Date.parse('2019-04-23T00:00:00Z'), 18],
+    [Date.parse('2018-10-24T00:00:00Z'), 17],
+    [Date.parse('2018-07-18T00:00:00Z'), 16],
+    [Date.parse('2017-06-07T00:00:00Z'), 15],
+    [Date.parse('2016-06-08T00:00:00Z'), 14],
+    [Date.parse('2016-02-29T00:00:00Z'), 13],
+    [Date.parse('2014-07-30T00:00:00Z'), 12],
+    [Date.parse('2014-06-26T00:00:00Z'), 11],
+    [Date.parse('2013-10-25T00:00:00Z'), 10],
+    [Date.parse('2013-06-13T00:00:00Z'), 9],
+    [Date.parse('2013-03-13T00:00:00Z'), 8],
+    [Date.parse('2013-01-09T00:00:00Z'), 7],
+    [Date.parse('2012-08-01T00:00:00Z'), 6],
+    [Date.parse('2012-03-01T00:00:00Z'), 5],
+    [Date.parse('2012-01-12T00:00:00Z'), 4],
+    [Date.parse('2011-11-18T00:00:00Z'), 3],
+    [Date.parse('2011-09-14T00:00:00Z'), 2],
+    [Date.parse('2011-06-30T00:00:00Z'), 1],
+  ];
+
+  function mcForJavaName(name) {
+    const raw = String(name || '').trim().toLowerCase();
+    if (ENGINE) {
+      const hit = ENGINE.versionFromString(raw);
+      if (hit >= 1 && hit <= ENGINE_MC_LATEST) return hit;
+    }
+    if (!raw) return ENGINE_MC_LATEST;
+    if (/^(b1\.|a1\.|c0\.|inf-|infdev|indev|rd-|beta|alpha)/.test(raw)) return 1;
+    const rel = /^1\.(\d+)(?:\.(\d+))?/.exec(raw);
+    if (rel) {
+      const minor = Number(rel[1]);
+      const patch = rel[2] === undefined ? 0 : Number(rel[2]);
+      if (minor === 16) return patch === 1 ? 19 : 20;
+      if (minor === 19) return patch === 2 ? 23 : 24;
+      if (minor >= 21) return ENGINE_MC_LATEST;
+      if (JAVA_MINOR_MC[minor] !== undefined) return JAVA_MINOR_MC[minor];
+      return ENGINE_MC_LATEST;
+    }
+    return 0; // 快照等无法直接识别的名称 → 由发布日期回退
+  }
+
+  function mcForDate(iso) {
+    const t = Date.parse(iso || '');
+    if (!Number.isFinite(t)) return 0;
+    for (let i = 0; i < MC_RELEASE_DATES.length; i += 1) {
+      if (t >= MC_RELEASE_DATES[i][0]) return MC_RELEASE_DATES[i][1];
+    }
+    return 1;
+  }
+
+  // 种子地图版本键（java:1.12.2 / bedrock:latest 等）→ 引擎版本枚举
+  function mcForVersion(key, releaseTime) {
+    const v = resolveVersion(key);
+    if (v.type === 'bedrock') return ENGINE_MC_LATEST;
+    const byName = mcForJavaName(v.name);
+    if (byName) return byName;
+    return mcForDate(releaseTime) || ENGINE_MC_LATEST;
+  }
+
+  // 64 位世界种子拆成两个无符号 32 位半字（引擎接口以 f64 接收，按 uint32 截断）
+  function seedHalves(seed64) {
+    let v;
+    try { v = BigInt.asUintN(64, BigInt(String(seed64 == null ? '0' : seed64).trim() || '0')); } catch { v = 0n; }
+    return { lo: Number(v & 0xffffffffn), hi: Number((v >> 32n) & 0xffffffffn) };
+  }
+
+  const biomeTableCache = new Map();
+  function biomeTable(mc) {
+    const key = clamp(Number(mc) || ENGINE_MC_LATEST, 1, ENGINE_MC_LATEST);
+    if (biomeTableCache.has(key)) return biomeTableCache.get(key);
+    const eng = ENGINE;
+    const list = new Array(256);
+    for (let id = 0; id < 256; id += 1) {
+      const raw = eng ? eng.biomeName(key, id) : '';
+      const named = Boolean(raw && raw !== 'unknown');
+      const pal = eng && eng.palette ? eng.palette[id] : null;
+      const rgb = pal ? pal.rgb : BIOME_FALLBACK_RGB;
+      list[id] = {
+        id,
+        key: named ? raw : `unknown_${id}`,
+        name: named ? (BIOME_ZH[raw] || raw) : '未知群系',
+        color: pal && named ? pal.color : '#6f8577',
+        side: pal && named ? pal.side : '#50615a',
+        rgb: named ? rgb : BIOME_FALLBACK_RGB,
+        water: isWaterBiome(id),
+      };
+    }
+    biomeTableCache.set(key, list);
+    return list;
+  }
+
+  const BIOME_FALLBACK_DEF = { key: 'unknown', name: '未知群系', color: '#6f8577', side: '#50615a', rgb: BIOME_FALLBACK_RGB };
+
+  // ---------------- 结构标记目录（与游戏内真实世界生成一致） ----------------
+  // stype 为 Cubiomes 结构枚举；special = 出生点 / 要塞（单独算法）；overlay = 史莱姆区块图层。
+  // 某个结构是否出现在所选版本由引擎的 structure_region_size(stype, mc) 决定（返回 0 表示该版本不生成）。
+
+  const VILLAGE_NAMES = { plains: '平原村庄', desert: '沙漠村庄', savanna: '热带草原村庄', taiga: '针叶林村庄', snowy_plains: '积雪村庄', snowy_tundra: '积雪村庄', snowy_taiga: '积雪村庄', sunflower_plains: '平原村庄', meadow: '平原村庄' };
+
+  // shape：0 = 地表结构 / 1 = 地下结构 / 2 = 世界出生点 / 3 = 区块图层（不画图钉）
+  const MARKERS = [
+    { key: 'spawn', name: '世界出生点', color: '#f2c230', shape: 2, special: true, note: '玩家首次进入世界时的出生位置' },
+    { key: 'village', name: '村庄', color: '#f0a020', shape: 0, stype: 5, sub: (b) => VILLAGE_NAMES[b.key] || '村庄', note: '村民与铁傀儡聚集的聚落' },
+    { key: 'outpost', name: '掠夺者前哨站', color: '#8a5a3a', shape: 0, stype: 10, note: '掠夺者队长驻守的塔楼' },
+    { key: 'mansion', name: '林地府邸', color: '#7b4a2d', shape: 0, stype: 9, note: '远离出生点的灾厄村民宅邸' },
+    { key: 'monument', name: '海底神殿', color: '#2f8fbf', shape: 0, stype: 8, note: '远古守卫者守护的海底建筑' },
+    { key: 'desert_pyramid', name: '沙漠神殿', color: '#e3b43c', shape: 0, stype: 1, note: '地下的四个宝箱与 TNT 陷阱' },
+    { key: 'jungle_temple', name: '丛林神庙', color: '#2f9e63', shape: 0, stype: 2, note: '带绊线机关与发射器的石质神庙' },
+    { key: 'swamp_hut', name: '沼泽小屋', color: '#5b8c4a', shape: 0, stype: 3, note: '女巫居住的高脚小屋' },
+    { key: 'igloo', name: '雪屋', color: '#8fd0ea', shape: 0, stype: 4, note: '部分雪屋带有秘密地下室' },
+    { key: 'ruined_portal', name: '废弃传送门', color: '#9b59d0', shape: 0, stype: 11, note: '1.16 起带金块与哭曜石的下界传送门遗迹' },
+    { key: 'ocean_ruins', name: '海底废墟', color: '#58a7a0', shape: 0, stype: 6, note: '1.13 起可能藏有藏宝图的海底遗迹' },
+    { key: 'shipwreck', name: '沉船', color: '#6d5b45', shape: 0, stype: 7, note: '1.13 起带宝箱、地图或补给的海底沉船' },
+    { key: 'buried_treasure', name: '埋藏的宝藏', color: '#e0b84f', shape: 0, stype: 14, note: '1.13 起沙滩下藏有海洋之心的宝藏箱' },
+    { key: 'trail_ruins', name: '古迹废墟', color: '#b98a5a', shape: 0, stype: 23, note: '1.20 起可用刷子考古的砖石遗迹' },
+    { key: 'desert_well', name: '沙漠水井', color: '#d8c070', shape: 0, stype: 16, note: '沙漠中的砂岩小水井' },
+    { key: 'trial_chambers', name: '试炼密室', color: '#d9772b', shape: 1, deep: true, stype: 24, note: '1.21 起铜灯与试炼刷怪笼构成的地下密室' },
+    { key: 'ancient_city', name: '远古城市', color: '#3f6e8c', shape: 1, deep: true, stype: 13, note: '1.19 起深板岩层的幽匿古城，有回声碎片与快速潜行附魔' },
+    { key: 'stronghold', name: '要塞', color: '#4f8f78', shape: 1, deep: true, special: true, note: '末地传送门所在，按环形分布' },
+    { key: 'mineshaft', name: '废弃矿井', color: '#8e8e8e', shape: 1, deep: true, stype: 15, note: '带铁轨、蜘蛛网与刷怪笼的地下矿道' },
+    { key: 'amethyst_geode', name: '紫晶洞', color: '#a06fd0', shape: 1, deep: true, stype: 17, note: '1.17 起紫水晶、方解石与平滑玄武岩构成的地下晶洞' },
+    { key: 'slime', name: '史莱姆区块', color: '#4ccf5a', shape: 3, overlay: true, note: '史莱姆可自然生成的区块（约 1/10）' },
+  ];
+  const MARKERS_BY_KEY = {};
+  MARKERS.forEach((d) => { MARKERS_BY_KEY[d.key] = d; });
+
+  function markerAvailable(def, mc) {
+    if (!def) return false;
+    if (def.overlay || def.special) return true;
+    if (def.stype === undefined || !ENGINE) return false;
+    return ENGINE.regionSize(def.stype, mc) > 0;
+  }
+
+  function availableMarkers(mc) {
+    return MARKERS.filter((d) => markerAvailable(d, mc));
+  }
+
+  // ---------------- 世界坐标采样器 ----------------
+
+  function resolveMc(o) {
+    if (o && o.mc !== undefined && o.mc !== null && Number.isFinite(Number(o.mc)) && Number(o.mc) > 0) {
+      return clamp(Math.round(Number(o.mc)), 1, ENGINE_MC_LATEST);
+    }
+    if (o && o.version) return mcForVersion(o.version, o.releaseTime);
+    const legacy = o && o.profile && LEGACY_PROFILE_VERSION[o.profile];
+    return mcForVersion(legacy || 'java:1.21.4', o && o.releaseTime);
+  }
+
+  // 输入「世界方块坐标 (bx, bz)」，输出打包值 (群系 id << 8 | 近似高度)。
+  // 群系来自 Cubiomes 引擎的真实世界生成；高度来自近似噪声（仅 3D 预览 / 图钉投影使用）。
+  function makeSampler(opts) {
+    const o = opts || {};
+    const profileKey = PROFILES[o.profile] ? o.profile : 'modern';
+    const profile = PROFILES[profileKey];
+    const profileLabel = o.label ? String(o.label) : profile.label;
+    const seedInfo = parseSeed(o.seed == null ? '云杉' : o.seed);
+    const eng = ENGINE;
+    if (!eng) throw new Error('种子地图引擎尚未初始化');
+    const mc = resolveMc(o);
+    const halves = seedHalves(seedInfo.seed64);
+    const ctx = eng.createCtx(mc, halves.lo, halves.hi);
+    if (!ctx) throw new Error('无法创建世界生成上下文');
+    const heightAt = makeHeightFn(seedInfo, profileKey);
+    const table = biomeTable(mc);
+    let disposed = false;
+
+    function biomeAt(bx, bz) {
+      return eng.biomeAt(ctx, Math.floor(bx), BIOME_SAMPLE_Y, Math.floor(bz));
+    }
+    function sample(bx, bz) {
+      const x = Math.floor(bx);
+      const z = Math.floor(bz);
+      const id = eng.biomeAt(ctx, x, BIOME_SAMPLE_Y, z);
+      const h = heightAt(x, z);
+      return ((id & 0xff) << 8) | (h & 0xff);
     }
 
     return {
       seedInfo,
+      mc,
       profileKey,
       profile,
       profileLabel,
-      sea,
+      sea: profile.sea,
       maxHeight: profile.maxHeight,
+      table,
+      ctx,
+      biomeAt,
+      heightAt,
       sample,
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        try { eng.destroyCtx(ctx); } catch { /* ignore */ }
+      },
     };
   }
 
   /**
    * 按种子生成完整高度场与群系数组（3D 网格与离线测试用；2D 界面请用 createMap）。
-   * @param {{seed?: string|number, profile?: string, size?: number, chunks?: number, label?: string}} opts
+   * @param {{seed?: string|number, profile?: string, version?: string, mc?: number, size?: number, chunks?: number, label?: string}} opts
    */
   function generate(opts) {
     const o = opts || {};
     const chunkMode = Number(o.chunks) > 0;
     const chunkN = chunkMode ? Math.min(clampChunks(o.chunks), DIRECT_CHUNK_LIMIT) : 0;
     const size = chunkMode ? chunkN * 16 : normalizeSize(o.size);
-    const sampler = makeSampler({ seed: o.seed, profile: o.profile, label: o.label });
+    const sampler = makeSampler({ seed: o.seed, profile: o.profile, version: o.version, mc: o.mc, releaseTime: o.releaseTime, label: o.label });
     const profileKey = sampler.profileKey;
     const profile = sampler.profile;
     const sea = sampler.sea;
     const origin = -Math.floor(size / 2); // 地图左上角对应的世界方块坐标
+    const eng = ENGINE;
+    const table = sampler.table;
+    const mc = sampler.mc;
 
     const heights = new Uint8Array(size * size);
     const biomes = new Uint8Array(size * size);
     const count = size * size;
-    const biomeCounts = new Array(BIOMES.length).fill(0);
+    const biomeCounts = new Uint32Array(256);
     let minH = 255;
     let maxH = 0;
-    let landCount = 0;
     let sumH = 0;
+    let waterCount = 0;
 
+    // 真实群系：逐方块（scale = 1）分块批量生成（引擎暂存区一次最多容纳 512×512 个群系单元）
+    const biomeIds = new Uint8Array(count);
+    const TILE = 512;
+    for (let tz = 0; tz < size; tz += TILE) {
+      const th = Math.min(TILE, size - tz);
+      for (let tx = 0; tx < size; tx += TILE) {
+        const tw = Math.min(TILE, size - tx);
+        const ids = eng.fillBiomes(sampler.ctx, origin + tx, origin + tz, tw, th, 1, BIOME_SAMPLE_Y);
+        if (ids) {
+          for (let r = 0; r < th; r += 1) {
+            const src = r * tw;
+            const dst = (tz + r) * size + tx;
+            for (let c = 0; c < tw; c += 1) biomeIds[dst + c] = ids[src + c] & 0xff;
+          }
+        } else {
+          for (let r = 0; r < th; r += 1) {
+            for (let c = 0; c < tw; c += 1) biomeIds[(tz + r) * size + tx + c] = sampler.sample(origin + tx + c, origin + tz + r) >> 8 & 0xff;
+          }
+        }
+      }
+    }
     for (let row = 0; row < size; row += 1) {
       for (let col = 0; col < size; col += 1) {
-        const pk = sampler.sample(col + origin, row + origin);
-        const h = pk & 255;
-        const b = pk >> 8;
         const idx = row * size + col;
+        const h = sampler.heightAt(col + origin, row + origin);
+        const b = biomeIds[idx];
         heights[idx] = h;
         biomes[idx] = b;
         biomeCounts[b] += 1;
+        if (isWaterBiome(b)) waterCount += 1;
         if (h < minH) minH = h;
         if (h > maxH) maxH = h;
         sumH += h;
-        if (h > sea) landCount += 1;
       }
     }
 
-    const legend = BIOMES.map((b) => ({ key: b.key, name: b.name, color: b.color, count: biomeCounts[b.id], pct: Math.round((biomeCounts[b.id] / count) * 1000) / 10 }))
-      .filter((b) => b.count > 0)
-      .sort((a, b) => b.count - a.count);
+    const legend = [];
+    for (let id = 0; id < 256; id += 1) {
+      if (!biomeCounts[id]) continue;
+      const b = table[id] || BIOME_FALLBACK_DEF;
+      legend.push({ id, key: b.key, name: b.name, color: b.color, count: biomeCounts[id], pct: Math.round((biomeCounts[id] / count) * 1000) / 10 });
+    }
+    legend.sort((a, b) => (b.count - a.count) || (a.id - b.id));
 
     // 史莱姆区块：按 Java 版判定公式
     // 3D 模式：地图的「1 格」当作 1 个区块映射到区块坐标；
-    // 2D 模式：1 格 = 1 个方块，每 16×16 格为一个区块，命中的区块整块铺满绿色掩码
+    // 2D 区块模式：1 格 = 1 个方块，每 16×16 格为一个区块，命中的区块整块铺满绿色掩码
     const slime = new Uint8Array(count);
     let slimeCount = 0;
     let slimeChunks = 0;
@@ -645,6 +1038,9 @@
     const gen = {
       seed: seedInfo.raw,
       seedInfo,
+      mc,
+      version: String(o.version || ''),
+      biomeTable: table,
       profile: profileKey,
       profileLabel: sampler.profileLabel,
       size,
@@ -661,11 +1057,13 @@
         minHeight: minH,
         maxHeight: maxH,
         meanHeight: Math.round((sumH / count) * 10) / 10,
-        waterPct: Math.round(((count - landCount) / count) * 1000) / 10,
+        waterPct: Math.round((waterCount / count) * 1000) / 10,
         biomeCount: legend.length,
       },
       legend,
+      sampler,
       is2dMap: false,
+      dispose() { if (this.sampler) this.sampler.dispose(); },
     };
     gen.markers = placeMarkers(gen);
     return gen;
@@ -673,41 +1071,39 @@
 
   /**
    * 2D 区块地图状态（5×5–512×512 区块）：不生成整张高分辨率数组，而是保留世界采样器；
-   * 界面按缩放级别把地图切成 32×32 像素的瓦片按需采样绘制，所以 512×512 区块也能快速打开、流畅缩放。
+   * 界面按缩放级别把地图切成 32×32 像素的瓦片按需查询引擎群系绘制，所以 512×512 区块也能快速打开、流畅缩放。
    */
   function createMap(opts) {
     const o = opts || {};
     const chunkN = clampChunks(o.chunks);
     const size = chunkN * 16;
     const origin = -Math.floor(size / 2);
-    const sampler = makeSampler({ seed: o.seed, profile: o.profile, label: o.label });
+    const sampler = makeSampler({ seed: o.seed, profile: o.profile, version: o.version, mc: o.mc, releaseTime: o.releaseTime, label: o.label });
+    const table = sampler.table;
     const sampleAt = (col, row) => sampler.sample(col + origin, row + origin);
 
-    // 48×48 粗采样：图例占比 / 海拔 / 水域（估算）
-    const G = 48;
-    const counts = new Array(BIOMES.length).fill(0);
-    let minH = 255;
-    let maxH = 0;
-    let sumH = 0;
-    let land = 0;
+    // 16×16 粗采样：真实群系占比 / 图例 / 水域占比
+    const G = 16;
+    const counts = new Uint32Array(256);
+    let water = 0;
     let total = 0;
     for (let j = 0; j < G; j += 1) {
       for (let i = 0; i < G; i += 1) {
         const col = Math.min(size - 1, Math.floor(((i + 0.5) / G) * size));
         const row = Math.min(size - 1, Math.floor(((j + 0.5) / G) * size));
-        const pk = sampleAt(col, row);
-        const h = pk & 255;
-        counts[pk >> 8] += 1;
-        if (h < minH) minH = h;
-        if (h > maxH) maxH = h;
-        sumH += h;
-        if (h > sampler.sea) land += 1;
+        const id = sampler.biomeAt(col + origin, row + origin) & 0xff;
+        counts[id] += 1;
+        if (isWaterBiome(id)) water += 1;
         total += 1;
       }
     }
-    const legend = BIOMES.map((b) => ({ key: b.key, name: b.name, color: b.color, count: counts[b.id], pct: Math.round((counts[b.id] / total) * 1000) / 10 }))
-      .filter((b) => b.count > 0)
-      .sort((a, b) => b.count - a.count);
+    const legend = [];
+    for (let id = 0; id < 256; id += 1) {
+      if (!counts[id]) continue;
+      const b = table[id] || BIOME_FALLBACK_DEF;
+      legend.push({ id, key: b.key, name: b.name, color: b.color, count: counts[id], pct: Math.round((counts[id] / total) * 1000) / 10 });
+    }
+    legend.sort((a, b) => (b.count - a.count) || (a.id - b.id));
 
     // 史莱姆区块数量：小范围精确统计，大范围按 64×64 区块抽样估算
     const cx0 = Math.floor(origin / 16);
@@ -735,6 +1131,9 @@
     const gen = {
       seed: seedInfo.raw,
       seedInfo,
+      mc: sampler.mc,
+      version: String(o.version || ''),
+      biomeTable: table,
       profile: sampler.profileKey,
       profileLabel: sampler.profileLabel,
       size,
@@ -748,10 +1147,10 @@
       slimeCount: slimeChunks * 256,
       slimeChunks,
       stats: {
-        minHeight: minH,
-        maxHeight: maxH,
-        meanHeight: Math.round((sumH / total) * 10) / 10,
-        waterPct: Math.round(((total - land) / total) * 1000) / 10,
+        minHeight: 0,
+        maxHeight: 0,
+        meanHeight: 0,
+        waterPct: Math.round((water / total) * 1000) / 10,
         biomeCount: legend.length,
         approx: true,
       },
@@ -759,48 +1158,204 @@
       sampler,
       sampleAt,
       is2dMap: true,
+      dispose() { if (this.sampler) this.sampler.dispose(); },
     };
     gen.markers = placeMarkers(gen);
     return gen;
   }
 
-  // ---------------- 结构标记（Chunkbase 同类标点） ----------------
-  // 标记位置由「种子 + 地形 / 群系」按各类结构的生成规则确定性推算，用来预览种子里的分布；
-  // 属于轻量估算，和游戏内真实世界生成（尤其快照、模组、群系微调）会有偏差。
+  // ---------------- 要塞（移植自 Cubiomes：initFirstStronghold / nextStronghold / locateBiome） ----------------
 
-  const LAND_BIOMES = ['plains', 'forest', 'birch', 'taiga', 'snowy_plains', 'snowy_taiga', 'mountains', 'snowy_peaks', 'stony_peaks', 'desert', 'savanna', 'jungle', 'swamp', 'badlands'];
-  const OCEAN_BIOMES = ['ocean', 'deep_ocean'];
-  const VILLAGE_BIOMES = ['plains', 'desert', 'savanna', 'taiga', 'snowy_plains', 'snowy_taiga'];
-  const VILLAGE_NAMES = { plains: '平原村庄', desert: '沙漠村庄', savanna: '热带草原村庄', taiga: '针叶林村庄', snowy_plains: '积雪村庄', snowy_taiga: '积雪村庄' };
+  const J_MASK48 = (1n << 48n) - 1n;
+  function jSetSeed(s48) {
+    return (BigInt.asUintN(64, BigInt(s48)) ^ 0x5deece66dn) & J_MASK48;
+  }
+  function jNext(state, bits) {
+    state.v = (state.v * 0x5deece66dn + 0xbn) & J_MASK48;
+    return Number(state.v >> BigInt(48 - bits));
+  }
+  function jNextInt(state, n) {
+    if (n <= 0) return 0;
+    const m = n - 1;
+    if ((m & n) === 0) return Number((BigInt(n) * BigInt(jNext(state, 31))) >> 31n);
+    let bits = jNext(state, 31);
+    let val = bits % n;
+    while (((bits - val + m) | 0) < 0) {
+      bits = jNext(state, 31);
+      val = bits % n;
+    }
+    return val;
+  }
+  function jNextDouble(state) {
+    const hi = BigInt(jNext(state, 26));
+    const lo = BigInt(jNext(state, 27));
+    return Number((hi << 27n) + lo) / 9007199254740992;
+  }
+  function jNextLong(state) {
+    const hi = BigInt(jNext(state, 32) >>> 0);
+    const lo = BigInt(jNext(state, 32) >>> 0);
+    return ((hi << 32n) | lo) & 0xffffffffffffn;
+  }
 
-  // shape：0 = 圆形图钉（地表）/ 1 = 菱形（地下）/ 2 = 星形（出生点）/ 3 = 区块图层（不画图钉）
-  const MARKERS = [
-    { key: 'spawn', name: '世界出生点', color: '#f2c230', shape: 2, salt: 1, special: true, note: '玩家首次进入世界时的出生位置' },
-    { key: 'village', name: '村庄', color: '#f0a020', shape: 0, salt: 11, spacing: 30, prob: 0.65, tries: 6, allow: VILLAGE_BIOMES, sub: (b) => VILLAGE_NAMES[b.key] || '村庄', note: '村民与铁傀儡聚集的聚落（按生物群系分 5 种）' },
-    { key: 'outpost', name: '掠夺者前哨站', color: '#8a5a3a', shape: 0, salt: 12, spacing: 32, prob: 0.55, tries: 6, allow: LAND_BIOMES, note: '掠夺者队长驻守的塔楼' },
-    { key: 'desert_pyramid', name: '沙漠神殿', color: '#e3b43c', shape: 0, salt: 13, spacing: 28, prob: 0.64, tries: 6, allow: ['desert'], note: '地下的四个宝箱与 TNT 陷阱' },
-    { key: 'jungle_temple', name: '丛林神庙', color: '#2f9e63', shape: 0, salt: 14, spacing: 30, prob: 0.62, tries: 6, allow: ['jungle'], note: '带绊线机关与发射器的石质神庙' },
-    { key: 'swamp_hut', name: '沼泽小屋', color: '#5b8c4a', shape: 0, salt: 15, spacing: 28, prob: 0.55, tries: 6, allow: ['swamp'], note: '女巫居住的高脚小屋' },
-    { key: 'igloo', name: '雪屋', color: '#8fd0ea', shape: 0, salt: 16, spacing: 28, prob: 0.5, tries: 6, allow: ['snowy_plains', 'snowy_taiga'], note: '部分雪屋带有秘密地下室' },
-    { key: 'mansion', name: '林地府邸', color: '#7b4a2d', shape: 0, salt: 17, spacing: 40, prob: 0.55, tries: 6, allow: ['forest', 'birch', 'taiga', 'mountains'], far: 0.16, note: '远离出生点的灾厄村民宅邸' },
-    { key: 'monument', name: '海底神殿', color: '#2f8fbf', shape: 0, salt: 18, spacing: 32, prob: 0.72, tries: 6, allow: OCEAN_BIOMES, note: '远古守卫者守护的海底建筑' },
-    { key: 'ocean_ruins', name: '海底废墟', color: '#58a7a0', shape: 0, salt: 19, spacing: 26, prob: 0.78, copies: 2, tries: 3, allow: ['ocean', 'deep_ocean', 'beach'], note: '可能藏有藏宝图' },
-    { key: 'shipwreck', name: '沉船', color: '#6d5b45', shape: 0, salt: 20, spacing: 26, prob: 0.75, copies: 2, tries: 3, allow: ['ocean', 'deep_ocean', 'beach'], note: '带宝箱、地图或补给的海底沉船' },
-    { key: 'buried_treasure', name: '埋藏的宝藏', color: '#e0b84f', shape: 0, salt: 21, spacing: 24, prob: 0.85, copies: 1, tries: 5, allow: ['beach'], note: '需要藏宝图定位的心形宝藏箱' },
-    { key: 'ruined_portal', name: '废弃传送门', color: '#9b59d0', shape: 0, salt: 22, spacing: 28, prob: 0.72, tries: 3, allow: LAND_BIOMES, note: '带金块与哭曜石的下界传送门遗迹' },
-    { key: 'trail_ruins', name: '古迹废墟', color: '#b98a5a', shape: 0, salt: 23, spacing: 30, prob: 0.62, tries: 4, allow: LAND_BIOMES, note: '可用刷子考古的砖石遗迹' },
-    { key: 'trial_chambers', name: '试炼密室', color: '#d9772b', shape: 1, deep: true, salt: 24, spacing: 30, prob: 0.74, tries: 4, allow: LAND_BIOMES, note: '铜灯与试炼刷怪笼构成的地下密室' },
-    { key: 'ancient_city', name: '远古城市', color: '#3f6e8c', shape: 1, deep: true, salt: 25, spacing: 34, prob: 0.7, tries: 4, allow: LAND_BIOMES, far: 0.08, note: '深板岩层的幽匿古城，有回声碎片与快速潜行附魔' },
-    { key: 'stronghold', name: '要塞', color: '#4f8f78', shape: 1, deep: true, salt: 26, special: true, note: '末地传送门所在，共 3 座呈环状分布' },
-    { key: 'mineshaft', name: '废弃矿井', color: '#8e8e8e', shape: 1, deep: true, salt: 27, spacing: 34, prob: 0.85, copies: 2, tries: 4, allow: LAND_BIOMES, note: '带铁轨、蜘蛛网与刷怪笼的地下矿道' },
-    { key: 'dungeon', name: '地牢', color: '#7a6f66', shape: 1, deep: true, salt: 28, spacing: 32, prob: 0.8, copies: 2, tries: 2, allow: LAND_BIOMES, note: '带刷怪笼与宝箱的圆石房间' },
-    { key: 'desert_well', name: '沙漠水井', color: '#d8c070', shape: 0, salt: 29, spacing: 24, prob: 0.55, tries: 4, allow: ['desert'], note: '沙漠中的砂岩小水井' },
-    { key: 'fossil', name: '化石', color: '#c9b8a0', shape: 1, deep: true, salt: 30, spacing: 28, prob: 0.6, copies: 2, tries: 3, allow: ['desert', 'swamp'], note: '骨块构成的地下化石' },
-    { key: 'amethyst_geode', name: '紫晶洞', color: '#a06fd0', shape: 1, deep: true, salt: 31, spacing: 28, prob: 0.72, tries: 3, allow: LAND_BIOMES, note: '紫水晶、方解石与平滑玄武岩构成的地下晶洞' },
-    { key: 'slime', name: '史莱姆区块', color: '#4ccf5a', shape: 3, overlay: true, salt: 32, note: '史莱姆可自然生成的区块（约 1/10）' },
-  ];
-  const MARKERS_BY_KEY = {};
-  MARKERS.forEach((d) => { MARKERS_BY_KEY[d.key] = d; });
+  function isOceanicId(id) {
+    return id === 0 || id === 24 || (id >= 44 && id <= 50);
+  }
+  function isOverworldBiome(mc, id) {
+    if (id >= 54 && id <= 126) return false;
+    if (id >= 40 && id <= 43) return false;
+    if (id >= 170 && id <= 173) return false;
+    switch (id) {
+      case 8: case 9: return false;                 // nether_wastes / the_end
+      case 10: return mc <= 9 || mc >= 16;          // frozen_ocean
+      case 20: return mc <= 9;                      // mountain_edge
+      case 47: case 127: return false;              // deep_warm_ocean / the_void
+      case 155: return mc <= 11 || mc >= 14;        // tall_birch_forest
+      case 174: case 175: return mc >= 22;          // dripstone_caves / lush_caves
+      default: return true;
+    }
+  }
+  function isStrongholdBiome(mc, id) {
+    if (!isOverworldBiome(mc, id)) return false;
+    if (isOceanicId(id)) return false;
+    switch (id) {
+      case 1: case 14: case 19: return mc >= 10;    // plains / mushroom_fields / taiga_hills
+      case 6: return mc <= 9;                       // swamp (<=1.6)
+      case 7: case 11: case 16: case 26: case 134: return false; // river / frozen_river / beach / snowy_beach / swamp_hills
+      case 15: return mc >= 16;                     // mushroom_field_shore
+      case 25: return mc <= 21;                     // stone_shore (<=1.17)
+      case 168: case 169: return mc <= 18 || mc >= 22; // bamboo_jungle / bamboo_jungle_hills
+      case 183: case 184: return false;             // deep_dark / mangrove_swamp
+      default: return true;
+    }
+  }
+  function strongholdValidMasks(mc) {
+    let validB = 0n;
+    let validM = 0n;
+    for (let i = 0; i < 64; i += 1) {
+      if (isStrongholdBiome(mc, i)) validB |= 1n << BigInt(i);
+      if (isStrongholdBiome(mc, i + 128)) validM |= 1n << BigInt(i);
+    }
+    return { validB, validM };
+  }
+  function matchStrongholdId(id, validB, validM) {
+    if (id < 0) return false;
+    if (id < 128) return ((validB >> BigInt(id)) & 1n) === 1n;
+    if (id < 192) return ((validM >> BigInt(id - 128)) & 1n) === 1n;
+    return false;
+  }
+
+  // locateBiome：在 (x, z) 附近半径 112 方块内寻找符合强要塞群系的位置（含随机流消耗，与 cubiomes 逐位一致）
+  function locateStrongholdBiome(ctx, mc, x, y, z, radius, validB, validM, rng) {
+    const eng = ENGINE;
+    const out = { x, z };
+    let found = 0;
+    if (mc >= 22) {
+      // 1.18+：按 4 方块单元螺旋扫描，单元坐标 = 方块 >> 2
+      const cx = x >> 2;
+      const cz = z >> 2;
+      const rad = radius >> 2;
+      const side = rad * 2 + 1;
+      const ids = eng.fillBiomes(ctx, cx - rad, cz - rad, side, side, 4, y);
+      if (ids) {
+        for (let j = -rad; j <= rad; j += 1) {
+          const rowOff = (j + rad) * side;
+          for (let i = -rad; i <= rad; i += 1) {
+            const id = ids[rowOff + (i + rad)];
+            if (!matchStrongholdId(id, validB, validM)) continue;
+            if (found === 0 || jNextInt(rng, found + 1) === 0) {
+              out.x = (cx + i) * 4;
+              out.z = (cz + j) * 4;
+            }
+            found += 1;
+          }
+        }
+      }
+    } else {
+      const x1 = (x - radius) >> 2;
+      const z1 = (z - radius) >> 2;
+      const x2 = (x + radius) >> 2;
+      const z2 = (z + radius) >> 2;
+      const width = x2 - x1 + 1;
+      const height = z2 - z1 + 1;
+      const ids = eng.fillBiomes(ctx, x1, z1, width, height, 4, y);
+      if (ids) {
+        if (mc >= 16) {
+          let j = 2;
+          for (let i = 0; i < width * height; i += 1) {
+            if (!matchStrongholdId(ids[i], validB, validM)) continue;
+            if (found === 0 || jNextInt(rng, j++) === 0) {
+              out.x = (x1 + (i % width)) * 4;
+              out.z = (z1 + Math.floor(i / width)) * 4;
+              found = 1;
+            }
+          }
+        } else {
+          for (let i = 0; i < width * height; i += 1) {
+            if (!matchStrongholdId(ids[i], validB, validM)) continue;
+            if (found === 0 || jNextInt(rng, found + 1) === 0) {
+              out.x = (x1 + (i % width)) * 4;
+              out.z = (z1 + Math.floor(i / width)) * 4;
+            }
+            found += 1;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  const strongholdCache = new Map();
+  function strongholdsFor(ctx, mc, seed64, maxCount) {
+    const limit = Math.max(1, maxCount || 9);
+    const key = `${mc}:${seed64}`;
+    const cached = strongholdCache.get(key);
+    if (cached && cached.length >= limit) return cached.slice(0, limit);
+    if (mc < 2) return [];
+    const list = cached ? cached.slice() : [];
+    const state = { v: jSetSeed(BigInt.asUintN(64, BigInt(String(seed64)))) };
+    let angle = 2 * Math.PI * jNextDouble(state);
+    let dist;
+    if (mc >= 12) dist = 4 * 32 + (jNextDouble(state) - 0.5) * 32 * 2.5;
+    else dist = (1.25 + jNextDouble(state)) * 32;
+    let approx = { x: Math.round(Math.cos(angle) * dist) * 16 + 8, z: Math.round(Math.sin(angle) * dist) * 16 + 8 };
+    let ringnum = 0;
+    let ringmax = 3;
+    let ringidx = 0;
+    let index = 0;
+    const maxTotal = mc >= 12 ? 128 : 3;
+    const masks = strongholdValidMasks(mc);
+    while (list.length < limit && index < maxTotal) {
+      let pos;
+      if (mc > 23) {
+        const lbr = { v: jSetSeed(jNextLong(state)) };
+        pos = locateStrongholdBiome(ctx, mc, approx.x, 0, approx.z, 112, masks.validB, masks.validM, lbr);
+      } else {
+        pos = locateStrongholdBiome(ctx, mc, approx.x, 0, approx.z, 112, masks.validB, masks.validM, state);
+      }
+      list.push({ x: (pos.x & ~15) + 4, z: (pos.z & ~15) + 4 });
+      ringidx += 1;
+      angle += (2 * Math.PI) / ringmax;
+      if (ringidx === ringmax) {
+        ringnum += 1;
+        ringidx = 0;
+        ringmax = ringmax + Math.floor((2 * ringmax) / (ringnum + 1));
+        if (ringmax > maxTotal - index) ringmax = maxTotal - index;
+        angle += jNextDouble(state) * Math.PI * 2;
+      }
+      if (mc >= 12) dist = 4 * 32 + 6 * ringnum * 32 + (jNextDouble(state) - 0.5) * 32 * 2.5;
+      else dist = (1.25 + jNextDouble(state)) * 32;
+      approx = { x: Math.round(Math.cos(angle) * dist) * 16 + 8, z: Math.round(Math.sin(angle) * dist) * 16 + 8 };
+      index += 1;
+    }
+    strongholdCache.set(key, list);
+    if (strongholdCache.size > 32) {
+      const oldest = strongholdCache.keys().next().value;
+      strongholdCache.delete(oldest);
+    }
+    return list.slice(0, limit);
+  }
+
+  // ---------------- 史莱姆区块 ----------------
 
   const SLIME_MASK48 = (1n << 48n) - 1n;
   const SLIME_MASK64 = (1n << 64n) - 1n;
@@ -829,116 +1384,135 @@
     return val === 0;
   }
 
+  // ---------------- 结构标记（真实位置） ----------------
+
   function placeMarkers(gen) {
+    const eng = ENGINE;
+    if (!eng || !gen || !gen.sampler || !gen.sampler.ctx) return [];
     const size = gen.size;
     const half = size / 2;
-    const sea = gen.seaLevel;
-    const hash = gen.seedInfo.hash >>> 0;
+    const origin = gen.origin !== undefined ? gen.origin : -Math.floor(size / 2);
+    const mc = gen.mc || gen.sampler.mc || ENGINE_MC_LATEST;
+    const ctx = gen.sampler.ctx;
+    const table = gen.biomeTable || gen.sampler.table || biomeTable(mc);
+    const halves = seedHalves(gen.seedInfo.seed64);
     const out = [];
+
     // 统一取格子数据：数组模式（generate）直接查表；2D 地图模式（createMap）向采样器按需取值并记忆
     const hasArrays = Boolean(gen.heights && gen.biomes);
-    let memo = null;
+    const memo = hasArrays ? null : new Map();
     const cellAt = (col, row) => {
+      if (col < 0 || col >= size || row < 0 || row >= size) return 0;
       if (hasArrays) return gen.heights[row * size + col] | (gen.biomes[row * size + col] << 8);
-      if (!memo) memo = new Map();
       const k = row * size + col;
       let v = memo.get(k);
       if (v === undefined) { v = gen.sampleAt(col, row); memo.set(k, v); }
       return v;
     };
 
-    const makeMarker = (def, col, row, extra) => {
-      const pk = cellAt(col, row);
-      const biome = BIOMES[pk >> 8];
-      const h = pk & 255;
-      return {
+    const makeMarker = (def, col, row, wx, wz, extra) => {
+      const safeCol = clamp(Math.round(col), 0, size - 1);
+      const safeRow = clamp(Math.round(row), 0, size - 1);
+      let biomeId = -1;
+      let h = 0;
+      if (hasArrays) {
+        const pk = cellAt(safeCol, safeRow);
+        biomeId = pk >> 8;
+        h = pk & 255;
+      } else if (def.sub) {
+        // 2D 地图模式：需要按群系区分名称的结构（村庄）才即时查询群系，其余标记在显示提示时再查
+        biomeId = gen.sampler.biomeAt(wx, wz) & 0xff;
+      }
+      const biome = biomeId >= 0 ? (table[biomeId] || BIOME_FALLBACK_DEF) : null;
+      const m = {
         type: def.key,
         name: def.name,
         color: def.color,
         shape: def.shape,
         deep: Boolean(def.deep),
-        col,
-        row,
-        x: col - half + 0.5,
+        col: safeCol,
+        row: safeRow,
+        bx: wx,
+        bz: wz,
+        x: wx + 0.5,
         y: h + 0.75,
-        z: row - half + 0.5,
+        z: wz + 0.5,
         ground: h,
-        biome: biome.key,
-        biomeName: biome.name,
-        sub: extra && extra.sub !== undefined ? extra.sub : (def.sub ? def.sub(biome) : ''),
+        biome: biome ? biome.key : '',
+        biomeName: biome ? biome.name : '',
+        sub: extra && extra.sub !== undefined ? extra.sub : (def.sub && biome ? def.sub(biome) : ''),
         note: extra && extra.note !== undefined ? extra.note : (def.note || ''),
       };
+      if (extra && extra.offMap) {
+        m.offMap = true;
+        m.px = extra.px;
+        m.pz = extra.pz;
+      }
+      return m;
     };
-    const sameCell = (col, row, type) => out.some((m) => m.col === col && m.row === row && m.type === type);
 
-    // 1) 区域网格类结构：每个 spacing×spacing 的区域里按概率与群系条件落点
-    // 2D 大范围地图按面积等比放大 spacing，保持整张图的标记密度与 3D 局部预览一致
-    const spacingScale = gen.chunks ? size / 128 : 1;
+    const seenByType = new Map();
+    const addUnique = (def, wx, wz, extra) => {
+      const col = wx - origin;
+      const row = wz - origin;
+      if (col < 0 || col >= size || row < 0 || row >= size) return;
+      let set = seenByType.get(def.key);
+      if (!set) { set = new Set(); seenByType.set(def.key, set); }
+      const k = `${col},${row}`;
+      if (set.has(k)) return;
+      set.add(k);
+      out.push(makeMarker(def, col, row, wx, wz, extra));
+    };
+
+    // 1) 真实结构：按各结构的区域尺寸遍历地图覆盖的区域，取候选点并做群系可行性校验
+    const cMin = Math.floor(origin / 16);
+    const cMax = Math.floor((origin + size - 1) / 16);
     MARKERS.forEach((def) => {
-      if (def.special || def.overlay) return;
-      const S = Math.max(1, Math.round(def.spacing * spacingScale));
-      const regions = Math.ceil(size / S);
-      for (let rz = 0; rz < regions; rz += 1) {
-        for (let rx = 0; rx < regions; rx += 1) {
-          const base = mix32((hash ^ Math.imul(def.salt, 0x9e3779b1) ^ Math.imul(rx + 1, 0x85ebca6b) ^ Math.imul(rz + 1, 0xc2b2ae35)) >>> 0);
-          const rng = mulberry32(base);
-          if (rng() > def.prob) continue;
-          const copies = def.copies || 1;
-          for (let c = 0; c < copies; c += 1) {
-            let placed = false;
-            for (let t = 0; t < (def.tries || 1) && !placed; t += 1) {
-              const col = rx * S + Math.floor(rng() * S);
-              const row = rz * S + Math.floor(rng() * S);
-              if (col < 0 || col >= size || row < 0 || row >= size) continue;
-              const pk = cellAt(col, row);
-              const bkey = BIOMES[pk >> 8].key;
-              const h = pk & 255;
-              if (def.allow && def.allow.indexOf(bkey) === -1) continue;
-              if (def.deep && h <= sea) continue;
-              if (def.allow !== OCEAN_BIOMES && h < sea - 1 && OCEAN_BIOMES.indexOf(bkey) !== -1) continue;
-              if (def.far && Math.hypot(col - half, row - half) < def.far * size) continue;
-              if (sameCell(col, row, def.key)) continue;
-              out.push(makeMarker(def, col, row));
-              placed = true;
-            }
-          }
+      if (def.special || def.overlay || def.stype === undefined) return;
+      if (!markerAvailable(def, mc)) return;
+      const rs = eng.regionSize(def.stype, mc);
+      if (rs <= 0) return;
+      const r0 = Math.floor(cMin / rs);
+      const r1 = Math.floor(cMax / rs);
+      for (let rz = r0; rz <= r1; rz += 1) {
+        for (let rx = r0; rx <= r1; rx += 1) {
+          const pos = eng.structurePos(def.stype, mc, halves.lo, halves.hi, rx, rz);
+          if (!pos) continue;
+          if (pos.x < origin || pos.x >= origin + size || pos.z < origin || pos.z >= origin + size) continue;
+          if (!eng.viable(ctx, def.stype, pos.x, pos.z)) continue;
+          addUnique(def, pos.x, pos.z);
         }
       }
     });
 
-    // 2) 世界出生点：从地图中心向外螺旋找第一块陆地（最多探 128 格，避免大图极端情况耗时）
+    // 2) 世界出生点：引擎按真实出生点算法计算；在地图范围外时钉在最近的地图边缘并显示真实坐标
     const spawnDef = MARKERS_BY_KEY.spawn;
-    let spawnCell = null;
-    const spawnMax = Math.min(size, 128);
-    for (let radius = 0; radius <= spawnMax && !spawnCell; radius += 1) {
-      for (let dz = -radius; dz <= radius && !spawnCell; dz += 1) {
-        for (let dx = -radius; dx <= radius && !spawnCell; dx += 1) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
-          const col = Math.floor(half) + dx;
-          const row = Math.floor(half) + dz;
-          if (col < 0 || col >= size || row < 0 || row >= size) continue;
-          const pk = cellAt(col, row);
-          const bkey = BIOMES[pk >> 8].key;
-          if ((pk & 255) > sea && bkey !== 'ocean' && bkey !== 'deep_ocean' && bkey !== 'beach') spawnCell = { col, row };
-        }
+    const sp = eng.spawn(ctx);
+    if (sp) {
+      const inside = sp.x >= origin && sp.x < origin + size && sp.z >= origin && sp.z < origin + size;
+      if (inside) {
+        addUnique(spawnDef, sp.x, sp.z);
+      } else {
+        const px = clamp(sp.x, -half + 2, half - 3);
+        const pz = clamp(sp.z, -half + 2, half - 3);
+        out.push(makeMarker(spawnDef, px - origin, pz - origin, sp.x, sp.z, {
+          sub: '出生点在当前地图范围外',
+          offMap: true,
+          px: px + 0.5,
+          pz: pz + 0.5,
+        }));
       }
     }
-    if (!spawnCell) spawnCell = { col: Math.min(size - 1, Math.floor(half)), row: Math.min(size - 1, Math.floor(half)) };
-    out.push(makeMarker(spawnDef, spawnCell.col, spawnCell.row, { sub: '中心附近的陆地' }));
 
-    // 3) 要塞：3 座围绕出生点呈环状分布
-    const shDef = MARKERS_BY_KEY.stronghold;
-    const shRng = mulberry32(mix32((hash ^ Math.imul(shDef.salt, 0x9e3779b1)) >>> 0));
-    const shBase = shRng() * Math.PI * 2;
-    for (let k = 0; k < 3; k += 1) {
-      const ang = shBase + (k * Math.PI * 2) / 3 + (shRng() - 0.5) * 0.65;
-      const rad = (0.28 + shRng() * 0.13) * size;
-      let col = Math.round(half + Math.cos(ang) * rad - 0.5);
-      let row = Math.round(half + Math.sin(ang) * rad - 0.5);
-      col = Math.min(size - 1, Math.max(0, col));
-      row = Math.min(size - 1, Math.max(0, row));
-      for (let guard = 0; guard < 8 && sameCell(col, row, shDef.key); guard += 1) col = (col + 1) % size;
-      out.push(makeMarker(shDef, col, row, { sub: `第 ${k + 1} 座` }));
+    // 3) 要塞：按 cubiomes 的环形分布算法计算，取落在地图范围内的若干座。
+    // 最近的要塞也在地图中心约 1300 格以外，范围不够时跳过（结果按 种子+版本 缓存，放大范围时只算一次）
+    if (half >= 1296) {
+      const shDef = MARKERS_BY_KEY.stronghold;
+      const centrals = strongholdsFor(ctx, mc, gen.seedInfo.seed64, 9);
+      centrals.forEach((p, k) => {
+        if (p.x < origin || p.x >= origin + size || p.z < origin || p.z >= origin + size) return;
+        addUnique(shDef, p.x, p.z, { sub: `第 ${k + 1} 座` });
+      });
     }
 
     // 按目录顺序排列，保证输出稳定
@@ -981,15 +1555,13 @@
    * 把高度场转成体素地形网格（非索引三角形）。
    * 返回 { pos: Float32Array, col: Float32Array, vertexCount, triangleCount }。
    */
-  // 2D 瓦片着色用的群系颜色表（0~255 RGB）
-  const BIOME_RGB = BIOMES.map((b) => hexRgb(b.color).map((v) => v * 255));
-
   function buildMesh(gen) {
     const size = gen.size;
     const heights = gen.heights;
     const biomes = gen.biomes;
     const sea = gen.seaLevel;
     const half = size / 2;
+    const table = gen.biomeTable || biomeTable(gen.mc || ENGINE_MC_LATEST);
 
     const pos = new FloatBuf(size * size * 110);
     const col = new FloatBuf(size * size * 110);
@@ -1060,7 +1632,7 @@
       for (let colIdx = 0; colIdx < size; colIdx += 1) {
         const idx = row * size + colIdx;
         const h = heights[idx];
-        const bio = BIOMES[biomes[idx]];
+        const bio = table[biomes[idx]] || BIOME_FALLBACK_DEF;
         const x0 = colIdx - half;
         const x1 = x0 + 1;
         const z0 = row - half;
@@ -1555,6 +2127,8 @@
     let markerVerts = 0;
     let overlayVerts = 0;
     let visibleMarkers = [];
+    const markerImgs = {};            // 结构标记图标（原版物品材质，预加载后直接画在 2D 地图上）
+    let drawn2d = [];                 // 2D 当前帧实际绘制的标记（含屏幕坐标），用于悬停 / 点击命中
     let hoverMarker = null;
     let selectedMarker = null;
     let tipKey = '';
@@ -1581,7 +2155,7 @@
     const TILE_PX = 32;                 // 每个瓦片 32×32 像素
     const TILE_BANDS = [32, 64, 128, 256, 512, 1024, 2048, 4096, 8192]; // 每瓦片覆盖方块数（32·2^k）
     const TILE_TARGET_PX = TILE_PX;     // 瓦片在屏幕上的边长下限：尽量让 1 个瓦片像素 ≈ 1 屏幕像素（清晰不糊）
-    const TILE_BUDGET = 20000;          // 每帧最多采样次数（约 15~20ms，` + "`" + `built===0` + "`" + ` 时至少生成 1 块）
+    const TILE_BUDGET = 2400;           // 每帧瓦片生成预算（引擎单元 / 单点采样次数，约 15~20ms；为空时至少生成 1 块）
     const TILE_CACHE_MAX = 1800;        // 瓦片缓存上限（LRU 淘汰）
     let current = null;
     let mesh = null;
@@ -1737,7 +2311,8 @@
       if (!current || mode3d || (current.is2dMap && current.chunks === v)) return;
       const t0 = (window.performance && performance.now) ? performance.now() : Date.now();
       const meta = findVersionMeta(prefs.version);
-      current = createMap({ seed: prefs.seed, profile: meta.profile, chunks: v, label: meta.label });
+      disposeCurrent();
+      current = createMap({ seed: prefs.seed, version: prefs.version, mc: meta.mc, releaseTime: meta.releaseTime, profile: meta.profile, chunks: v, label: meta.label });
       current.elapsed = ((window.performance && performance.now) ? performance.now() : Date.now()) - t0;
       hoverMarker = null;
       selectedMarker = null;
@@ -1754,23 +2329,48 @@
       updateTip(false);
     }
 
+    // 当前地图中属于「每区块级」密集结构的标记类型（区域尺寸 ≤ 1 区块），用于缩小时自动隐藏
+    let denseTypesSrc = null;
+    let denseTypesCache = null;
+    function denseTypesOf(g) {
+      if (denseTypesSrc === g && denseTypesCache) return denseTypesCache;
+      const set = new Set();
+      if (g && ENGINE) {
+        MARKERS.forEach((d) => {
+          if (d.stype !== undefined && ENGINE.regionSize(d.stype, g.mc || ENGINE_MC_LATEST) <= 1) set.add(d.key);
+        });
+      }
+      denseTypesSrc = g;
+      denseTypesCache = set;
+      return set;
+    }
+
+    // 标记的世界坐标（地图中心为世界原点）；offMap 的出生点用钳制到地图边缘的显示坐标 px/pz
+    function markerWorldX(m) { return m.px !== undefined ? m.px : m.x; }
+    function markerWorldZ(m) { return m.pz !== undefined ? m.pz : m.z; }
+
     function projectMarker2d(m) {
       if (!current || !canvas2d) return null;
-      // 标记的 m.x / m.z 就是以地图中心（世界原点）为基准的世界方块坐标
-      return { x: view2d.dx + m.x * view2d.scale, y: view2d.dy + m.z * view2d.scale };
+      let x = view2d.dx + markerWorldX(m) * view2d.scale;
+      let y = view2d.dy + markerWorldZ(m) * view2d.scale;
+      if (m.offMap) {
+        // 出生点在地图范围外：钉在画面可见边缘（而不是地图方块边缘，后者在宽屏下可能被裁到画布外看不到）
+        const pad = 18;
+        const cw = view2d.cw || canvas2d.clientWidth || 0;
+        const ch = view2d.ch || canvas2d.clientHeight || 0;
+        if (cw > pad * 2) x = clamp(x, pad, cw - pad);
+        if (ch > pad * 2) y = clamp(y, pad, ch - pad);
+      }
+      return { x, y };
     }
 
     function pickMarker2d(cssX, cssY) {
       let best = null;
       let bestD = 9999;
-      for (let i = 0; i < visibleMarkers.length; i += 1) {
-        const m = visibleMarkers[i];
-        if (m.shape === 3) continue;
-        const s = projectMarker2d(m);
-        if (!s) continue;
-        const d = Math.hypot(s.x - cssX, s.y - cssY);
-        const r = m.shape === 2 ? 13 : 11;
-        if (d <= r && d < bestD) { best = m; bestD = d; }
+      for (let i = 0; i < drawn2d.length; i += 1) {
+        const it = drawn2d[i];
+        const d = Math.hypot(it.x - cssX, it.y - cssY);
+        if (d <= it.r && d < bestD) { best = it.m; bestD = d; }
       }
       return best;
     }
@@ -1805,11 +2405,13 @@
       return v;
     }
 
-    // 生成一块瓦片：以世界方块坐标 (tx·band, tz·band) 为左上角的 band×band 方块区域，32×32 像素，每个像素直接按「群系纯色」上色（Chunkbase 风格：不做高程明暗、不做颜色平均）。
-    // 每像素代表 step = band / 32 个方块；粗档位对像素内多个采样点做「多数表决」只取出现最多的群系，
-    // 颜色仍是群系原色，所以边界清晰、不发糊。
+    // 生成一块瓦片：以世界方块坐标 (tx·band, tz·band) 为左上角的 band×band 方块区域，32×32 像素，
+    // 每个像素直接按「群系纯色」上色（Chunkbase 风格：不做高程明暗、不做颜色平均），颜色取自引擎的真实群系。
+    // 细档位用引擎按 4 方块精度批量生成群系后取像素内多数；粗档位对像素中心做单点查询，512×512 区块也能快速铺满。
     function buildTile2D(g, band, tx, tz) {
       if (typeof document === 'undefined') return null;
+      const eng = ENGINE;
+      if (!eng || !g || !g.sampler || !g.sampler.ctx) return null;
       const S = TILE_PX;
       const cv = document.createElement('canvas');
       cv.width = S;
@@ -1818,34 +2420,61 @@
       if (!c2) return null;
       const img = c2.createImageData(S, S);
       const data = img.data;
-      const sampler = g.sampler;
+      const ctx = g.sampler.ctx;
+      const mod = eng.mod;
       const step = band / S;
-      const ss = band >= 2048 ? 3 : (band >= 64 ? 2 : 1);
       const bx0 = tx * band;
       const bz0 = tz * band;
       const showSlime = !hiddenSet.has('slime');
-      const votes = new Array(9);
+      const cellSide = band >> 2; // 4 方块精度下的单元数（band 为 32 的倍数）
+      const bulkMax = g.mc <= 21 ? eng.maxCells : 2048;
+      let bulk = null;
+      if (cellSide * cellSide <= bulkMax) {
+        bulk = eng.fillBiomes(ctx, tx * cellSide, tz * cellSide, cellSide, cellSide, 4, BIOME_SAMPLE_Y);
+      }
+      const ids = new Uint8Array(S * S);
+      if (bulk) {
+        const vals = new Int32Array(16);
+        for (let j = 0; j < S; j += 1) {
+          const r0 = Math.min(cellSide - 1, Math.floor((j * step) / 4));
+          const r1 = Math.min(cellSide, Math.max(r0 + 1, Math.ceil(((j + 1) * step) / 4)));
+          for (let i = 0; i < S; i += 1) {
+            const c0 = Math.min(cellSide - 1, Math.floor((i * step) / 4));
+            const c1 = Math.min(cellSide, Math.max(c0 + 1, Math.ceil(((i + 1) * step) / 4)));
+            // 每个像素最多取 4×4 个单元做多数表决（单元多于 4 个时等距抽样）
+            const nStep = Math.max(1, Math.ceil((r1 - r0) / 4));
+            const cStep = Math.max(1, Math.ceil((c1 - c0) / 4));
+            let n = 0;
+            for (let rr = r0; rr < r1; rr += nStep) {
+              const rowOff = rr * cellSide;
+              for (let cc = c0; cc < c1; cc += cStep) {
+                if (n < 16) vals[n++] = bulk[rowOff + cc];
+              }
+            }
+            let bestId = vals[0];
+            let bestN = 0;
+            for (let a = 0; a < n; a += 1) {
+              let cnt = 0;
+              for (let b = 0; b < n; b += 1) if (vals[b] === vals[a]) cnt += 1;
+              if (cnt > bestN) { bestN = cnt; bestId = vals[a]; }
+            }
+            ids[j * S + i] = bestId & 0xff;
+          }
+        }
+      } else {
+        for (let j = 0; j < S; j += 1) {
+          const wz = bz0 + Math.floor((j + 0.5) * step);
+          for (let i = 0; i < S; i += 1) {
+            const wx = bx0 + Math.floor((i + 0.5) * step);
+            ids[j * S + i] = mod._wasm_ctx_get_biome(ctx, 1, wx, BIOME_SAMPLE_Y, wz) & 0xff;
+          }
+        }
+      }
+      const pal = eng.palette;
       for (let j = 0; j < S; j += 1) {
         for (let i = 0; i < S; i += 1) {
-          let n = 0;
-          for (let sy = 0; sy < ss; sy += 1) {
-            for (let sx = 0; sx < ss; sx += 1) {
-              const lx = bx0 + (i + (sx + 0.5) / ss) * step;
-              const lz = bz0 + (j + (sy + 0.5) / ss) * step;
-              // 直接按世界方块坐标采样（不夹取）：同一方块在任何缩放 / 区块范围下群系一致
-              votes[n] = sampler.sample(lx, lz) >> 8;
-              n += 1;
-            }
-          }
-          // 多数表决：取像素范围内出现最多的群系（并列取先出现的）
-          let bestBi = votes[0];
-          let bestN = 0;
-          for (let a = 0; a < n; a += 1) {
-            let cnt = 0;
-            for (let b = 0; b < n; b += 1) if (votes[b] === votes[a]) cnt += 1;
-            if (cnt > bestN) { bestN = cnt; bestBi = votes[a]; }
-          }
-          const rgb = BIOME_RGB[bestBi];
+          const id = ids[j * S + i];
+          const rgb = (pal && pal[id] && pal[id].rgb) || BIOME_FALLBACK_RGB;
           let r = rgb[0];
           let gg = rgb[1];
           let b = rgb[2];
@@ -1886,6 +2515,50 @@
         if (t) return { tile: t, rel };
       }
       return null;
+    }
+
+    // 在地图上直接绘制结构标记：底板 + 对应的原版物品图标（16×16 材质，像素风最近邻缩放）
+    function drawMarkerIcon(ctx, m, sx, sy, big) {
+      const sz = big ? 24 : 18;
+      const plate = sz + 6;
+      const r = 5;
+      const x0 = -plate / 2;
+      const y0 = -plate / 2;
+      ctx.save();
+      ctx.translate(Math.round(sx), Math.round(sy));
+      ctx.beginPath();
+      ctx.moveTo(x0 + r, y0);
+      ctx.lineTo(x0 + plate - r, y0);
+      ctx.quadraticCurveTo(x0 + plate, y0, x0 + plate, y0 + r);
+      ctx.lineTo(x0 + plate, y0 + plate - r);
+      ctx.quadraticCurveTo(x0 + plate, y0 + plate, x0 + plate - r, y0 + plate);
+      ctx.lineTo(x0 + r, y0 + plate);
+      ctx.quadraticCurveTo(x0, y0 + plate, x0, y0 + plate - r);
+      ctx.lineTo(x0, y0 + r);
+      ctx.quadraticCurveTo(x0, y0, x0 + r, y0);
+      ctx.closePath();
+      ctx.fillStyle = m.shape === 1 ? 'rgba(16, 20, 30, 0.86)' : 'rgba(18, 24, 20, 0.82)';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+      ctx.shadowBlur = big ? 7 : 3;
+      ctx.shadowOffsetY = 1;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.lineWidth = big ? 2.2 : 1.4;
+      ctx.strokeStyle = big ? '#ffffff' : (m.shape === 2 ? '#ffd75e' : 'rgba(255, 255, 255, 0.92)');
+      ctx.stroke();
+      const im = markerImgs[m.type];
+      if (im && im.complete && im.naturalWidth > 0) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(im, -sz / 2, -sz / 2, sz, sz);
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, sz * 0.3, 0, Math.PI * 2);
+        ctx.fillStyle = m.color;
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     function draw2D() {
@@ -1964,7 +2637,9 @@
           // 离视口中心近的瓦片先生成，每帧限制采样预算保证缩放 / 拖拽始终流畅
           missing.sort((a, b) => a.d - b.d);
           let budget = TILE_BUDGET;
-          const cost = TILE_PX * TILE_PX * (band >= 2048 ? 9 : (band >= 64 ? 4 : 1));
+          const sideCells = band >> 2;
+          const bulkMax = g.mc <= 21 ? (ENGINE ? ENGINE.maxCells : 0) : 2048;
+          const cost = sideCells * sideCells <= bulkMax ? sideCells * sideCells : 1024;
           let built = 0;
           for (let i = 0; i < missing.length; i += 1) {
             if (built > 0 && budget < cost) break;
@@ -2012,40 +2687,42 @@
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.lineWidth = 1;
       ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(side), Math.round(side));
-      // 结构标记图钉（只画视口内的）
+      // 结构标记：在地图上直接绘制对应的原版物品图标；缩得很小时按屏幕占位去重，避免图标相互压盖
       const activeM = hoverMarker || selectedMarker;
+      drawn2d = [];
+      const drawnKeys = new Set();
+      // 密集的「每区块级」地下结构（废弃矿井、紫晶洞等，区域尺寸为 1 区块）只在放大到能看清区块网格时绘制，
+      // 缩小后若全部画出会把整张地图铺满图标，反而看不到地形与其它结构
+      const denseTypes = denseTypesOf(g);
+      const showDense = scale * 16 >= 14;
+      // 图标去重网格：标记很多时自动加大间距，避免缩小时图标互相压盖
+      const CELL = visibleMarkers.length > 80 ? Math.min(64, Math.round(24 * Math.sqrt(visibleMarkers.length / 80))) : 24;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, y0, side, side);
+      ctx.clip();
       for (let i = 0; i < visibleMarkers.length; i += 1) {
         const m = visibleMarkers[i];
-        if (m.shape === 3) continue;
+        if (m.shape === 3 || m === activeM) continue;
+        if (!showDense && denseTypes.has(m.type)) continue;
         const p = projectMarker2d(m);
         if (!p) continue;
-        if (p.x < -16 || p.y < -16 || p.x > cw + 16 || p.y > ch + 16) continue;
-        const big = m === activeM;
-        const r = (m.shape === 2 ? 6.8 : m.shape === 1 ? 4.8 : 5.2) + (big ? 2.6 : 0);
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.beginPath();
-        if (m.shape === 1) {
-          ctx.moveTo(0, -r); ctx.lineTo(r, 0); ctx.lineTo(0, r); ctx.lineTo(-r, 0); ctx.closePath();
-        } else if (m.shape === 2) {
-          for (let k = 0; k < 10; k += 1) {
-            const rad = (k % 2) ? r * 0.46 : r;
-            const a = -Math.PI / 2 + k * Math.PI / 5;
-            const fx = Math.cos(a) * rad;
-            const fy = Math.sin(a) * rad;
-            if (k === 0) ctx.moveTo(fx, fy); else ctx.lineTo(fx, fy);
-          }
-          ctx.closePath();
-        } else {
-          ctx.arc(0, 0, r, 0, Math.PI * 2);
-        }
-        ctx.fillStyle = m.color;
-        ctx.fill();
-        ctx.lineWidth = big ? 2.2 : 1.5;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
-        ctx.stroke();
-        ctx.restore();
+        if (p.x < -CELL || p.y < -CELL || p.x > cw + CELL || p.y > ch + CELL) continue;
+        const ck = (Math.floor(p.x / CELL) + 4096) * 8192 + (Math.floor(p.y / CELL) + 4096);
+        if (drawnKeys.has(ck)) continue;
+        drawnKeys.add(ck);
+        drawMarkerIcon(ctx, m, p.x, p.y, false);
+        drawn2d.push({ m, x: p.x, y: p.y, r: 13 });
       }
+      // 悬停 / 选中的标记最后画，始终在最上层
+      if (activeM && activeM.shape !== 3) {
+        const p = projectMarker2d(activeM);
+        if (p) {
+          drawMarkerIcon(ctx, activeM, p.x, p.y, true);
+          drawn2d.push({ m: activeM, x: p.x, y: p.y, r: 17 });
+        }
+      }
+      ctx.restore();
       frames += 1;
       if (pending2d > 0) request2D();
       return pending2d;
@@ -2261,7 +2938,7 @@
         const base = m.shape === 2 ? 11 : 8.5;
         const size = m === active ? base + 3.5 : base;
         for (let k = 0; k < 12; k += 2) {
-          arr.push(m.x, m.y, m.z, corners[k], corners[k + 1], rgb[0], rgb[1], rgb[2], size, m.shape);
+          arr.push(markerWorldX(m), m.y, markerWorldZ(m), corners[k], corners[k + 1], rgb[0], rgb[1], rgb[2], size, m.shape);
         }
       }
       const data = new Float32Array(arr);
@@ -2286,7 +2963,10 @@
       if (!chipsEl) return;
       const counts = {};
       if (current) current.markers.forEach((m) => { counts[m.type] = (counts[m.type] || 0) + 1; });
-      chipsEl.innerHTML = MARKERS.map((d) => {
+      // 只列出当前所选版本真实存在的结构（例如 1.12 不会出现废弃传送门 / 试炼密室）
+      const mc = current ? current.mc : mcForVersion(prefs.version);
+      const list = ENGINE ? availableMarkers(mc) : MARKERS;
+      chipsEl.innerHTML = list.map((d) => {
         const n = d.overlay ? (current ? (current.chunks ? current.slimeChunks : current.slimeCount) : 0) : (counts[d.key] || 0);
         const on = !hiddenSet.has(d.key);
         return `<button type="button" class="sm-mchip${on ? '' : ' off'}${n ? '' : ' zero'}" data-mk="${d.key}" title="${escap(d.name)}：${escap(d.note || '')}"><img class="sm-mchip-ico" src="assets/markers/${d.key}.png" alt="" draggable="false"><span>${escap(d.name)}</span><em>${n}</em></button>`;
@@ -2320,10 +3000,12 @@
       if (!lastViewM || !lastProj) return null;
       const mv = lastViewM;
       const pr = lastProj;
-      const vx = mv[0] * m.x + mv[4] * m.y + mv[8] * m.z + mv[12];
-      const vy = mv[1] * m.x + mv[5] * m.y + mv[9] * m.z + mv[13];
-      const vz = mv[2] * m.x + mv[6] * m.y + mv[10] * m.z + mv[14];
-      const vw = mv[3] * m.x + mv[7] * m.y + mv[11] * m.z + mv[15];
+      const dx = markerWorldX(m);
+      const dz = markerWorldZ(m);
+      const vx = mv[0] * dx + mv[4] * m.y + mv[8] * dz + mv[12];
+      const vy = mv[1] * dx + mv[5] * m.y + mv[9] * dz + mv[13];
+      const vz = mv[2] * dx + mv[6] * m.y + mv[10] * dz + mv[14];
+      const vw = mv[3] * dx + mv[7] * m.y + mv[11] * dz + mv[15];
       const cx = pr[0] * vx + pr[4] * vy + pr[8] * vz + pr[12] * vw;
       const cy = pr[1] * vx + pr[5] * vy + pr[9] * vz + pr[13] * vw;
       const cw = pr[3] * vx + pr[7] * vy + pr[11] * vz + pr[15] * vw;
@@ -2350,11 +3032,25 @@
     }
 
     function tipHtml(m, pinned) {
+      // 2D 标记的群系按需解析（避免为成千上万个地下结构逐个查询群系）
+      let biomeName = m.biomeName;
+      let subText = m.sub;
+      if (!biomeName && current && current.sampler && m.bx !== undefined && !m.offMap) {
+        const id = current.sampler.biomeAt(m.bx, m.bz) & 0xff;
+        const b = (current.biomeTable && current.biomeTable[id]) || BIOME_FALLBACK_DEF;
+        m.biome = b.key;
+        m.biomeName = b.name;
+        biomeName = b.name;
+        const def = MARKERS_BY_KEY[m.type];
+        if (!subText && def && def.sub) subText = def.sub(b);
+      }
       const kind = m.deep ? '地下结构' : (m.type === 'spawn' ? '出生点' : '地表结构');
-      const sub = m.sub ? `${m.sub} · ${m.biomeName}` : m.biomeName;
+      const sub = subText ? (biomeName ? `${subText} · ${biomeName}` : subText) : biomeName;
+      const bx = m.bx !== undefined ? m.bx : Math.round(m.x);
+      const bz = m.bz !== undefined ? m.bz : Math.round(m.z);
       return `<div class="sm-tip-head"><img class="sm-tip-ico" src="assets/markers/${m.type}.png" alt="" draggable="false"><span>${escap(m.name)}</span></div>`
-        + `<div class="sm-tip-sub">${escap(sub)}</div>`
-        + `<div class="sm-tip-meta">X ${Math.round(m.x)} · Z ${Math.round(m.z)} · 地表 Y ${m.ground}<br>${escap(kind)}${pinned ? ' · <span class="sm-tip-pin">已固定</span>' : ''}</div>`
+        + (sub ? `<div class="sm-tip-sub">${escap(sub)}</div>` : '')
+        + `<div class="sm-tip-meta">X ${bx} · Z ${bz}<br>${escap(kind)}${pinned ? ' · <span class="sm-tip-pin">已固定</span>' : ''}</div>`
         + (m.note ? `<div class="sm-tip-meta">${escap(m.note)}</div>` : '');
     }
 
@@ -2539,7 +3235,6 @@
         const surface = g.markers.filter((m) => m.shape !== 1 && m.type !== 'spawn').length;
         const under = g.markers.filter((m) => m.shape === 1).length;
         const cards = [
-          ['最高海拔', `Y ${g.stats.maxHeight}`, g.is2dMap ? `粗采样估算 · 最低 Y ${g.stats.minHeight}` : `最低 Y ${g.stats.minHeight}`],
           ['水域占比', `${water}%`, `陆地 ${Math.round((100 - water) * 10) / 10}%`],
           ['群系数量', `${g.stats.biomeCount} 种`, g.is2dMap ? `地图 ${g.size}×${g.size} 方块 · ${g.chunks}×${g.chunks} 区块` : (g.chunks ? `地图 ${g.size}×${g.size} · ${g.chunks * g.chunks} 区块` : `采样 ${g.size}×${g.size}`)],
           ['结构标记', `${g.markers.length} 处`, `地表 ${surface} · 地下 ${under}`],
@@ -2549,14 +3244,53 @@
       }
     }
 
+    function disposeCurrent() {
+      if (current && current.sampler && typeof current.sampler.dispose === 'function') {
+        try { current.sampler.dispose(); } catch { /* ignore */ }
+      }
+    }
+
+    function showEngineNotice(text) {
+      if (!noticeEl) return;
+      if (text) {
+        noticeEl.hidden = false;
+        noticeEl.textContent = text;
+        noticeEl.dataset.smEngine = '1';
+      } else if (noticeEl.dataset.smEngine === '1') {
+        noticeEl.hidden = true;
+        noticeEl.textContent = '';
+        delete noticeEl.dataset.smEngine;
+      }
+    }
+
     function regenerate() {
+      if (destroyed) return;
+      // 引擎异步初始化：先显示加载状态，就绪后自动生成；失败时给出提示
+      if (!ENGINE) {
+        showEngineNotice(ENGINE_ERROR ? `地图引擎加载失败：${ENGINE_ERROR}` : '正在加载世界生成引擎…');
+        loadEngine().then((eng) => {
+          if (destroyed) return;
+          if (!eng) {
+            showEngineNotice(`地图引擎加载失败：${ENGINE_ERROR || '未知错误'}`);
+            return;
+          }
+          showEngineNotice('');
+          if (!current) {
+            renderVersionOptions();
+            regenerate();
+          }
+        });
+        return;
+      }
+      showEngineNotice('');
       const t0 = (window.performance && performance.now) ? performance.now() : Date.now();
       const meta = findVersionMeta(prefs.version);
       hoverMarker = null;
       selectedMarker = null;
       tipKey = '';
+      disposeCurrent();
       if (mode3d) {
-        current = generate({ seed: prefs.seed, profile: meta.profile, size: prefs.size, label: meta.label });
+        current = generate({ seed: prefs.seed, version: prefs.version, mc: meta.mc, releaseTime: meta.releaseTime, profile: meta.profile, size: prefs.size, label: meta.label });
         mesh = buildMesh(current);
         current.elapsed = ((window.performance && performance.now) ? performance.now() : Date.now()) - t0;
         resetView();
@@ -2564,7 +3298,7 @@
         rebuildMarkers();
         rebuildOverlay();
       } else {
-        current = createMap({ seed: prefs.seed, profile: meta.profile, chunks: prefs.chunks, label: meta.label });
+        current = createMap({ seed: prefs.seed, version: prefs.version, mc: meta.mc, releaseTime: meta.releaseTime, profile: meta.profile, chunks: prefs.chunks, label: meta.label });
         mesh = null;
         tiles.clear();
         slimeChunkMemo.clear();
@@ -2578,12 +3312,12 @@
       updateTip(true);
     }
 
-    // 版本目录异步就绪后刷新下拉    // 版本目录异步就绪后刷新下拉；若当前版本的地形风格 / 标签因此变化则重绘
+    // 版本目录异步就绪后刷新下拉；若当前版本的实际生成版本 / 标签因此变化则重绘
     function refreshVersions() {
-      const before = current ? `${current.profile}|${current.profileLabel}` : '';
+      const before = current ? `${current.profile}|${current.profileLabel}|${current.mc}` : '';
       renderVersionOptions();
       const meta = findVersionMeta(prefs.version);
-      if (!current || before !== `${meta.profile}|${meta.label}`) regenerate();
+      if (!current || before !== `${meta.profile}|${meta.label}|${meta.mc}`) regenerate();
       else updateInfo();
     }
 
@@ -3026,6 +3760,14 @@
     syncModeUI();
     syncRangeLabel(prefs.chunks);
     renderVersionOptions();
+    // 预加载结构标记图标（原版物品材质），加载完成后触发一次重绘
+    MARKERS.forEach((d) => {
+      if (d.overlay) return;
+      const im = new Image();
+      im.onload = () => { if (!destroyed && !mode3d) request2D(); };
+      im.src = `assets/markers/${d.key}.png`;
+      markerImgs[d.key] = im;
+    });
     regenerate();
     loadJavaVersions(app).then(() => { if (!destroyed) refreshVersions(); });
     loadLocalVersions(false).then(() => { if (!destroyed) { refreshVersions(); bindWorldRefresh(); fillWorlds(); } });
@@ -3057,8 +3799,10 @@
         raf = 0;
         if (raf2) cancelAnimationFrame(raf2);
         raf2 = 0;
+        disposeCurrent();
         tiles.clear();
         slimeChunkMemo.clear();
+        drawn2d = [];
         listeners.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
         listeners.length = 0;
         try {
@@ -3088,6 +3832,13 @@
         lastViewM = null;
       },
       markerScreen(type) {
+        if (!mode3d) {
+          const it = drawn2d.find((d) => d.m.type === type) || drawn2d[0];
+          if (it) {
+            const r = canvas2d.getBoundingClientRect();
+            return { x: r.left + it.x, y: r.top + it.y, type: it.m.type, name: it.m.name };
+          }
+        }
         const m = visibleMarkers.find((x) => x.type === type) || visibleMarkers[0];
         if (!m) return null;
         const s = mode3d ? projectMarker(m) : projectMarker2d(m);
@@ -3136,6 +3887,11 @@
           frames,
           seed: prefs.seed,
           version: prefs.version,
+          engine: Boolean(ENGINE),
+          engineError: ENGINE_ERROR,
+          mc: current ? current.mc : 0,
+          drawn2d: drawn2d.length,
+          iconsLoaded: Object.keys(markerImgs).filter((k) => markerImgs[k].complete && markerImgs[k].naturalWidth > 0).length,
           versionLabel: current ? current.profileLabel : '',
           profile: current ? current.profile : resolveVersion(prefs.version).profile,
           versionOptions: versionSelect ? versionSelect.options.length : 0,
@@ -3184,7 +3940,12 @@
   SM.clampChunks = clampChunks;
   SM.makeSampler = makeSampler;
   SM.createMap = createMap;
-  SM.BIOMES = BIOMES;
+  SM.loadEngine = loadEngine;
+  SM.mcForVersion = mcForVersion;
+  SM.biomeTable = biomeTable;
+  SM.BIOME_ZH = BIOME_ZH;
+  SM.markerAvailable = markerAvailable;
+  SM.availableMarkers = availableMarkers;
   SM.BEDROCK_VERSION = BEDROCK_VERSION;
   SM.FALLBACK_JAVA_VERSIONS = FALLBACK_JAVA_VERSIONS;
   SM.profileForJavaVersion = profileForJavaVersion;

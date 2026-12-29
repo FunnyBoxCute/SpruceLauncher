@@ -87,9 +87,24 @@ const Archive = require(path.join(ROOT, 'src/main/lib/archive'));
 
 // ---------------- 迷你测试框架 ----------------
 const results = [];
+// 支持同步与异步（返回 Promise）测试：异步用例按登记顺序串行执行，全部结束后再汇总
+let pendingChain = Promise.resolve();
 function test(name, fn) {
   try {
-    fn();
+    const ret = fn();
+    if (ret && typeof ret.then === 'function') {
+      const idx = results.length;
+      results.push({ name, ok: true });
+      pendingChain = pendingChain.then(() => ret).then(() => {
+        console.log(`  \u2713 ${name}`);
+      }, (err) => {
+        results[idx].ok = false;
+        results[idx].err = err;
+        console.log(`  \u2717 ${name}`);
+        console.log(`      ${String((err && err.message) || err).split('\n').join('\n      ')}`);
+      });
+      return;
+    }
     results.push({ name, ok: true });
     console.log(`  \u2713 ${name}`);
   } catch (err) {
@@ -1325,11 +1340,21 @@ group('主题包音效与音乐盒（Sfx 渲染层配置）', () => {
   });
 });
 
-group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', () => {
+group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat 种子读取）', () => {
+  require(path.join(ROOT, 'src', 'renderer', 'js', 'vendor', 'seed_engine_wasm.js'));
+  require(path.join(ROOT, 'src', 'renderer', 'js', 'vendor', 'seed_engine.js'));
   require(path.join(ROOT, 'src', 'renderer', 'js', 'seedmap.js'));
   const SM = globalThis.SeedMap;
+  const ready = SM.loadEngine();
 
-  test('parseSeed：数字 / 负数 / 超大整数 / 文字种子与 Java hashCode 一致', () => {
+  test('引擎：内嵌 WASM 的 Cubiomes 世界生成引擎可加载', async () => {
+    const eng = await ready;
+    assert.ok(eng, '引擎加载失败');
+    assert.equal(await SM.loadEngine(), eng, '重复调用应返回同一实例');
+  });
+
+  test('parseSeed：数字 / 负数 / 超大整数 / 文字种子与 Java hashCode 一致', async () => {
+    await ready;
     assert.equal(SM.javaHash('hello'), 99162322);
     assert.equal(SM.javaHash(''), 0);
     const text = SM.parseSeed('云杉');
@@ -1353,63 +1378,29 @@ group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', 
     assert.equal(SM.parseSeed(digits).value, '9007199254740993123');
   });
 
-  test('generate：同种子完全确定，不同种子产生不同地形', () => {
-    const a = SM.generate({ seed: '云杉', profile: 'modern', size: 96 });
-    const b = SM.generate({ seed: ' 云杉 ', profile: 'modern', size: 96 });
-    const c = SM.generate({ seed: '云杉2', profile: 'modern', size: 96 });
-    assert.deepEqual(Array.from(a.heights), Array.from(b.heights));
-    assert.deepEqual(Array.from(a.biomes), Array.from(b.biomes));
-    assert.notDeepEqual(Array.from(a.heights), Array.from(c.heights));
-    assert.equal(a.size, 96);
-    assert.equal(a.seaLevel, 30);
-    assert.equal(a.heights.length, 96 * 96);
-    assert.equal(a.biomes.length, 96 * 96);
-  });
+  test('版本映射：Java / 快照 / 基岩版 → 引擎 mc 枚举与地形风格', async () => {
+    await ready;
+    const mcv = SM.mcForVersion;
+    assert.equal(mcv('java:1.12.2'), 15);
+    assert.equal(mcv('java:1.12'), 15);
+    assert.equal(mcv('java:1.8.9'), 11);
+    assert.equal(mcv('java:1.7.10'), 10);
+    assert.equal(mcv('java:1.13.2'), 16);
+    assert.equal(mcv('java:1.16.1'), 19);
+    assert.equal(mcv('java:1.16.5'), 20);
+    assert.equal(mcv('java:1.17.1'), 21);
+    assert.equal(mcv('java:1.18.2'), 22);
+    assert.equal(mcv('java:1.19.2'), 23);
+    assert.equal(mcv('java:1.19.4'), 24);
+    assert.equal(mcv('java:1.20.1'), 25);
+    assert.equal(mcv('java:1.21.1'), 26);
+    assert.equal(mcv('java:1.21.4'), 28);
+    assert.equal(mcv('bedrock:latest'), 28);
+    // 快照等无法直接识别的版本名按发布日期回退
+    assert.equal(mcv('java:24w14a', '2024-04-03T00:00:00+00:00'), 25);
+    assert.equal(mcv('java:b1.7.3', '2011-07-08T00:00:00+00:00'), 1);
 
-  test('generate：高度在风格范围内、统计与图例自洽', () => {
-    for (const profile of ['modern', 'classic', 'beta', 'bedrock']) {
-      const g = SM.generate({ seed: '114514', profile, size: 96 });
-      const max = SM.PROFILES[profile].maxHeight;
-      let minH = 255, maxH = 0, water = 0;
-      for (let i = 0; i < g.heights.length; i += 1) {
-        const h = g.heights[i];
-        assert.ok(h >= 2 && h <= max, `${profile} 高度越界 ${h}`);
-        assert.ok(g.biomes[i] < SM.BIOMES.length, '群系 id 越界');
-        if (h < minH) minH = h;
-        if (h > maxH) maxH = h;
-        if (h <= g.seaLevel) water += 1;
-      }
-      assert.equal(g.stats.minHeight, minH);
-      assert.equal(g.stats.maxHeight, maxH);
-      assert.ok(Math.abs(g.stats.waterPct - (water / g.heights.length) * 100) < 0.2);
-      assert.ok(g.stats.waterPct > 5 && g.stats.waterPct < 90, `${profile} 水域占比异常 ${g.stats.waterPct}`);
-      assert.ok(g.stats.biomeCount >= 3, '群系过少');
-      const pctSum = g.legend.reduce((n, b) => n + b.pct, 0);
-      assert.ok(Math.abs(pctSum - 100) < 1.5, `图例占比之和应约等于 100，实际 ${pctSum}`);
-      assert.equal(g.legend[0].count, Math.max(...g.legend.map((x) => x.count)));
-    }
-    // 不同风格的高度特征应确实不同
-    const modern = SM.generate({ seed: '云杉', profile: 'modern', size: 96 });
-    const beta = SM.generate({ seed: '云杉', profile: 'beta', size: 96 });
-    assert.notDeepEqual(Array.from(modern.heights), Array.from(beta.heights));
-    assert.ok(modern.stats.maxHeight > beta.stats.maxHeight);
-  });
-
-  test('generate：种子范围与尺寸边界处理', () => {
-    const small = SM.generate({ seed: 'x', size: 10 });
-    assert.equal(small.size, 64);
-    const big = SM.generate({ seed: 'x', size: 9999 });
-    assert.equal(big.size, 192);
-    const invalid = SM.generate({ seed: 'x', profile: 'unknown', size: 'abc' });
-    assert.equal(invalid.profile, 'modern');
-    assert.equal(invalid.size, 128);
-    const zero = SM.generate({ seed: 0, size: 96 });
-    assert.equal(zero.seedInfo.value, '0');
-  });
-
-  test('版本映射：Java 全版本到地形风格（含快照 / 远古），基岩版固定为最新版', () => {
     const pv = SM.profileForJavaVersion;
-    // 按发布日期
     assert.equal(pv('1.21.4', '2024-12-03T10:00:00+00:00', 'release'), 'modern');
     assert.equal(pv('1.18', '2021-11-30T08:00:00+00:00', 'release'), 'modern');
     assert.equal(pv('1.17.1', '2021-07-06T12:00:00+00:00', 'release'), 'classic');
@@ -1418,48 +1409,253 @@ group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', 
     assert.equal(pv('b1.7.3', '2011-07-08T00:00:00+00:00', 'old_beta'), 'beta');
     assert.equal(pv('20w06a', '2020-02-05T00:00:00+00:00', 'snapshot'), 'classic');
     assert.equal(pv('24w14a', '2024-04-03T00:00:00+00:00', 'snapshot'), 'modern');
-    // 没有发布日期时按版本号 / 类型回退
     assert.equal(pv('1.21.4'), 'modern');
     assert.equal(pv('1.16.5'), 'classic');
     assert.equal(pv('1.6.4'), 'beta');
     assert.equal(pv('a1.2.6', '', 'old_alpha'), 'beta');
     assert.equal(pv('spc-1.0', '2010-01-01T00:00:00+00:00', 'release'), 'beta');
 
-    // 解析：基岩版只对应最新版一个条目
     for (const key of ['bedrock', 'bedrock:latest']) {
       const b = SM.resolveVersion(key);
       assert.equal(b.key, 'bedrock:latest');
       assert.equal(b.type, 'bedrock');
       assert.equal(b.profile, 'bedrock');
-      assert.equal(b.group, 'bedrock');
     }
     const j = SM.resolveVersion('java:1.16.5');
     assert.equal(j.key, 'java:1.16.5');
-    assert.equal(j.type, 'java');
     assert.equal(j.profile, 'classic');
     assert.equal(j.label, 'Java 1.16.5');
-    const def = SM.resolveVersion('');
-    assert.equal(def.key, 'java:1.21.4');
+    assert.equal(SM.resolveVersion('').key, 'java:1.21.4');
     assert.equal(SM.BEDROCK_VERSION, 'bedrock:latest');
-
-    // 回退清单覆盖全部风格
     const profiles = new Set(SM.FALLBACK_JAVA_VERSIONS.map((v) => pv(v[0], v[1], v[2])));
     for (const p of ['modern', 'classic', 'beta']) assert.ok(profiles.has(p), `回退清单缺少 ${p} 风格`);
-
-    // generate 接受版本标签并支持 bedrock 风格
-    const g = SM.generate({ seed: '114514', profile: 'bedrock', size: 96, label: '基岩版（最新）' });
-    assert.equal(g.profile, 'bedrock');
-    assert.equal(g.profileLabel, '基岩版（最新）');
-    assert.equal(g.seaLevel, 32);
-    assert.equal(g.maxHeight, 100);
-    const max = SM.PROFILES.bedrock.maxHeight;
-    for (let i = 0; i < g.heights.length; i += 1) assert.ok(g.heights[i] >= 2 && g.heights[i] <= max);
-    assert.ok(g.stats.waterPct > 5 && g.stats.waterPct < 90);
-    const labeled = SM.generate({ seed: '114514', profile: 'modern', size: 64, label: 'Java 1.21.4' });
-    assert.equal(labeled.profileLabel, 'Java 1.21.4');
   });
 
-  test('buildMesh：顶点/颜色数量一致、数值有限且在范围里', () => {
+  test('群系表：按版本给出真实群系名称与调色板颜色', async () => {
+    await ready;
+    const t15 = SM.biomeTable(15);
+    const t28 = SM.biomeTable(28);
+    assert.equal(t15.length, 256);
+    assert.equal(t28.length, 256);
+    assert.equal(t15[0].key, 'ocean');
+    assert.equal(t15[0].name, '海洋');
+    assert.equal(t15[1].key, 'plains');
+    assert.equal(t15[1].name, '平原');
+    // 1.12 特有的群系名与 1.21 重命名后的群系名各自正确
+    assert.equal(t15[133].key, 'taiga_mountains');
+    assert.equal(t15[133].name, '针叶林山地');
+    assert.equal(t15[18].key, 'wooded_hills');
+    assert.equal(t15[18].name, '森林山丘');
+    assert.equal(t15[17].name, '沙漠山丘');
+    assert.equal(t28[3].key, 'windswept_hills');
+    assert.equal(t28[186].key, 'pale_garden');
+    assert.equal(t28[186].name, '苍白之园');
+    assert.equal(t15[0].color, '#000070');
+    assert.equal(t28[1].color, '#8db360');
+    assert.equal(t15[0].water, true);
+    assert.equal(t15[1].water, false);
+    assert.equal(t15[133].water, false);
+    // 该版本不存在的群系 id 标记为 unknown，不伪装成真实群系
+    assert.equal(t15[99].key, 'unknown_99');
+    assert.equal(SM.biomeTable(15), t15, '群系表应缓存复用');
+  });
+
+  test('结构标记目录：21 项，key 唯一且字段完整', async () => {
+    await ready;
+    const list = SM.MARKERS;
+    assert.equal(Array.isArray(list), true);
+    assert.equal(list.length, 21);
+    const keys = new Set(list.map((m) => m.key));
+    assert.equal(keys.size, list.length, '标记 key 必须唯一');
+    for (const need of ['spawn', 'village', 'outpost', 'mansion', 'monument', 'desert_pyramid', 'jungle_temple', 'swamp_hut', 'igloo',
+      'ruined_portal', 'ocean_ruins', 'shipwreck', 'buried_treasure', 'trail_ruins', 'desert_well', 'trial_chambers', 'ancient_city',
+      'stronghold', 'mineshaft', 'amethyst_geode', 'slime']) {
+      assert.ok(keys.has(need), `缺少标记类型 ${need}`);
+    }
+    for (const m of list) {
+      assert.ok(typeof m.name === 'string' && m.name.length > 0, `${m.key} 缺少名称`);
+      assert.ok(/^#[0-9a-fA-F]{6}$/.test(m.color), `${m.key} 颜色格式异常 ${m.color}`);
+      assert.ok([0, 1, 2, 3].includes(m.shape), `${m.key} shape 异常`);
+      assert.ok(typeof m.note === 'string' && m.note.length > 0, `${m.key} 缺少说明`);
+    }
+    assert.equal(list.find((m) => m.key === 'spawn').shape, 2);
+    assert.equal(list.find((m) => m.key === 'slime').shape, 3);
+  });
+
+  test('版本过滤：按所选版本只保留该版本存在的结构', async () => {
+    await ready;
+    const keysOf = (mc) => new Set(SM.availableMarkers(mc).map((d) => d.key));
+    // 1.12.2：只有 1.12 及以前就存在的结构
+    const k15 = keysOf(15);
+    for (const k of ['spawn', 'village', 'mansion', 'monument', 'desert_pyramid', 'jungle_temple', 'swamp_hut', 'igloo', 'stronghold', 'mineshaft', 'slime']) {
+      assert.ok(k15.has(k), `1.12.2 应显示 ${k}`);
+    }
+    for (const k of ['outpost', 'ocean_ruins', 'shipwreck', 'buried_treasure', 'ruined_portal', 'desert_well', 'trail_ruins', 'trial_chambers', 'ancient_city', 'amethyst_geode']) {
+      assert.equal(k15.has(k), false, `1.12.2 不应显示 ${k}`);
+    }
+    // 1.16.5：加入 1.13 / 1.14 的结构，仍没有 1.17+ 的内容
+    const k20 = keysOf(20);
+    for (const k of ['outpost', 'ruined_portal', 'ocean_ruins', 'shipwreck', 'buried_treasure', 'desert_well']) assert.ok(k20.has(k), `1.16.5 应显示 ${k}`);
+    for (const k of ['amethyst_geode', 'ancient_city', 'trail_ruins', 'trial_chambers']) assert.equal(k20.has(k), false, `1.16.5 不应显示 ${k}`);
+    // 1.19.2：紫晶洞、远古城市上线，古迹废墟与试炼密室尚未加入
+    const k23 = keysOf(23);
+    assert.ok(k23.has('ancient_city') && k23.has('amethyst_geode'));
+    assert.equal(k23.has('trail_ruins'), false);
+    assert.equal(k23.has('trial_chambers'), false);
+    const k25 = keysOf(25);
+    assert.ok(k25.has('trail_ruins'));
+    assert.equal(k25.has('trial_chambers'), false);
+    const k26 = keysOf(26);
+    assert.ok(k26.has('trail_ruins') && k26.has('trial_chambers'));
+    const k28 = keysOf(28);
+    assert.equal(k28.size, SM.MARKERS.length, '最新版本应显示全部标记');
+  });
+
+  test('结构标记：1.12.2 不出现后续版本结构，1.21.4 结构齐全且与真实坐标一致', async () => {
+    await ready;
+    // 1.12.2：只有 1.12 及以前的结构
+    const m12 = SM.createMap({ seed: '云杉', version: 'java:1.12.2', chunks: 512 });
+    assert.equal(m12.mc, 15);
+    const t12 = {};
+    for (const m of m12.markers) t12[m.type] = (t12[m.type] || 0) + 1;
+    for (const k of ['outpost', 'ocean_ruins', 'shipwreck', 'buried_treasure', 'ruined_portal', 'desert_well', 'trail_ruins', 'trial_chambers', 'ancient_city', 'amethyst_geode']) {
+      assert.equal(t12[k], undefined, `1.12.2 地图上不应出现 ${k}`);
+    }
+    assert.equal(t12.spawn, 1);
+    assert.ok(t12.village >= 3, `1.12.2 村庄数量异常 ${t12.village}`);
+    assert.ok(t12.desert_pyramid >= 1 && t12.jungle_temple >= 1 && t12.monument >= 1 && t12.mineshaft >= 10, '1.12.2 基础结构缺失');
+    assert.ok(t12.stronghold >= 3, `512 区块范围应包含至少 3 座要塞，实际 ${t12.stronghold}`);
+    m12.dispose();
+
+    // 同一份 1.21.4：新旧结构齐全
+    const m28 = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 512 });
+    assert.equal(m28.mc, 28);
+    const t28 = {};
+    for (const m of m28.markers) t28[m.type] = (t28[m.type] || 0) + 1;
+    assert.equal(t28.spawn, 1);
+    assert.equal(t28.slime, undefined, '史莱姆区块由独立覆盖层绘制，不进入图钉列表');
+    assert.ok(t28.village >= 5 && t28.outpost >= 3 && t28.monument >= 3, '1.21.4 地面结构数量异常');
+    assert.ok(t28.ruined_portal >= 20 && t28.ocean_ruins >= 20 && t28.shipwreck >= 20 && t28.buried_treasure >= 5, '1.21.4 水下 / 1.16 结构数量异常');
+    assert.ok(t28.trail_ruins >= 1 && t28.desert_well >= 1 && t28.trial_chambers >= 10 && t28.ancient_city >= 1 && t28.amethyst_geode >= 100, '1.21.4 新结构数量异常');
+    assert.ok(t28.stronghold >= 3 && t28.mineshaft >= 10, '1.21.4 要塞 / 矿井数量异常');
+    const keys = new Set(SM.MARKERS.map((m) => m.key));
+    for (const m of m28.markers) {
+      assert.ok(keys.has(m.type), `未知标记类型 ${m.type}`);
+      assert.ok(Number.isInteger(m.col) && m.col >= 0 && m.col < m28.size, `${m.type} col 越界 ${m.col}`);
+      assert.ok(Number.isInteger(m.row) && m.row >= 0 && m.row < m28.size, `${m.type} row 越界 ${m.row}`);
+      assert.equal(m.col, m.bx - m28.origin, 'col 应与真实方块坐标一致');
+      assert.equal(m.row, m.bz - m28.origin, 'row 应与真实方块坐标一致');
+      assert.equal(m.x, m.bx + 0.5);
+      assert.equal(m.z, m.bz + 0.5);
+      assert.ok(Number.isFinite(m.y));
+      assert.equal(typeof m.deep, 'boolean');
+      assert.ok(typeof m.note === 'string' && m.note.length > 0, `${m.type} 缺少说明`);
+    }
+    // 同格同类型不重复（出生点除外）
+    const seen = new Set();
+    for (const m of m28.markers) {
+      if (m.type === 'spawn') continue;
+      const k = `${m.type}:${m.col}:${m.row}`;
+      assert.ok(!seen.has(k), `同格出现重复标记 ${k}`);
+      seen.add(k);
+    }
+    // 排序稳定：按目录顺序、行、列
+    for (let i = 1; i < m28.markers.length; i += 1) {
+      const a = m28.markers[i - 1];
+      const b = m28.markers[i];
+      const ia = SM.MARKERS.findIndex((x) => x.key === a.type);
+      const ib = SM.MARKERS.findIndex((x) => x.key === b.type);
+      assert.ok(ia < ib || (ia === ib && (a.row < b.row || (a.row === b.row && a.col <= b.col))), '标记排序不稳定');
+    }
+    m28.dispose();
+
+    // 出生点：与游戏真实出生点算法一致（seed 0）
+    const s12 = SM.createMap({ seed: '0', version: 'java:1.12.2', chunks: 50 });
+    const sp12 = s12.markers.filter((m) => m.type === 'spawn');
+    assert.equal(sp12.length, 1);
+    assert.equal(sp12[0].bx, 44);
+    assert.equal(sp12[0].bz, 176);
+    assert.equal(sp12[0].col, 44 - s12.origin);
+    assert.equal(sp12[0].row, 176 - s12.origin);
+    s12.dispose();
+    const s28 = SM.createMap({ seed: '0', version: 'java:1.21.4', chunks: 20 });
+    const sp28 = s28.markers.filter((m) => m.type === 'spawn');
+    assert.equal(sp28.length, 1);
+    assert.equal(sp28[0].bx, -32);
+    assert.equal(sp28[0].bz, 0);
+    s28.dispose();
+  });
+
+  test('generate：真实群系数组、确定性、统计与图例自洽', async () => {
+    await ready;
+    const a = SM.generate({ seed: '云杉', profile: 'modern', size: 96 });
+    const b = SM.generate({ seed: ' 云杉 ', profile: 'modern', size: 96 });
+    const c = SM.generate({ seed: '云杉2', profile: 'modern', size: 96 });
+    assert.deepEqual(Array.from(a.biomes), Array.from(b.biomes));
+    assert.deepEqual(Array.from(a.heights), Array.from(b.heights));
+    assert.notDeepEqual(Array.from(a.biomes), Array.from(c.biomes));
+    assert.equal(a.size, 96);
+    assert.equal(a.seaLevel, 30);
+    assert.equal(a.mc, 28);
+    assert.equal(a.biomeTable.length, 256);
+    assert.equal(a.heights.length, 96 * 96);
+    assert.equal(a.biomes.length, 96 * 96);
+
+    // 旧风格别名映射到对应版本 mc；高度噪声用于 3D 预览，范围仍受风格限制
+    for (const [profile, mc, sea] of [['classic', 20, 28], ['beta', 10, 26], ['bedrock', 28, 32]]) {
+      const g = SM.generate({ seed: '114514', profile, size: 64 });
+      assert.equal(g.mc, mc, `${profile} 应映射到 mc ${mc}`);
+      assert.equal(g.seaLevel, sea);
+      const max = SM.PROFILES[profile].maxHeight;
+      for (let i = 0; i < g.heights.length; i += 1) {
+        assert.ok(g.heights[i] >= 2 && g.heights[i] <= max, `${profile} 高度越界 ${g.heights[i]}`);
+        assert.ok(g.biomes[i] < 256, '群系 id 越界');
+      }
+      assert.equal(g.legend.reduce((n, x) => n + x.count, 0), 64 * 64);
+    }
+
+    // 统计与图例自洽（水域按真实群系是否为海洋 / 河流统计）
+    let water = 0;
+    const counts = new Map();
+    for (let i = 0; i < a.biomes.length; i += 1) {
+      const id = a.biomes[i];
+      counts.set(id, (counts.get(id) || 0) + 1);
+      if (a.biomeTable[id].water) water += 1;
+    }
+    assert.ok(Math.abs(a.stats.waterPct - (water / a.biomes.length) * 100) < 0.15, '水域占比与群系数组不一致');
+    assert.equal(a.stats.biomeCount, counts.size);
+    assert.equal(a.legend.length, counts.size);
+    let countSum = 0;
+    for (const item of a.legend) {
+      assert.ok(item.name && /^#[0-9a-f]{6}$/.test(item.color), '图例条目缺少名称或颜色');
+      assert.equal(item.count, counts.get(item.id), '图例计数与群系数组不一致');
+      countSum += item.count;
+    }
+    assert.equal(countSum, a.biomes.length);
+    assert.equal(a.legend[0].count, Math.max(...a.legend.map((x) => x.count)));
+    const pctSum = a.legend.reduce((s, x) => s + x.pct, 0);
+    assert.ok(Math.abs(pctSum - 100) < 2.5, `图例占比之和应约等于 100，实际 ${pctSum}`);
+
+    // 同一世界种子在不同版本下群系不同（1.12.2 与 1.21.4 不能混用）
+    const old = SM.generate({ seed: '114514', version: 'java:1.12.2', size: 64 });
+    const cur = SM.generate({ seed: '114514', version: 'java:1.21.4', size: 64 });
+    assert.equal(old.mc, 15);
+    assert.equal(cur.mc, 28);
+    assert.notDeepEqual(Array.from(old.biomes), Array.from(cur.biomes), '不同版本的群系结果不应相同');
+
+    // 尺寸与参数边界
+    assert.equal(SM.generate({ seed: 'x', size: 10 }).size, 64);
+    assert.equal(SM.generate({ seed: 'x', size: 9999 }).size, 192);
+    const invalid = SM.generate({ seed: 'x', profile: 'unknown', size: 'abc' });
+    assert.equal(invalid.profile, 'modern');
+    assert.equal(invalid.size, 128);
+    assert.equal(SM.generate({ seed: 0, size: 96 }).seedInfo.value, '0');
+    const labeled = SM.generate({ seed: '114514', profile: 'bedrock', size: 64, label: '基岩版（最新）' });
+    assert.equal(labeled.profileLabel, '基岩版（最新）');
+  });
+
+  test('buildMesh：顶点/颜色数量一致、数值有限且在范围里', async () => {
+    await ready;
     const g = SM.generate({ seed: 'minecraft', profile: 'modern', size: 96 });
     const m = SM.buildMesh(g);
     assert.ok(m.vertexCount > g.size * g.size * 6, '应至少包含每个格子的顶面三角形');
@@ -1478,7 +1674,8 @@ group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', 
     assert.deepEqual(Array.from(m2.col), Array.from(m.col));
   });
 
-  test('readWorldSeed：读取 level.dat 种子（含大整数、gzip、WorldGenSettings 回退）', () => {
+  test('readWorldSeed：读取 level.dat 种子（含大整数、gzip、WorldGenSettings 回退）', async () => {
+    await ready;
     // 主进程 world:list 通过 lib('U').readWorldSeed 取值，必须挂在模块顶层导出上
     const readWorldSeed = U.readWorldSeed;
     assert.equal(typeof readWorldSeed, 'function', 'upgrade 模块应导出 readWorldSeed');
@@ -1516,72 +1713,8 @@ group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', 
     assert.equal(readWorldSeed(path.join(root, 'missing')), null);
   });
 
-  test('结构标记目录：23 项 Chunkbase 同类标点，key 唯一且字段完整', () => {
-    const list = SM.MARKERS;
-    assert.equal(Array.isArray(list), true);
-    assert.equal(list.length, 23);
-    const keys = new Set(list.map((m) => m.key));
-    assert.equal(keys.size, list.length, '标记 key 必须唯一');
-    for (const need of ['spawn', 'village', 'outpost', 'desert_pyramid', 'jungle_temple', 'swamp_hut', 'igloo', 'mansion',
-      'monument', 'ocean_ruins', 'shipwreck', 'buried_treasure', 'ruined_portal', 'trail_ruins', 'trial_chambers',
-      'ancient_city', 'stronghold', 'mineshaft', 'dungeon', 'desert_well', 'fossil', 'amethyst_geode', 'slime']) {
-      assert.ok(keys.has(need), `缺少标记类型 ${need}`);
-    }
-    for (const m of list) {
-      assert.ok(typeof m.name === 'string' && m.name.length > 0, `${m.key} 缺少名称`);
-      assert.ok(/^#[0-9a-fA-F]{6}$/.test(m.color), `${m.key} 颜色格式异常 ${m.color}`);
-      assert.ok([0, 1, 2, 3].includes(m.shape), `${m.key} shape 异常`);
-      assert.ok(typeof m.note === 'string' && m.note.length > 0, `${m.key} 缺少说明`);
-    }
-    assert.equal(list.find((m) => m.key === 'spawn').shape, 2);
-    assert.equal(list.find((m) => m.key === 'slime').shape, 3);
-  });
-
-  test('placeMarkers：确定性、范围合法、出生点 1 个、要塞固定 3 座', () => {
-    const g1 = SM.generate({ seed: '云杉', profile: 'modern', size: 128 });
-    const g2 = SM.generate({ seed: ' 云杉 ', profile: 'modern', size: 128 });
-    const g3 = SM.generate({ seed: '云杉2', profile: 'modern', size: 128 });
-    assert.ok(Array.isArray(g1.markers) && g1.markers.length >= 80 && g1.markers.length <= 320, `标记数量异常 ${g1.markers.length}`);
-    assert.deepEqual(g1.markers, g2.markers, '同种子标记应逐项一致');
-    assert.notDeepEqual(g1.markers, g3.markers, '不同种子标记应不同');
-    const keys = new Set(SM.MARKERS.map((m) => m.key));
-    const byType = {};
-    for (const m of g1.markers) {
-      assert.ok(keys.has(m.type), `未知标记类型 ${m.type}`);
-      assert.ok(Number.isInteger(m.col) && m.col >= 0 && m.col < g1.size, `${m.type} col 越界 ${m.col}`);
-      assert.ok(Number.isInteger(m.row) && m.row >= 0 && m.row < g1.size, `${m.type} row 越界 ${m.row}`);
-      assert.ok(Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.z), `${m.type} 坐标非有限值`);
-      assert.ok(m.x >= m.col - g1.size / 2 && m.x <= m.col - g1.size / 2 + 1, `${m.type} x 不在所属格内`);
-      assert.ok(typeof m.biomeName === 'string' && m.biomeName.length > 0, `${m.type} 缺少群系名`);
-      assert.equal(typeof m.deep, 'boolean');
-      byType[m.type] = (byType[m.type] || 0) + 1;
-    }
-    assert.equal(byType.spawn, 1, '出生点应恰好 1 个');
-    assert.equal(byType.stronghold, 3, '要塞应固定 3 座');
-    assert.equal(byType.slime, undefined, '史莱姆区块由独立覆盖层绘制，不进入图钉列表');
-    // 同格同类型不允许重复（出生点除外）
-    const seen = new Set();
-    for (const m of g1.markers) {
-      if (m.type === 'spawn') continue;
-      const k = `${m.type}:${m.col}:${m.row}`;
-      assert.ok(!seen.has(k), `同格出现重复标记 ${k}`);
-      seen.add(k);
-    }
-    // 出生点落在陆地中心附近
-    const spawn = g1.markers.find((m) => m.type === 'spawn');
-    const dist = Math.hypot(spawn.x, spawn.z);
-    assert.ok(dist < g1.size * 0.35, `出生点离中心过远 ${dist}`);
-    // 排序稳定：按目录顺序、行、列
-    for (let i = 1; i < g1.markers.length; i += 1) {
-      const a = g1.markers[i - 1];
-      const b = g1.markers[i];
-      const ia = SM.MARKERS.findIndex((x) => x.key === a.type);
-      const ib = SM.MARKERS.findIndex((x) => x.key === b.type);
-      assert.ok(ia < ib || (ia === ib && (a.row < b.row || (a.row === b.row && a.col <= b.col))), '标记排序不稳定');
-    }
-  });
-
-  test('史莱姆区块：Java 公式约 10% 命中率、确定性与覆盖层网格', () => {
+  test('史莱姆区块：Java 公式约 10% 命中率、确定性与覆盖层网格', async () => {
+    await ready;
     // 世界种子必须是完整 64 位：数字种子保留原值，文字种子取有符号 String.hashCode()
     assert.equal(SM.parseSeed('云杉').seed64, String(SM.javaHash('云杉')));
     assert.equal(SM.parseSeed('  -1  ').seed64, '-1');
@@ -1646,7 +1779,8 @@ group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', 
     assert.equal(SM.buildSlimeMesh(SM.generate({ seed: '云杉', profile: 'beta', size: 64 })).length % 18, 0);
   });
 
-  test('区块范围常量：默认 20×20、最小 5×5、最大 512×512', () => {
+  test('区块范围常量：默认 20×20、最小 5×5、最大 512×512', async () => {
+    await ready;
     assert.equal(SM.CHUNK_MIN, 5);
     assert.equal(SM.CHUNK_MAX, 512);
     assert.equal(SM.CHUNK_DEFAULT, 20);
@@ -1663,51 +1797,58 @@ group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', 
     assert.equal(prefs.mode, '2d');
   });
 
-  test('createMap：5×5 到 512×512 快速生成，同一世界方块跨范围一致', () => {
+  test('createMap：5×5 到 512×512 快速生成，同一世界方块跨范围一致', async () => {
+    await ready;
     for (const n of [5, 20, 128, 512]) {
       const t0 = Date.now();
-      const m = SM.createMap({ seed: '云杉', profile: 'modern', chunks: n });
+      const m = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: n });
       const ms = Date.now() - t0;
       assert.equal(m.is2dMap, true);
       assert.equal(m.chunks, n);
       assert.equal(m.size, n * 16);
       assert.equal(m.origin, -Math.floor(m.size / 2));
       assert.equal(m.heights, null, '2D 地图不应生成整张高度数组');
-      assert.ok(ms < 1500, `createMap ${n}×${n} 耗时过长 ${ms}ms`);
-      assert.ok(m.markers.length >= 80 && m.markers.length <= 400, `${n}×${n} 标记数量异常 ${m.markers.length}`);
+      assert.ok(ms < 5000, `createMap ${n}×${n} 耗时过长 ${ms}ms`);
       for (const k of m.markers) {
         assert.ok(k.col >= 0 && k.col < m.size && k.row >= 0 && k.row < m.size, `${k.type} 越界`);
         assert.ok(Number.isFinite(k.x) && Number.isFinite(k.z));
+        assert.ok(k.col === k.bx - m.origin && k.row === k.bz - m.origin, '标记格坐标应与世界坐标一致');
       }
-      assert.ok(m.legend.length >= 3 && m.stats.biomeCount === m.legend.length);
-      const pctSum = m.legend.reduce((s, b) => s + b.pct, 0);
-      assert.ok(Math.abs(pctSum - 100) < 2.5, `图例占比之和应约等于 100，实际 ${pctSum}`);
-      assert.ok(m.stats.waterPct > 3 && m.stats.waterPct < 95, `水域占比异常 ${m.stats.waterPct}`);
-      assert.ok(m.slimeChunks > 0 && m.slimeChunks < n * n, `史莱姆区块数异常 ${m.slimeChunks}`);
       const byType = {};
       for (const k of m.markers) byType[k.type] = (byType[k.type] || 0) + 1;
       assert.equal(byType.spawn, 1, '出生点应恰好 1 个');
-      assert.equal(byType.stronghold, 3, '要塞应固定 3 座');
+      assert.ok(m.legend.length >= 1 && m.stats.biomeCount === m.legend.length);
+      const pctSum = m.legend.reduce((s, b) => s + b.pct, 0);
+      assert.ok(Math.abs(pctSum - 100) < 2.5, `图例占比之和应约等于 100，实际 ${pctSum}`);
+      assert.ok(m.stats.waterPct >= 0 && m.stats.waterPct <= 100);
+      assert.ok(m.slimeChunks < n * n, `史莱姆区块数异常 ${m.slimeChunks}`);
+      if (n >= 20) assert.ok(m.slimeChunks > 0, `史莱姆区块数异常 ${m.slimeChunks}`);
+      m.dispose();
     }
-    // 同一世界方块 (0,0) 在 20×20 与 512×512 地图中心应得到完全相同的群系与高度
-    const a = SM.createMap({ seed: '云杉', chunks: 20 });
-    const b = SM.createMap({ seed: '云杉', chunks: 512 });
-    const smp = SM.makeSampler({ seed: '云杉', profile: 'modern' });
+    // 同一世界方块 (0,0) 在 20×20、512×512 与采样器中应得到完全相同的群系与高度
+    const a = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 20 });
+    const b = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 512 });
+    const smp = SM.makeSampler({ seed: '云杉', version: 'java:1.21.4' });
     assert.equal(a.sampleAt(160, 160), b.sampleAt(4096, 4096));
     assert.equal(a.sampleAt(160, 160), smp.sample(0, 0));
-    const tiny = SM.createMap({ seed: '云杉', chunks: 5 });
+    const tiny = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 5 });
     assert.equal(tiny.sampleAt(40, 40), smp.sample(0, 0));
     // 越界输入按 5..512 夹取
     assert.equal(SM.createMap({ seed: '云杉', chunks: 1 }).chunks, 5);
     assert.equal(SM.createMap({ seed: '云杉', chunks: 9999 }).chunks, 512);
-    // 采样值打包格式：(群系 << 8) | 高度
+    // 采样值打包格式：(群系 << 8) | 高度；群系 id 来自真实生成
     const pk = smp.sample(0, 0);
     assert.ok((pk & 255) >= 2 && (pk & 255) <= SM.PROFILES.modern.maxHeight);
-    assert.ok((pk >> 8) >= 0 && (pk >> 8) < SM.BIOMES.length);
+    assert.ok((pk >> 8) >= 0 && (pk >> 8) < 256);
+    a.dispose();
+    b.dispose();
+    tiny.dispose();
+    smp.dispose();
   });
 
-  test('generate({chunks})：2D 区块模式史莱姆按 16×16 方块整块铺设', () => {
-    const g = SM.generate({ seed: '云杉', profile: 'modern', chunks: 20 });
+  test('generate({chunks})：2D 区块模式史莱姆按 16×16 方块整块铺设', async () => {
+    await ready;
+    const g = SM.generate({ seed: '云杉', version: 'java:1.21.4', chunks: 20 });
     assert.equal(g.chunks, 20);
     assert.equal(g.size, 320);
     assert.equal(g.is2dMap, false);
@@ -1729,25 +1870,34 @@ group('种子地图（SeedMap 生成器、网格与 level.dat 种子读取）', 
         }
       }
     }
-    // generate 的数组与采样器一致（同一世界）
-    const smp = SM.makeSampler({ seed: '云杉', profile: 'modern' });
-    assert.equal(g.heights[0], smp.sample(g.origin, g.origin) & 255);
-    assert.equal(g.biomes[0], smp.sample(g.origin, g.origin) >> 8);
-    // 大范围 generate 受直接生成上限保护；512 区块由界面瓦片按需采样
+    // generate 的真实群系 / 高度与采样器逐方块一致（同一世界、同一版本）
+    const smp = SM.makeSampler({ seed: '云杉', version: 'java:1.21.4' });
+    assert.equal(g.biomes[0], smp.biomeAt(g.origin, g.origin) & 0xff);
+    assert.equal(g.heights[0], smp.heightAt(g.origin, g.origin));
+    assert.equal(g.biomes[(0 - g.origin) * g.size + (0 - g.origin)], smp.biomeAt(0, 0) & 0xff);
+    smp.dispose();
+    // 大范围 generate 受直接生成上限保护（分块批量填充，不逐方块回退单点采样）
     assert.equal(SM.DIRECT_CHUNK_LIMIT, 64);
-    const big = SM.generate({ seed: '云杉', chunks: 512 });
+    const big = SM.generate({ seed: '云杉', version: 'java:1.12.2', chunks: 512 });
     assert.equal(big.chunks, 64);
     assert.equal(big.size, 1024);
+    assert.equal(big.origin, -512);
+    assert.equal(big.biomes.length, 1024 * 1024);
+    // 分块填充结果与 20 区块 generate 在 (0,0) 方块一致
+    assert.equal(big.biomes[(0 - big.origin) * big.size + (0 - big.origin)], SM.generate({ seed: '云杉', version: 'java:1.12.2', chunks: 20 }).biomes[160 * 320 + 160]);
+    big.dispose();
   });
 });
 
 // ---------------- 汇总 ----------------
-const failed = results.filter((r) => !r.ok);
-console.log(`\n========================================`);
-console.log(`共 ${results.length} 项：通过 ${results.length - failed.length}，失败 ${failed.length}`);
-if (failed.length) {
-  console.log('失败项：');
-  for (const f of failed) console.log(` - ${f.name}`);
-}
-try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* ignore */ }
-process.exit(failed.length ? 1 : 0);
+pendingChain.then(() => {
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n========================================`);
+  console.log(`共 ${results.length} 项：通过 ${results.length - failed.length}，失败 ${failed.length}`);
+  if (failed.length) {
+    console.log('失败项：');
+    for (const f of failed) console.log(` - ${f.name}`);
+  }
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+  process.exit(failed.length ? 1 : 0);
+});
