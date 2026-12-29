@@ -627,7 +627,12 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     report(onProgress, { stage: 'vanilla', percent: 0, message: `先安装原版 ${gameVersion}` });
     await installVersion(gameVersion, { onProgress });
   }
-  const vanilla = M.readVersionJson(gameVersion);
+  let vanilla = M.readVersionJson(gameVersion);
+  if (vanilla && !M.isVanillaVersionJson(vanilla)) {
+    // 原版目录 JSON 曾被 Fabric 等加载器覆盖：自动备份并重新拉取干净原版 JSON，避免污染加载器安装器
+    report(onProgress, { stage: 'meta', percent: 1, message: `检测到原版 ${gameVersion} 配置被修改，正在修复` });
+    vanilla = await M.repairVanillaJson(gameVersion);
+  }
   let requiredJava = Legacy.effectiveJavaMajor(gameVersion, vanilla, 8);
   if (loader === 'cleanroom') requiredJava = CLEANROOM_JAVA;
   let java = javaPath ? await J.execVersion(javaPath) : null;

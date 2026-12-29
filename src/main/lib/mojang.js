@@ -79,10 +79,38 @@ function saveVersionJson(versionId, data) {
   return path.join(dir, `${versionId}.json`);
 }
 
+/** 判断 JSON 是否为干净的原版配置（非 Fabric / Forge / NeoForge / Quilt 等加载器改写过的档案） */
+function isVanillaVersionJson(json) {
+  if (!json || typeof json !== 'object') return false;
+  if (json.inheritsFrom) return false;
+  const main = String(json.mainClass || '').toLowerCase();
+  if (/fabric|knot|quilt|neoforge|minecraftforge|launchwrapper|liteloader|optifine|cleanroom/.test(main)
+      && !/net\.minecraft\.client\.main\.main$/.test(main)) return false;
+  if (!main) return false;
+  return !(json.libraries || []).some((l) => {
+    const n = String((l && l.name) || '').toLowerCase();
+    return /^net\.fabricmc:(fabric-loader|intermediary|sponge-mixin)/.test(n)
+      || /^org\.quiltmc:/.test(n)
+      || /^net\.neoforged:/.test(n)
+      || /^net\.minecraftforge:forge/.test(n);
+  });
+}
+
+function backupCorruptedJson(versionId) {
+  try {
+    const f = versionJsonFile(versionId);
+    if (fs.existsSync(f)) fs.copyFileSync(f, `${f}.corrupted-bak`);
+  } catch { /* ignore */ }
+}
+
 async function getVersion(versionId, { force = false, saveAs = '', baseVersion = '' } = {}) {
   const target = saveAs || versionId;
   const cached = readVersionJson(target);
-  if (cached && !force) return cached;
+  if (cached && !force) {
+    // 缓存必须确实是原版配置（有的工具/安装器会把 Fabric 等写进原版目录导致缓存污染）
+    if (isVanillaVersionJson(cached)) return cached;
+    backupCorruptedJson(target);
+  }
   const manifest = await getManifest();
   const entry = manifest.versions.find((v) => v.id === versionId);
   if (!entry) throw new Error(`找不到版本 ${versionId}`);
@@ -94,6 +122,22 @@ async function getVersion(versionId, { force = false, saveAs = '', baseVersion =
   if (baseVersion && target !== baseVersion) data._spruceBaseVersion = baseVersion;
   saveVersionJson(target, data);
   return data;
+}
+
+/** 修复已被模组加载器覆盖的原版版本 JSON（备份原文件后从官方清单重新拉取），离线时退回本地缓存副本 */
+async function repairVanillaJson(versionId) {
+  try {
+    return await getVersion(versionId, { force: true });
+  } catch (err) {
+    const manifest = getCachedManifest();
+    const entry = manifest && (manifest.versions || []).find((v) => v.id === versionId);
+    if (entry && entry.url) {
+      const data = await H.json(entry.url);
+      saveVersionJson(versionId, data);
+      return data;
+    }
+    throw err;
+  }
 }
 
 function osName() {
@@ -132,9 +176,42 @@ function allowed(rules, features = {}) {
   return result;
 }
 
+/** Maven 库坐标去重键（忽略版本号，保留可选 classifier） */
+function mavenLibKey(name) {
+  const s = String(name || '').split('@')[0];
+  const parts = s.split(':');
+  if (parts.length < 2) return s.toLowerCase();
+  return `${parts[0].toLowerCase()}:${parts[1].toLowerCase()}${parts[3] ? ':' + parts[3].toLowerCase() : ''}`;
+}
+
+/** 清除跨加载器混入的库（如 NeoForge/Forge/原版 继承链里混入 fabric-loader、sponge-mixin 等） */
+function sanitizeLibrariesForLoader(libraries, loader) {
+  const ldr = loader || 'vanilla';
+  return (libraries || []).filter((lib) => {
+    const n = String((lib && lib.name) || '').toLowerCase();
+    if (ldr !== 'fabric' && ldr !== 'quilt') {
+      if (/^net\.fabricmc:(fabric-loader|intermediary)/.test(n)) return false;
+      // 注意：NeoForge 官方 JSON 自身就依赖 net.fabricmc:sponge-mixin，不能删；
+      // 父版本混入的旧版 sponge-mixin 已由 mergeVersions 按坐标去重并让子版本覆盖。
+      if (ldr === 'vanilla' && /^net\.fabricmc:sponge-mixin/.test(n)) return false;
+    }
+    if (ldr !== 'quilt' && /^org\.quiltmc:(quilt-loader|hashed|mappings)/.test(n)) return false;
+    if ((ldr === 'vanilla' || ldr === 'fabric' || ldr === 'quilt') && /^net\.neoforged:/.test(n)) return false;
+    if ((ldr === 'vanilla' || ldr === 'fabric' || ldr === 'quilt') && /^net\.minecraftforge:forge:/.test(n)) return false;
+    return true;
+  });
+}
+
 function mergeVersions(parent, child) {
   const out = { ...parent, ...child };
-  out.libraries = [...(parent.libraries || []), ...(child.libraries || [])];
+  // 按 Maven group:artifact(:classifier) 去重：子版本覆盖父版本（避免 sponge-mixin 0.17.3 与 0.17.4 同时进类路径）
+  const libMap = new Map();
+  for (const lib of parent.libraries || []) {
+    const k = mavenLibKey(lib && lib.name);
+    if (!libMap.has(k)) libMap.set(k, lib);
+  }
+  for (const lib of child.libraries || []) libMap.set(mavenLibKey(lib && lib.name), lib);
+  out.libraries = [...libMap.values()];
   const pa = parent.arguments || {};
   const ca = child.arguments || {};
   if (parent.arguments || child.arguments) {
@@ -155,23 +232,33 @@ function mergeVersions(parent, child) {
 }
 
 function resolveChain(versionId) {
-  const chain = [];
-  let id = versionId;
-  for (let i = 0; i < 12; i += 1) {
+  const rootJson = readVersionJson(versionId);
+  if (!rootJson) throw new Error(`版本 ${versionId} 未安装或文件损坏`);
+  const rootLoader = detectLoader(rootJson, versionId);
+  const chain = [{ id: versionId, json: rootJson }];
+  let id = rootJson.inheritsFrom;
+  for (let i = 0; i < 12 && id; i += 1) {
     const json = readVersionJson(id);
     if (!json) break;
+    const parentLoader = detectLoader(json, id);
+    // 保护：当前版本不是原版，而父版本却是另一种模组加载器（如父目录被 Fabric 污染）时跳过该父版本
+    if (rootLoader !== 'vanilla' && parentLoader !== 'vanilla' && parentLoader !== rootLoader
+        && !(rootLoader === 'forge' && parentLoader === 'cleanroom')) {
+      id = json.inheritsFrom || '';
+      continue;
+    }
     chain.unshift({ id, json });
-    if (!json.inheritsFrom) break;
     id = json.inheritsFrom;
   }
-  if (!chain.length) throw new Error(`版本 ${versionId} 未安装或文件损坏`);
   return chain;
 }
 
 function resolveMerged(versionId) {
   const chain = resolveChain(versionId);
+  const rootLoader = detectLoader(chain[chain.length - 1].json, versionId);
   let merged = chain[0].json;
   for (let i = 1; i < chain.length; i += 1) merged = mergeVersions(merged, chain[i].json);
+  merged.libraries = sanitizeLibrariesForLoader(merged.libraries, rootLoader);
   merged.id = versionId;
   merged._chain = chain.map((c) => c.id);
   return merged;
@@ -454,7 +541,7 @@ function deleteVersion(versionId) {
 module.exports = {
   MANIFEST_URL, getManifest, getCachedManifest, getVersion, readVersionJson, saveVersionJson,
   versionDir, versionJsonFile, listInstalled, enrichGameVersions, inferGameVersionFast,
-  isInstalled, deleteVersion,
+  isInstalled, deleteVersion, isVanillaVersionJson, repairVanillaJson,
   resolveChain, resolveMerged, detectLoader, parseLoaderVersion,
-  allowed, ruleMatches, osName, mergeVersions,
+  allowed, ruleMatches, osName, mergeVersions, mavenLibKey, sanitizeLibrariesForLoader,
 };

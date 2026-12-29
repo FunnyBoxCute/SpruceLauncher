@@ -57,13 +57,17 @@ function findJarVersion(chain) {
 function buildClasspath(merged, libRoot, jarPath) {
   const entries = [];
   const seen = new Set();
+  const seenCoords = new Set();
   for (const lib of merged.libraries || []) {
     if (!M.allowed(lib.rules)) continue;
+    const coord = M.mavenLibKey(lib.name);
+    if (coord && seenCoords.has(coord)) continue;
     const rel = I.libraryPathForClasspath(lib);
     if (!rel) continue;
     const abs = path.join(libRoot, rel);
     if (seen.has(abs)) continue;
     seen.add(abs);
+    if (coord) seenCoords.add(coord);
     entries.push(abs);
   }
   if (jarPath) entries.push(jarPath);
@@ -101,7 +105,12 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
       setConfig({ versionMeta: vmeta });
     } catch { /* ignore */ }
   }
-  const merged = M.resolveMerged(versionId);
+  let merged = M.resolveMerged(versionId);
+  const rootJson = M.readVersionJson(versionId);
+  if (rootJson && M.detectLoader(rootJson, versionId) === 'vanilla' && !M.isVanillaVersionJson(rootJson)) {
+    // 原版配置被其他加载器污染：启动前自动拉取干净原版 JSON 并重建合并结果
+    try { await M.repairVanillaJson(versionId); merged = M.resolveMerged(versionId); } catch { /* 离线时继续使用合并过滤结果 */ }
+  }
   const chain = M.resolveChain(versionId);
   // Beta模式：对 1.7 之前版本（Beta / Alpha / Infdev / Classic / 1.0–1.6.x）启用旧版兼容
   const legacy = Legacy.isLegacyVersion(versionId, merged);

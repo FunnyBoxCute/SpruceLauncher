@@ -5,6 +5,7 @@
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = (v) => window.U.esc(v);
   const icon = (n, s = 16, w = 1.8) => window.Icons.svg(n, s, w);
+  const attr = (v) => window.U.attr(v);
   const api = window.api;
 
   const State = {
@@ -55,7 +56,10 @@
     bedrockVersionToast: null,
     bedrockLastFile: '',
     worldsData: null,
+    worldDetail: null,
     worldsVersion: '',
+    worldsTab: 'worlds',
+    wmRes: null,
     worldCount: null,
     java: [],
     javaDownloading: false,
@@ -201,37 +205,33 @@
     const favCount = folders.reduce((n, f) => n + (f.versions || []).filter((v) => favSet.has(v.id)).length, 0);
     const loading = vh.loading && !folders.length;
     el.innerHTML = `
-      <div class="vs-head">
+      <div class="vs-head vsx-head">
         <button type="button" class="vs-back" data-act="version-hub-back" title="返回" aria-label="返回"><span data-icon="chevronLeft" data-icon-size="17"></span></button>
-        <div class="vs-head-copy">
-          <div class="vs-title">版本任务栏</div>
-        </div>
+        <div class="vs-title">版本选择</div>
       </div>
-      <div class="vs-scroll">
-        <div class="vs-folders">
-          ${loading ? `<div class="vs-empty">正在读取版本文件夹…</div>` : folders.map((f) => `<button type="button" class="vs-folder ${active && f.path === active.path ? 'active' : ''}" data-act="vh-folder" data-path="${window.U.attr(f.path)}" title="${window.U.attr(f.path)}">
-            <span class="vs-folder-main">
-              <span class="vs-folder-name">${esc(f.label)}</span>
-            </span>
-            <span class="vs-folder-count">${(f.versions || []).length}</span>
+      <div class="vs-scroll vsx-scroll">
+        <div class="vs-folders vsx-folders">
+          ${loading ? `<div class="vs-empty">正在读取版本文件夹…</div>` : folders.map((f) => `<button type="button" class="vs-folder vsx-folder ${active && f.path === active.path ? 'active' : ''}" data-act="vh-folder" data-path="${window.U.attr(f.path)}" title="${window.U.attr(f.path)}">
+            <span class="vs-folder-name vsx-folder-name">${esc(f.label)}</span>
+            <span class="vs-folder-count vsx-folder-count">${(f.versions || []).length}</span>
           </button>`).join('')}
           ${!loading && !folders.length ? `<div class="vs-empty">还没有版本文件夹</div>` : ''}
         </div>
-        ${active && active.kind !== 'main' ? `<button type="button" class="vs-set-main" data-act="vh-set-main" data-path="${window.U.attr(active.path)}">设为当前游戏目录</button>` : ''}
+        ${active && active.kind !== 'main' ? `<button type="button" class="vs-set-main vsx-set-main" data-act="vh-set-main" data-path="${window.U.attr(active.path)}">设为当前游戏目录</button>` : ''}
 
-        <div class="vs-sep"></div>
-        <div class="vs-items">
-          <button type="button" class="vs-item" data-act="vh-new-folder"><span class="vs-item-ico" data-icon="folderPlus" data-icon-size="16"></span><span>新建版本文件夹</span></button>
-          <button type="button" class="vs-item" data-act="vh-add-folder"><span class="vs-item-ico" data-icon="folder" data-icon-size="16"></span><span>添加已有文件夹</span></button>
-          <button type="button" class="vs-item" data-act="vh-import-pack"><span class="vs-item-ico" data-icon="pack" data-icon-size="16"></span><span>导入整合包</span></button>
-          <button type="button" class="vs-item" data-act="goto" data-page="downloads" data-tab="versions"><span class="vs-item-ico" data-icon="download" data-icon-size="16"></span><span>下载新版本</span></button>
+        <div class="vsx-group">
+          <div class="vsx-group-title">管理</div>
+          <button type="button" class="vs-item vsx-item" data-act="vh-new-folder"><span class="vs-item-ico" data-icon="folderPlus" data-icon-size="15"></span><span>新建版本文件夹</span></button>
+          <button type="button" class="vs-item vsx-item" data-act="vh-add-folder"><span class="vs-item-ico" data-icon="folder" data-icon-size="15"></span><span>添加已有文件夹</span></button>
+          <button type="button" class="vs-item vsx-item" data-act="vh-import-pack"><span class="vs-item-ico" data-icon="pack" data-icon-size="15"></span><span>导入整合包</span></button>
+          <button type="button" class="vs-item vsx-item" data-act="goto" data-page="downloads" data-tab="versions"><span class="vs-item-ico" data-icon="download" data-icon-size="15"></span><span>下载新版本</span></button>
         </div>
 
-        <div class="vs-sep"></div>
-        <div class="vs-items">
-          <button type="button" class="vs-item ${vh.filter === 'fav' ? 'active' : ''}" data-act="vh-fav-filter"><span class="vs-item-ico" data-icon="heart" data-icon-size="16"></span><span>只看喜欢的版本</span><span class="vs-item-tail">${favCount}</span></button>
-          <button type="button" class="vs-item" data-act="vh-open-folder"><span class="vs-item-ico" data-icon="external" data-icon-size="16"></span><span>打开当前文件夹</span></button>
-          <button type="button" class="vs-item" data-act="vh-refresh"><span class="vs-item-ico" data-icon="refresh" data-icon-size="16"></span><span>刷新版本列表</span></button>
+        <div class="vsx-group">
+          <div class="vsx-group-title">视图</div>
+          <button type="button" class="vs-item vsx-item ${vh.filter === 'fav' ? 'active' : ''}" data-act="vh-fav-filter"><span class="vs-item-ico" data-icon="heart" data-icon-size="15"></span><span>只看喜欢的版本</span><span class="vs-item-tail">${favCount}</span></button>
+          <button type="button" class="vs-item vsx-item" data-act="vh-open-folder"><span class="vs-item-ico" data-icon="external" data-icon-size="15"></span><span>打开当前文件夹</span></button>
+          <button type="button" class="vs-item vsx-item" data-act="vh-refresh"><span class="vs-item-ico" data-icon="refresh" data-icon-size="15"></span><span>刷新列表</span></button>
         </div>
       </div>`;
     window.mountIcons(el);
@@ -284,6 +284,11 @@
 
   App.navigate = function navigate(page, opts = {}) {
     State.page = page;
+    if (page !== 'worlds') {
+      State.worldDetail = null;
+      State.worldsTab = 'worlds';
+      State.wmRes = null;
+    }
     if (page === 'downloads' && opts.tab) State.downloadTab = opts.tab;
     // 基岩版仅支持 Windows，其他平台回退到游戏版本页
     if (State.downloadTab === 'bedrock' && !window.U.isWindows()) State.downloadTab = 'versions';
@@ -346,6 +351,33 @@
         wTabs.scrollLeft += e.deltaY;
       }, { passive: false });
     });
+    if (State.page === 'worlds' && State.wmRes && State.worldsTab !== 'worlds') {
+      const search = $('#wmItemSearch');
+      if (search) {
+        search.addEventListener('input', () => {
+          const res = State.wmRes;
+          if (!res) return;
+          res.query = search.value;
+          const q = search.value.trim().toLowerCase();
+          $$('.wm-item').forEach((row) => {
+            const txt = `${row.querySelector('.wm-item-title') ? row.querySelector('.wm-item-title').textContent : ''} ${row.querySelector('.wm-item-meta') ? row.querySelector('.wm-item-meta').textContent : ''}`;
+            row.hidden = q ? !txt.toLowerCase().includes(q) : false;
+          });
+        });
+      }
+      $$('.wm-check').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const res = State.wmRes;
+          if (!res) return;
+          res.selected = res.selected || {};
+          const n = cb.dataset.name || '';
+          if (!n) return;
+          if (cb.checked) res.selected[n] = true;
+          else delete res.selected[n];
+          renderPage();
+        });
+      });
+    }
     if (State.page === 'more') {
       // 音乐盒：音效音量 / 音乐音量滑块（即时生效 + 防抖保存）
       const sfxRange = $('#sfxVolumeRange');
@@ -1507,28 +1539,37 @@
   // 安装/导入进度不再用右上角通知，而是让内容区下滑、安装界面从下方滑出；
   // 安装中可「后台运行」收起成左下角进度小胶囊，点击胶囊回到安装界面。
   const INSTALL_KINDS = {
-    version: { steps: ['获取版本信息', '下载客户端与依赖', '下载资源文件', '校验并完成'] },
-    loader: { steps: ['先安装原版', '安装加载器', '完成'] },
-    mod: { steps: ['获取下载地址', '下载文件', '完成'] },
-    pack: { steps: ['准备原版与加载器', '下载整合包文件', '完成'] },
-    upgrade: { steps: ['准备目标版本', '迁移数据与存档', '升级模组', '收尾完成'] },
+    version: { steps: ['获取版本信息', '下载客户端与依赖', '下载资源文件', '完成'], kicker: '正在安装' },
+    loader: { steps: ['先安装原版', '安装加载器', '完成'], kicker: '正在安装' },
+    mod: { steps: ['获取下载地址', '下载文件', '完成'], kicker: '正在安装' },
+    pack: { steps: ['准备原版与加载器', '下载整合包文件', '完成'], kicker: '正在安装' },
+    upgrade: { steps: ['准备目标版本', '迁移数据与存档', '升级模组', '收尾完成'], kicker: '正在升级' },
+    update: { steps: ['下载更新包', '校验安装包', '安装并自动重启'], kicker: '正在更新' },
+    launch: { steps: ['准备 Java 与登录', '加载游戏与模组', '完成'], kicker: '正在启动' },
   };
 
   const InstallUI = {
     begin(kind, opts = {}) {
       const meta = INSTALL_KINDS[kind] || INSTALL_KINDS.version;
+      if (State.installScreen && State.installScreen.closeTimer) clearTimeout(State.installScreen.closeTimer);
       State.installScreen = {
         kind,
         status: 'running',
-        title: opts.title || '正在安装',
-        sub: opts.sub || '',
+        title: opts.title || (kind === 'launch' ? '正在启动' : '正在安装'),
+        kicker: opts.kicker || meta.kicker,
+        sub: '',
+        returnPage: opts.returnPage || 'home',
         launchId: opts.launchId || '',
         steps: (opts.steps || meta.steps).slice(),
         step: 0,
         percent: 0,
         stageText: opts.stageText || '准备中',
-        message: opts.message || '准备中…',
+        message: opts.message || '',
         loaderPhase: false,
+        launchStartAt: Date.now(),
+        lastUiUpdate: 0,
+        closeTimer: null,
+        autoClose: opts.autoClose !== false,
       };
       State.installDocked = false;
       const mini = $('#installMini');
@@ -1544,6 +1585,7 @@
       el.setAttribute('aria-hidden', 'false');
       const c = $('.content');
       if (c) c.classList.add('install-open');
+      document.body.classList.add('install-ui-top');
       this.syncMini();
     },
 
@@ -1554,6 +1596,7 @@
       el.setAttribute('aria-hidden', 'true');
       const c = $('.content');
       if (c) c.classList.remove('install-open');
+      document.body.classList.remove('install-ui-top');
       this.syncMini();
     },
 
@@ -1565,10 +1608,22 @@
       }
       const c = $('.content');
       if (c) c.classList.remove('install-open');
+      document.body.classList.remove('install-ui-top');
+      if (State.installScreen && State.installScreen.closeTimer) clearTimeout(State.installScreen.closeTimer);
       State.installDocked = false;
       State.installScreen = null;
       const mini = $('#installMini');
       if (mini) { mini.classList.remove('show'); mini.hidden = true; }
+    },
+
+    // 完成后下滑收回菜单并回到主界面
+    slideBack() {
+      const v = State.installScreen;
+      if (!v || v.status === 'running') return;
+      if (v.closeTimer) { clearTimeout(v.closeTimer); v.closeTimer = null; }
+      const target = v.returnPage || 'home';
+      try { if (State.page !== target) App.navigate(target); } catch { /* ignore */ }
+      this.close();
     },
 
     progress(p) {
@@ -1576,7 +1631,15 @@
       if (!v || v.status !== 'running') return;
       const rawPct = Math.max(0, Math.min(100, Number(p.percent) || 0));
       const stage = p.stage || '';
-      if (v.kind === 'loader') {
+      if (v.kind === 'update') {
+        v.step = rawPct >= 99 ? 1 : 0;
+        v.percent = Math.min(90, rawPct * 0.85);
+        v.stageText = rawPct >= 99 ? '校验安装包' : '下载更新包';
+      } else if (v.kind === 'launch') {
+        v.percent = Math.max(v.percent, rawPct);
+        if (p.stageText) v.stageText = p.stageText;
+        if (p.step != null) v.step = p.step;
+      } else if (v.kind === 'loader') {
         if (stage === 'loader' || stage === 'installer' || stage === 'verify') v.loaderPhase = true;
         if (!v.loaderPhase) {
           v.step = 0;
@@ -1600,7 +1663,6 @@
         v.percent = rawPct;
         v.stageText = p.stage || '下载文件';
       } else if (v.kind === 'upgrade') {
-        const stage = p.stage || '';
         const idx = stage === 'done' ? v.steps.length
           : stage === 'cleanup' ? 3
             : stage === 'mods' ? 2
@@ -1616,29 +1678,69 @@
         v.percent = Math.max(v.percent, rawPct);
         v.stageText = stageText(stage);
       }
-      if (p.stageText) v.stageText = p.stageText;
+      if (p.stageText && v.kind !== 'update') v.stageText = p.stageText;
       if (p.message) v.message = p.message;
       this.update();
     },
 
-    // 模组下载（含加载器安装后自动下载 Fabric API）的进度
+    selfUpdateState(st) {
+      const v = State.installScreen;
+      if (!v || v.kind !== 'update' || v.status !== 'running') return;
+      if (st.downloading) {
+        const pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
+        v.step = pct >= 99 ? 1 : 0;
+        v.percent = Math.min(90, pct * 0.85);
+        v.stageText = pct >= 99 ? '校验安装包' : '下载更新包';
+        this.update();
+      } else if (st.applying || st.ready) {
+        v.step = 2;
+        v.percent = Math.max(v.percent, st.applying ? 96 : 92);
+        v.stageText = st.applying ? '正在安装更新，即将自动重启…' : '安装包已就绪，正在安装…';
+        this.update();
+      }
+    },
+
+    launchLog(ev) {
+      const v = State.installScreen;
+      if (!v || v.kind !== 'launch' || v.status !== 'running') return;
+      const now = Date.now();
+      if (v.lastUiUpdate && now - v.lastUiUpdate < 160) return;
+      v.lastUiUpdate = now;
+      if (ev.type === 'java-auto') {
+        v.step = 0;
+        if (ev.phase === 'start') { v.percent = Math.max(v.percent, 8); v.stageText = `正在准备 Java ${ev.major || ''}`; }
+        else if (ev.phase === 'progress') { const p = Number(ev.percent) || 0; v.percent = Math.max(v.percent, 8 + p * 0.3); v.stageText = `下载 Java ${ev.major}`; }
+        else { v.percent = Math.max(v.percent, 42); v.stageText = 'Java 环境就绪'; }
+      } else if (ev.type === 'spawn') {
+        v.step = 2;
+        v.percent = Math.max(v.percent, 96);
+        v.stageText = '游戏进程已启动';
+      } else if (ev.type === 'log') {
+        const text = String(ev.text || '');
+        const elapsed = (now - (v.launchStartAt || now)) / 1000;
+        if (v.step < 1 && elapsed > 1.5) { v.step = 1; v.percent = Math.max(v.percent, 46); }
+        if (v.step === 1) v.percent = Math.max(v.percent, Math.min(90, 46 + elapsed * 2.6));
+        if (/mixin/i.test(text)) v.stageText = '加载模组 Mixin';
+        else if (/lwjgl|opengl|glfw/i.test(text)) v.stageText = '初始化图形引擎';
+        else if (/neoforge|fabric|forge|modloading|mod discover/i.test(text)) v.stageText = '加载游戏模组';
+      }
+      this.update();
+    },
+
     modProgress(p) {
       const v = State.installScreen;
       if (!v || v.status !== 'running') return;
       const pct = p.percent != null
         ? p.percent
         : (p.received && p.total ? Math.round((p.received / p.total) * 100) : 0);
-      const sizeText = p.total ? `${window.U.formatBytes(p.received || 0)} / ${window.U.formatBytes(p.total)}` : '';
       if (v.kind === 'loader') {
         v.step = 1;
         v.percent = Math.max(v.percent, 85 + Math.min(1, Math.max(0, pct) / 100) * 13);
         v.stageText = '安装 Fabric API';
-        v.message = sizeText ? `Fabric API · ${sizeText}` : '正在从 Modrinth 获取 Fabric API…';
       } else if (v.kind === 'mod') {
         v.step = 1;
         v.percent = Math.max(0, Math.min(100, pct));
         v.stageText = p.phase === 'dependency' ? '下载必选依赖' : '下载文件';
-        v.message = sizeText ? `${sizeText}${p.title ? ` · ${p.title}` : ''}` : (p.title ? `正在下载 ${p.title}` : '正在下载…');
       } else {
         return;
       }
@@ -1648,24 +1750,36 @@
     done(opts = {}) {
       const v = State.installScreen;
       if (!v) return;
+      if (State.installDocked) {
+        // 用户选择了后台运行：完成后收起进度胶囊并给出完成通知
+        const msg = v.kind === 'launch' ? '游戏已启动' : `${v.title.replace(/^正在/, '')}已完成`;
+        this.close();
+        window.Components.toast({ type: 'success', title: msg, text: v.launchId ? '' : '' });
+        return;
+      }
       v.status = 'success';
       v.percent = 100;
       v.step = v.steps.length;
-      v.stageText = '安装完成';
-      v.message = opts.text || '已全部就绪。';
+      v.stageText = opts.stageText || (v.kind === 'launch' ? '游戏已启动' : '安装完成');
+      v.message = opts.text || '';
       if (opts.launchId) v.launchId = opts.launchId;
       State.installDocked = false;
       this.render();
       this.open();
+      if (v.autoClose) {
+        if (v.closeTimer) clearTimeout(v.closeTimer);
+        v.closeTimer = setTimeout(() => this.slideBack(), opts.delay || 900);
+      }
     },
 
     fail(err) {
       const v = State.installScreen;
       if (!v) return;
+      if (v.closeTimer) { clearTimeout(v.closeTimer); v.closeTimer = null; }
       const canceled = Boolean(err && (err.code === 'CANCELED' || /已取消/.test(String(err.message || ''))));
       v.status = 'error';
-      v.stageText = canceled ? '已取消下载' : '安装失败';
-      v.message = canceled ? '本次下载已取消，未完成的文件不会保留，可随时重新开始。' : window.U.errText(err);
+      v.stageText = canceled ? '已取消' : (v.kind === 'launch' ? '启动失败' : v.kind === 'update' ? '更新失败' : '安装失败');
+      v.message = canceled ? '已取消本次操作。' : window.U.errText(err);
       v.launchId = '';
       State.installDocked = false;
       this.render();
@@ -1678,38 +1792,30 @@
       if (!el || !v) return;
       const running = v.status === 'running';
       const ok = v.status === 'success';
-      const displayTitle = ok
-        ? v.title.replace(/^正在安装\s*/, '已安装 ').replace(/^正在导入/, '已导入')
-        : v.status === 'error'
-          ? `${v.title.replace(/^正在/, '')} · 未完成`
-          : v.title;
-      const pct = Math.max(0, Math.min(100, Math.round(v.percent || 0)));
       el.innerHTML = `
         <div class="is-panel">
           <div class="is-head">
             <div class="is-kicker ${ok ? 'ok' : ''} ${v.status === 'error' ? 'err' : ''}">
-              <span class="is-kicker-ico" data-icon="${ok ? 'check' : running ? 'download' : 'alert'}" data-icon-size="12"></span>
-              <span>${ok ? '安装完成' : running ? '正在安装' : '安装未完成'}</span>
+              <span class="is-kicker-ico" data-icon="${ok ? 'check' : v.kind === 'launch' ? 'power' : 'download'}" data-icon-size="12"></span>
+              <span>${ok ? '已完成' : running ? esc(v.kicker || '正在安装') : '未完成'}</span>
             </div>
-            <div class="is-title">${esc(displayTitle)}</div>
-            ${v.sub ? `<div class="is-sub">${esc(v.sub)}</div>` : ''}
+            <div class="is-title">${esc(v.title)}</div>
           </div>
           <div class="is-card ${ok ? 'ok' : ''} ${v.status === 'error' ? 'err' : ''}">
             <div class="is-status-row">
               <span class="is-stage" id="isStage">${esc(v.stageText)}</span>
-              <span class="is-percent" id="isPercent">${pct}%</span>
+              <span class="is-percent" id="isPercent">${Math.max(0, Math.min(100, Math.round(v.percent || 0)))}%</span>
             </div>
-            <div class="is-bar"><span class="is-bar-fill" id="isBarFill" style="width:${pct}%"></span></div>
-            <div class="is-msg" id="isMsg">${esc(v.message || '')}</div>
+            <div class="is-bar"><span class="is-bar-fill" id="isBarFill" style="width:${Math.max(0, Math.min(100, Math.round(v.percent || 0)))}%"></span></div>
+            ${v.status === 'error' ? `<div class="is-msg" id="isMsg">${esc(v.message || '')}</div>` : ''}
             <div class="is-steps" id="isSteps">
               ${v.steps.map((label, i) => `<div class="is-step" data-step="${i}"><span class="is-step-dot">${i + 1}</span><span class="is-step-label">${esc(label)}</span></div>`).join('')}
             </div>
           </div>
           <div class="is-actions">
-            ${running ? '<button type="button" class="btn btn-ghost" data-installui="dock">后台运行</button>' : ''}
-            ${running ? '<button type="button" class="btn btn-danger is-cancel-btn" data-installui="cancel" id="isCancelBtn">取消下载</button>' : ''}
-            ${ok && v.launchId ? '<button type="button" class="btn btn-primary" data-installui="launch"><span data-icon="power" data-icon-size="14"></span>启动游戏</button>' : ''}
-            ${!running ? `<button type="button" class="btn btn-ghost" data-installui="close">${ok ? '完成' : '关闭'}</button>` : ''}
+            ${running ? '<button type="button" class="btn is-dock-btn" data-installui="dock">后台运行</button>' : ''}
+            ${running ? `<button type="button" class="btn is-cancel-btn" data-installui="cancel" id="isCancelBtn">${v.kind === 'launch' ? '取消启动' : '取消下载'}</button>` : ''}
+            ${!running ? `<button type="button" class="btn is-dock-btn" data-installui="close">${ok ? '完成' : '关闭'}</button>` : ''}
           </div>
         </div>`;
       window.mountIcons(el);
@@ -1727,8 +1833,6 @@
       if (pctEl) pctEl.textContent = `${pct}%`;
       const stageEl = el.querySelector('#isStage');
       if (stageEl) stageEl.textContent = v.stageText;
-      const msgEl = el.querySelector('#isMsg');
-      if (msgEl) msgEl.textContent = v.message || '';
       $$('.is-step', el).forEach((row, i) => {
         const done = v.status === 'success' || i < v.step;
         const state = done ? 'done'
@@ -1762,7 +1866,7 @@
       const pct = Math.max(0, Math.min(100, Math.round(v.percent || 0)));
       mini.hidden = false;
       mini.innerHTML = `
-        <span class="is-mini-ico" data-icon="download" data-icon-size="14"></span>
+        <span class="is-mini-ico" data-icon="${v.kind === 'launch' ? 'power' : 'download'}" data-icon-size="14"></span>
         <span class="is-mini-copy">
           <span class="is-mini-title">${esc(v.title)}</span>
           <span class="is-mini-msg">${esc(v.stageText)} · ${pct}%</span>
@@ -1889,7 +1993,6 @@
     State.install = { active: true, versionId: id, instanceId: instName, loader: '', percent: 0, stage: 'start', message: '准备安装', modApi: false };
     InstallUI.begin('version', {
       title: `正在安装 ${display}`,
-      sub: '下载游戏客户端、依赖库与资源文件',
       stageText: '准备安装',
       message: '正在准备安装…',
     });
@@ -1923,7 +2026,6 @@
     State.install = { active: true, versionId: `${loaderName} ${version}`, loader, percent: 0, stage: 'loader', message: '准备安装', modApi: false };
     InstallUI.begin('loader', {
       title: `正在安装 ${loaderName} ${version}`,
-      sub: `为 Minecraft ${base} 安装模组加载器`,
       stageText: '准备安装',
       message: `基准版本 ${base} · 加载器版本 ${version}`,
     });
@@ -2473,6 +2575,361 @@
     }
   }
 
+  // ---------------- 世界管理：详情（模组 / 光影 / 材质 / 换版本） ----------------
+
+  const WM_LABEL = { mods: '模组', shaderpacks: '光影包', resourcepacks: '材质包' };
+  const WM_PROJECT_TYPE = { mods: 'mod', shaderpacks: 'shader', resourcepacks: 'resourcepack' };
+
+  function findWorldEntry(worldPath, groupId) {
+    const d = State.worldsData || {};
+    const groups = Array.isArray(d.versions) ? d.versions : [];
+    for (const g of groups) {
+      if (groupId && g.id !== groupId) continue;
+      const w = (g.worlds || []).find((x) => x.path === worldPath);
+      if (w) return { world: w, group: g };
+    }
+    return null;
+  }
+
+  async function openWorldDetail(worldPath, groupId) {
+    if (!State.worldsData) await loadWorlds(true);
+    let found = findWorldEntry(worldPath, groupId);
+    if (!found) {
+      await loadWorlds(true);
+      found = findWorldEntry(worldPath, groupId);
+    }
+    if (!found) {
+      window.Components.toast({ type: 'error', title: '存档不存在', text: '请刷新列表后重试' });
+      return;
+    }
+    const { world, group } = found;
+    State.worldDetail = {
+      worldPath: world.path || worldPath,
+      name: world.name || '',
+      icon: world.icon || '',
+      groupId: group.id,
+      groupLabel: group.label || (group.id === '__shared__' ? '共享目录' : group.id),
+      versionId: group.id === '__shared__' ? '' : group.id,
+      mcVersion: world.mcVersion || '',
+      mtime: world.mtime || 0,
+      size: world.size || 0,
+    };
+    renderPage();
+  }
+
+  // ---------------- 版本级资源管理（模组 / 光影包 / 材质包） ----------------
+
+  function wmGroups() {
+    const d = State.worldsData || {};
+    return (Array.isArray(d.versions) && d.versions.length)
+      ? d.versions
+      : [{ id: '__shared__', label: '共享目录', dir: d.dir, worlds: d.worlds || [] }];
+  }
+
+  function wmActiveGroup() {
+    const groups = wmGroups();
+    return groups.find((g) => g.id === State.worldsVersion) || groups[0];
+  }
+
+  function wmEnsureRes(kind, group) {
+    const g = group || wmActiveGroup();
+    if (!g) return null;
+    const key = `${g.id}|${kind}`;
+    if (!State.wmRes || State.wmRes.key !== key) {
+      State.wmRes = {
+        key,
+        groupId: g.id,
+        groupLabel: g.label || (g.id === '__shared__' ? '共享目录' : g.id),
+        versionId: g.id === '__shared__' ? '' : g.id,
+        kind,
+        dir: g.dir || '',
+        root: '',
+        info: {},
+        items: [],
+        query: '',
+        selected: {},
+        updates: {},
+        upgrading: '',
+        checkingUpdates: false,
+        updateProgress: '',
+        loading: false,
+        loaded: false,
+      };
+    }
+    State.wmRes.kind = kind;
+    return State.wmRes;
+  }
+
+  async function wmLoadRes(kind, opts = {}) {
+    const res = wmEnsureRes(kind);
+    if (!res) return;
+    if (!opts.silent) {
+      res.loading = true;
+      renderPage();
+    }
+    const req = res;
+    try {
+      const r = await api.worlds.contentList({ groupId: req.groupId, kind });
+      if (State.wmRes !== req) return;
+      req.dir = r.dir || req.dir;
+      req.root = req.dir ? req.dir.replace(/[\\/][^\\/]+$/, '') : '';
+      req.items = Array.isArray(r.items) ? r.items : [];
+      req.info = r.info || req.info || {};
+      req.loaded = true;
+      const valid = new Set(req.items.map((i) => i.name));
+      for (const k of Object.keys(req.selected || {})) if (!valid.has(k)) delete req.selected[k];
+    } catch (err) {
+      if (State.wmRes !== req) return;
+      req.items = [];
+      showError(err, `读取${WM_LABEL[kind] || '内容'}失败`);
+    }
+    req.loading = false;
+    if (State.wmRes === req && State.page === 'worlds') renderPage();
+  }
+
+  App.openWorldDownload = function openWorldDownload(kind) {
+    const res = wmEnsureRes(kind);
+    if (!res) return;
+    const pt = WM_PROJECT_TYPE[kind] || 'mod';
+    const label = WM_LABEL[kind] || '内容';
+    const info = res.info || {};
+    const gv = info.gameVersion || '';
+    const loader = kind === 'mods' ? (info.loader || '') : '';
+    window.Components.modal({
+      title: `下载${label}`,
+      width: 'wide',
+      body: `
+        <div class="wm-dl">
+          <div class="wm-dl-search">
+            <div class="search-box wm-search-box">${icon('search', 15)}<input class="input" id="wmDlQuery" placeholder="搜索 ${esc(label)}" autocomplete="off"></div>
+            <button type="button" class="btn btn-primary btn-sm" id="wmDlSearchBtn">搜索</button>
+          </div>
+          <div class="wm-dl-results" id="wmDlResults"></div>
+        </div>`,
+      onMount(card) {
+        const qEl = card.querySelector('#wmDlQuery');
+        const resultsEl = card.querySelector('#wmDlResults');
+        let timer = null;
+        const doSearch = async () => {
+          const q = String(qEl.value || '').trim();
+          resultsEl.innerHTML = `<div class="wm-dl-loading">正在搜索…</div>`;
+          try {
+            const r = await api.modrinth.search({ query: q, gameVersion: gv, loader, projectType: pt, limit: 12, offset: 0 });
+            const hits = (r && r.hits) || [];
+            if (!hits.length) {
+              resultsEl.innerHTML = `<div class="wm-dl-loading">没有找到兼容的${esc(label)}</div>`;
+              return;
+            }
+            resultsEl.innerHTML = hits.map((h) => `<div class="wm-dl-row">
+              <div class="wm-dl-main">
+                <div class="wm-dl-title">${esc(h.title)}</div>
+                <div class="wm-dl-sub">${esc(h.description || '')}</div>
+              </div>
+              <button type="button" class="btn btn-soft btn-sm" data-wm-dl="${attr(h.id)}">安装</button>
+            </div>`).join('');
+            resultsEl.querySelectorAll('[data-wm-dl]').forEach((btn) => btn.addEventListener('click', async () => {
+              const pid = btn.dataset.wmDl;
+              btn.disabled = true;
+              btn.textContent = '安装中…';
+              try {
+                await api.modrinth.install({
+                  projectId: pid,
+                  versionId: '',
+                  gameVersion: gv,
+                  loader,
+                  projectType: pt,
+                  withDependencies: pt === 'mod',
+                  targetRoot: res.root || undefined,
+                });
+                btn.textContent = '已安装';
+                window.Components.toast({ type: 'success', title: `已安装到${label}`, text: '' });
+                wmLoadRes(kind, { silent: true });
+              } catch (err) {
+                btn.disabled = false;
+                btn.textContent = '重试';
+                window.Components.toast({ type: 'error', title: '安装失败', text: window.U.errText(err) });
+              }
+            }));
+          } catch (err) {
+            resultsEl.innerHTML = `<div class="wm-dl-loading">搜索失败：${esc(window.U.errText(err))}</div>`;
+          }
+        };
+        card.querySelector('#wmDlSearchBtn').addEventListener('click', doSearch);
+        qEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            doSearch();
+          }
+        });
+        qEl.addEventListener('input', () => {
+          clearTimeout(timer);
+          timer = setTimeout(doSearch, 420);
+        });
+        doSearch();
+      },
+    });
+  };
+
+  App.openWorldTransferModal = function openWorldTransferModal() {
+    const wd = State.worldDetail;
+    if (!wd) return;
+    const groups = ((State.worldsData && State.worldsData.versions) || []).slice();
+    if (!groups.length) return;
+    groups.sort((a, b) => (a.id === '__shared__' ? -1 : 0) - (b.id === '__shared__' ? -1 : 0) || String(a.label).localeCompare(String(b.label)));
+    window.Components.modal({
+      title: '更换世界版本',
+      body: `
+        <div class="wm-modal">
+          <div class="wm-field-label">目标版本</div>
+          <div class="wm-target-list">
+            ${groups.map((g) => `<label class="wm-target-opt ${g.id === wd.groupId ? 'is-current' : ''}">
+              <input type="radio" name="wmTarget" value="${attr(g.id)}" ${g.id === wd.groupId ? 'checked disabled' : ''}>
+              <span>${esc(g.label)}</span>
+            </label>`).join('')}
+          </div>
+          <div class="wm-field-label">迁移方式</div>
+          <div class="segmented wm-move-seg">
+            <button type="button" data-move="0" class="active">复制（保留原世界）</button>
+            <button type="button" data-move="1">移动（迁移存档）</button>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-wm-cancel>取消</button>
+          <button type="button" class="btn btn-primary" data-wm-transfer-ok>开始更换</button>
+        </div>`,
+      onMount(card, close) {
+        let move = false;
+        card.querySelectorAll('[data-move]').forEach((btn) => btn.addEventListener('click', () => {
+          move = btn.dataset.move === '1';
+          card.querySelectorAll('[data-move]').forEach((b) => b.classList.toggle('active', b === btn));
+        }));
+        card.querySelector('[data-wm-cancel]').addEventListener('click', () => close());
+        card.querySelector('[data-wm-transfer-ok]').addEventListener('click', async () => {
+          const picked = card.querySelector('input[name="wmTarget"]:checked');
+          if (!picked || picked.disabled) {
+            window.Components.toast({ type: 'info', title: '请选择另一个目标版本' });
+            return;
+          }
+          const okBtn = card.querySelector('[data-wm-transfer-ok]');
+          okBtn.disabled = true;
+          okBtn.textContent = '正在迁移…';
+          try {
+            const targetId = picked.value;
+            const r = await api.worlds.transfer({ worldPath: wd.worldPath, targetVersionId: targetId, move });
+            close();
+            State.worldsData = null;
+            State.worldDetail = null;
+            State.wmRes = null;
+            State.worldsVersion = targetId;
+            await loadWorlds(true);
+            if (State.page === 'worlds') renderPage();
+            window.Components.toast({
+              type: 'success',
+              title: '已更换世界版本',
+              text: `已${move ? '移动' : '复制'}为「${r.destName}」，位于 ${targetId === '__shared__' ? '共享目录' : targetId}`,
+            });
+          } catch (err) {
+            okBtn.disabled = false;
+            okBtn.textContent = '开始更换';
+            window.Components.toast({ type: 'error', title: '更换失败', text: window.U.errText(err) });
+          }
+        });
+      },
+    });
+  };
+
+  async function wmBulkToggle() {
+    const res = State.wmRes;
+    if (!res) return;
+    const names = Object.keys(res.selected || {});
+    if (!names.length) return;
+    const byName = new Map((res.items || []).map((it) => [it.name, it]));
+    let done = 0;
+    let failed = 0;
+    for (const name of names) {
+      const it = byName.get(name);
+      if (!it) continue;
+      try {
+        await api.worlds.contentToggle({ groupId: res.groupId, kind: res.kind, name: it.name, action: it.enabled ? 'disable' : 'enable' });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    res.selected = {};
+    await wmLoadRes(res.kind, { silent: true });
+    window.Components.toast({
+      type: failed ? 'error' : 'success',
+      title: `已处理 ${done} 项${failed ? `，失败 ${failed} 项` : ''}`,
+    });
+  }
+
+  async function wmBulkDelete() {
+    const res = State.wmRes;
+    if (!res) return;
+    const names = Object.keys(res.selected || {});
+    if (!names.length) return;
+    const ok = await window.Components.confirm({
+      title: '删除所选文件',
+      text: `确定删除所选的 ${names.length} 个${WM_LABEL[res.kind] || '文件'}吗？此操作不可恢复。`,
+      okText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
+    const byName = new Map((res.items || []).map((it) => [it.name, it]));
+    let done = 0;
+    let failed = 0;
+    for (const name of names) {
+      const it = byName.get(name);
+      if (!it) continue;
+      try {
+        await api.worlds.contentDelete({ groupId: res.groupId, kind: res.kind, name: it.name });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    res.selected = {};
+    res.updates = {};
+    await wmLoadRes(res.kind, { silent: true });
+    window.Components.toast({
+      type: failed ? 'error' : 'info',
+      title: `已删除 ${done} 项${failed ? `，失败 ${failed} 项` : ''}`,
+    });
+  }
+
+  async function wmCheckUpdates() {
+    const res = State.wmRes;
+    if (!res || res.checkingUpdates) return;
+    res.checkingUpdates = true;
+    res.updateProgress = '0%';
+    res.updates = {};
+    renderPage();
+    const unsub = api.worlds.onModUpdateProgress((p) => {
+      const cur = State.wmRes;
+      if (!cur || cur !== res) return;
+      if (p && p.done != null && p.total != null) cur.updateProgress = `${p.done}/${p.total}`;
+      const el = $('#wmUpdateStatus');
+      if (el) el.textContent = `正在检查更新… ${cur.updateProgress}`;
+    });
+    try {
+      const r = await api.worlds.checkModUpdates(res.groupId);
+      if (State.wmRes !== res) return;
+      res.updates = r || {};
+      const upd = Object.values(res.updates).filter((x) => x && x.status === 'update').length;
+      window.Components.toast({
+        type: upd ? 'info' : 'success',
+        title: upd ? `发现 ${upd} 个可更新模组` : '全部模组均为最新版本',
+      });
+    } catch (err) {
+      showError(err, '检查更新失败');
+    } finally {
+      try { unsub && unsub(); } catch { /* ignore */ }
+      res.checkingUpdates = false;
+      if (State.wmRes === res && State.page === 'worlds') renderPage();
+    }
+  }
+
   // ---------------- 陶瓦联机（Terracotta） ----------------
 
   // 房间码只自动生成：采用与陶瓦联机核心一致的算法（34 进制 16 位 + 校验能被 7 整除）
@@ -2682,14 +3139,20 @@
     if (!State.selectedVersion || State.selectedVersion !== id) {
       await App.selectVersion(id);
     }
+    if (State.launching) return;
     State.launching = true;
     App.renderShell();
-    window.Components.toast({ type: 'info', title: '正在启动游戏', text: '正在加载依赖与模组，首次启动可能需要 20~30 秒，请稍候…' });
+    InstallUI.begin('launch', { title: `正在启动 ${id}`, stageText: '准备启动环境' });
+    let launchLogFile = '';
+    const unsubLog = api.game.onEvent((ev) => {
+      if (ev && ev.logFile) launchLogFile = ev.logFile;
+    });
     try {
       const vm = App.versionMeta(id);
       const memoryMb = await resolveLaunchMemory(id, vm);
       const javaPath = vm.javaPath || State.settings.javaPath;
       if (window.Sfx) window.Sfx.play('launch');
+      InstallUI.progress({ percent: 20, stageText: '校验版本与 Java' });
       await api.game.launch({
         versionId: id,
         memoryMb,
@@ -2697,27 +3160,33 @@
       });
       State.runningId = id;
       if (window.Sfx) window.Sfx.play('launched');
-      // 主进程在启动成功时写入 hasLaunched 与 lastLaunched，这里同步本地状态
       State.settings.hasLaunched = true;
       const nextMeta = { ...(State.settings.versionMeta || {}) };
       nextMeta[id] = { ...(nextMeta[id] || {}), lastLaunched: Date.now() };
       State.settings.versionMeta = nextMeta;
-      // 首次启动成功：若已选择内置几何背景，立即解锁显示
       if (State.settings.bgImage === 'builtin:geometry') {
         App.applyBackground(State.settings.bgColor, State.settings.bgOpacity, transparencyMode(State.settings), State.settings.bgImage);
       }
-      if (State.page === 'settings') renderPage();
-      else if (State.page === 'versionhub') { updateVersionHubList(); App.renderShell(); }
+      App.renderShell();
+      InstallUI.done({ stageText: '游戏已启动', launchId: id, delay: 800 });
     } catch (err) {
       if (State.javaToast) { try { State.javaToast.close(); } catch { /* ignore */ } State.javaToast = null; }
       const msg = window.U.errText(err);
-      showError(err, '启动失败');
-      if (err && err.code === 'NO_JAVA') {
-        setTimeout(() => App.navigate('settings'), 600);
-      } else if (/登录|账号|token/i.test(msg)) {
-        App.openAccountModal('microsoft');
+      const canceled = Boolean(err && (err.code === 'CANCELED' || /已取消/.test(msg)));
+      if (canceled) {
+        InstallUI.close();
+        window.Components.toast({ type: 'info', title: '已取消启动' });
+      } else if (err && err.code === 'NO_JAVA') {
+        InstallUI.fail(err);
+        setTimeout(() => { if (State.installScreen && State.installScreen.status === 'error') { InstallUI.close(); App.navigate('settings'); } }, 1800);
+      } else if (/登录|账号|token/i.test(msg) && /auth|token|session|登录|账号/i.test(msg)) {
+        InstallUI.fail(err);
+        setTimeout(() => { InstallUI.close(); App.openAccountModal('microsoft'); }, 1400);
+      } else {
+        InstallUI.fail(err);
       }
     } finally {
+      try { unsubLog(); } catch { /* ignore */ }
       State.launching = false;
       App.renderShell();
     }
@@ -2738,7 +3207,7 @@
     if (State.launching) return;
     State.launching = true;
     App.renderShell();
-    window.Components.toast({ type: 'info', title: '正在启动游戏', text: '正在加入服务器，首次启动可能需要 20~30 秒，请稍候…' });
+    InstallUI.begin('launch', { title: `正在启动 ${id}`, stageText: '准备加入服务器' });
     const target = `${server.address}:${Number(server.port) || 25565}`;
     try {
       const vm = App.versionMeta(id);
@@ -2757,11 +3226,19 @@
       const nextMeta = { ...(State.settings.versionMeta || {}) };
       nextMeta[id] = { ...(nextMeta[id] || {}), lastLaunched: Date.now() };
       State.settings.versionMeta = nextMeta;
+      App.renderShell();
+      InstallUI.done({ stageText: '游戏已启动', launchId: id, delay: 800 });
     } catch (err) {
       const msg = window.U.errText(err);
-      showError(err, '加入服务器失败');
-      if (/Java/i.test(msg)) setTimeout(() => App.navigate('settings'), 600);
-      else if (/登录|账号|token/i.test(msg)) App.openAccountModal('microsoft');
+      const canceled = Boolean(err && (err.code === 'CANCELED' || /已取消/.test(msg)));
+      if (canceled) { InstallUI.close(); window.Components.toast({ type: 'info', title: '已取消启动' }); }
+      else if (/Java/i.test(msg)) {
+        InstallUI.fail(err);
+        setTimeout(() => { if (State.installScreen && State.installScreen.status === 'error') { InstallUI.close(); App.navigate('settings'); } }, 1800);
+      } else if (/登录|账号|token/i.test(msg)) {
+        InstallUI.fail(err);
+        setTimeout(() => { InstallUI.close(); App.openAccountModal('microsoft'); }, 1400);
+      } else InstallUI.fail(err);
     } finally {
       State.launching = false;
       App.renderShell();
@@ -2770,13 +3247,16 @@
 
   App.onGameEvent = function (ev) {
     if (!ev) return;
+    if (State.installScreen && State.installScreen.kind === 'launch' && State.installScreen.status === 'running') {
+      InstallUI.launchLog(ev);
+    }
     if (ev.type === 'spawn') {
       State.runningId = ev.versionId;
       App.renderShell();
     } else if (ev.type === 'log') {
       const key = ev.versionId || 'game';
       const text = (State.gameLogs[key] || '') + (ev.text || '');
-      State.gameLogs[key] = text.length > 60000 ? text.slice(-60000) : text;
+      State.gameLogs[key] = text.length > 400000 ? text.slice(-400000) : text;
     } else if (ev.type === 'java-mismatch') {
       const verId = String(ev.versionId || '');
       const need = Number(ev.required) || 8;
@@ -2794,6 +3274,7 @@
         duration: 10000,
       });
     } else if (ev.type === 'java-auto') {
+      if (State.installScreen && State.installScreen.kind === 'launch') return;
       if (ev.phase === 'start') {
         if (State.javaToast) { try { State.javaToast.close(); } catch { /* ignore */ } }
         State.javaToast = window.Components.progressToast(`首次启动：正在自动下载 Java ${ev.major}`, '本机未检测到可用 Java 环境，下载完成后会自动继续启动…');
@@ -2817,31 +3298,147 @@
         return;
       }
       if (ev.code && ev.code !== 0) {
-        if (wasRunning) showCrashLog(ev);
+        if (wasRunning || ev.logFile) showCrashAnalysis(ev);
       } else if (wasRunning) {
         window.Components.toast({ type: 'info', title: '游戏已退出', text: ev.logFile ? '日志已保存。' : '' });
       }
     }
   };
 
-  function showCrashLog(ev) {
+  function crashCategoryIcon(cat) {
+    return ({
+      memory: 'memory', 'java-version': 'cpu', mixin: 'box', 'mod-missing': 'box', 'mod-error': 'box',
+      'duplicate-mod': 'copy', graphics: 'monitor', 'native-crash': 'cpu', auth: 'user', world: 'globe', network: 'link',
+    })[cat] || 'alert';
+  }
+
+  function renderCrashAnalysisHtml(r) {
+    const iconName = crashCategoryIcon(r.category);
+    const evList = (r.evidences || []).length
+      ? `<div class="ca-section"><div class="ca-sec-title">关键报错</div><div class="ca-ev-box">${r.evidences.map((e) => `<div class="ca-ev-line">${esc(e)}</div>`).join('')}</div></div>`
+      : '';
+    const modRows = (r.mods || []).length
+      ? `<div class="ca-section"><div class="ca-sec-title">涉及模组</div><div class="ca-mod-list">${r.mods.slice(0, 6).map((m) => `
+          <div class="ca-mod-row"><span class="ca-mod-name">${esc(m.name)}</span><span class="ca-mod-file">${esc(m.file)}</span></div>`).join('')}</div></div>`
+      : '';
+    const fixBtns = (r.fixes || []).slice(0, 5).map((f, i) => {
+      const cls = f.style === 'primary' ? 'btn-primary' : f.style === 'soft' ? 'btn-soft' : 'btn-ghost';
+      return `<button type="button" class="btn ${cls}" data-ca-fix="${attr(f.id)}" data-idx="${i}">${esc(f.label)}</button>`;
+    }).join('');
+    return `
+      <div class="ca-banner">
+        <span class="ca-banner-ico">${icon(iconName, 24)}</span>
+        <div class="ca-banner-text">
+          <div class="ca-banner-title">${esc(r.title)}</div>
+          <div class="ca-reason">${esc(r.reason)}</div>
+        </div>
+        ${r.exitCode != null ? `<span class="ca-code-badge">退出码 ${esc(r.exitCode)}</span>` : ''}
+      </div>
+      ${evList}
+      ${modRows}
+      <div class="modal-actions ca-actions">${fixBtns}</div>`;
+  }
+
+  function showCrashAnalysis(ev) {
     const key = ev.versionId || 'game';
-    const log = State.gameLogs[key] || '';
-    const tail = log.split(/\r?\n/).slice(-80).join('\n');
+    const logText = State.gameLogs[key] || '';
+    let lastResult = null;
     window.Components.modal({
-      title: '游戏异常退出',
-      sub: `退出码 ${ev.code}${ev.signal ? ` · 信号 ${ev.signal}` : ''}`,
+      title: '报错分析',
       width: 'wide',
-      body: `<div class="log-box">${esc(tail || '没有捕获到日志，请打开日志文件夹查看。')}</div>
-        <div class="modal-actions">
-          <button class="btn btn-ghost" data-crash-close>关闭</button>
-          <button class="btn btn-primary" data-crash-open>打开日志文件夹</button>
-        </div>`,
+      body: `<div class="ca-wrap"><div class="ca-loading">正在分析报错原因…</div></div>`,
       onMount(card, close) {
-        card.querySelector('[data-crash-close]').addEventListener('click', () => close());
-        card.querySelector('[data-crash-open]').addEventListener('click', () => api.shell.openLogs());
+        const wrap = card.querySelector('.ca-wrap');
+        const run = async () => {
+          try {
+            const r = await api.game.analyzeCrash({
+              versionId: ev.versionId || '',
+              code: ev.code,
+              signal: ev.signal || '',
+              logFile: ev.logFile || '',
+              logText: logText.slice(-1500000),
+            });
+            lastResult = r;
+            wrap.innerHTML = renderCrashAnalysisHtml(r);
+            window.mountIcons(wrap);
+            wrap.querySelectorAll('[data-ca-fix]').forEach((btn) => {
+              btn.addEventListener('click', async () => {
+                const fix = (lastResult.fixes || [])[Number(btn.dataset.idx)] || { id: btn.dataset.caFix };
+                btn.disabled = true;
+                try {
+                  await handleCrashFix(fix, lastResult, ev, close);
+                } finally {
+                  if (btn.isConnected) btn.disabled = false;
+                }
+              });
+            });
+          } catch (err) {
+            wrap.innerHTML = `<div class="ca-loading">分析失败：${esc(window.U.errText(err))}</div>
+              <div class="modal-actions"><button type="button" class="btn btn-ghost" data-ca-openlogs>打开日志目录</button></div>`;
+            const b = wrap.querySelector('[data-ca-openlogs]');
+            if (b) b.addEventListener('click', () => api.shell.openLogs());
+          }
+        };
+        run();
       },
     });
+  }
+
+  async function handleCrashFix(fix, r, ev, close) {
+    const vid = ev.versionId || r.versionId || State.selectedVersion || '';
+    switch (fix.id) {
+      case 'increase-memory': {
+        const mb = Number(fix.recommendMb || r.recommendMb) || Math.min(16384, (Number(State.settings && State.settings.memoryMb) || 2048) + 1024);
+        await App.saveSetting({ memoryMb: mb, memoryAuto: false });
+        close();
+        window.Components.toast({ type: 'success', title: `已调整内存为 ${Math.round(mb / 102.4) / 10} GB`, text: '正在重新启动游戏…' });
+        App.launchVersion(vid);
+        break;
+      }
+      case 'disable-mods': {
+        const res = await api.game.disableMods({ versionId: vid, files: r.disableTargets || [] });
+        const n = res && res.disabled ? res.disabled.length : 0;
+        window.Components.toast({ type: 'success', title: `已禁用 ${n} 个模组`, text: '可在「世界管理 → 模组」中重新启用。' });
+        close();
+        break;
+      }
+      case 'switch-java':
+      case 'open-settings-java':
+        close();
+        App.navigate('settings');
+        break;
+      case 'relogin':
+        close();
+        App.openAccountModal('microsoft');
+        break;
+      case 'open-mods-folder':
+        await api.worlds.contentOpenFolder({ groupId: vid || '__shared__', kind: 'mods' });
+        break;
+      case 'open-mod-download':
+        close();
+        App.navigate('downloads', { tab: 'mods' });
+        break;
+      case 'verify-version':
+      case 'reinstall-version':
+        close();
+        if (vid) App.openUpgradeDialog(vid);
+        break;
+      case 'open-crash-report':
+        if (fix.path || r.crashReportPath) api.shell.open(fix.path || r.crashReportPath);
+        break;
+      case 'open-version-saves':
+        api.shell.open(`${r.instanceDir || (State.settings && State.settings.gameDir) || ''}/saves`);
+        break;
+      case 'open-logs':
+        api.shell.openLogs();
+        break;
+      case 'relaunch':
+        close();
+        if (vid) App.launchVersion(vid);
+        break;
+      default:
+        break;
+    }
   }
 
   // ---------------- 外观 / 圆角 ----------------
@@ -3541,6 +4138,48 @@
     }
   }
 
+  let autoApplyingSelfUpdate = false;
+
+  async function runSelfUpdateApply() {
+    if (autoApplyingSelfUpdate) return;
+    autoApplyingSelfUpdate = true;
+    try {
+      InstallUI.selfUpdateState({ applying: true, ready: true });
+      await api.selfUpdate.apply();
+    } catch (err) {
+      autoApplyingSelfUpdate = false;
+      InstallUI.fail(err);
+    }
+  }
+
+  App.startSelfUpdate = async function startSelfUpdate() {
+    const st = State.selfUpdate || {};
+    if (!st.asset) { await api.selfUpdate.openPage(); return; }
+    if (st.downloading || st.applying) return;
+    if (updateModalHandle) {
+      try { updateModalHandle.close(); } catch { /* ignore */ }
+      updateModalHandle = null;
+    }
+    autoApplyingSelfUpdate = false;
+    InstallUI.begin('update', {
+      title: `正在升级云杉启动器 ${st.latest ? st.latest.version : ''}`.trim(),
+      kicker: '正在更新',
+      stageText: st.ready ? '准备安装更新' : '下载更新包',
+      autoClose: false, // 安装完成后进程会自动退出并重启
+    });
+    if (st.ready) {
+      InstallUI.selfUpdateState({ applying: true, ready: true });
+      await runSelfUpdateApply();
+      return;
+    }
+    try {
+      const finalSt = await api.selfUpdate.download();
+      if (finalSt) handleSelfUpdateState(finalSt);
+    } catch (err) {
+      InstallUI.fail(err);
+    }
+  };
+
   App.showUpdateModal = function () {
     const st = State.selfUpdate || {};
     const latest = st.latest || {};
@@ -3570,6 +4209,8 @@
   function handleSelfUpdateState(st) {
     const prev = State.selfUpdate;
     State.selfUpdate = st;
+    const inAutoCard = State.installScreen && State.installScreen.kind === 'update';
+    if (inAutoCard) InstallUI.selfUpdateState(st);
     // 主进程静默检查发现新版本（一次检查结束）时自动弹窗；已点过「暂不更新」的版本不再打扰
     if (prev && prev.checking && !st.checking && st.hasUpdate && !st.error && !st.downloading) {
       const tag = st.latest && st.latest.tag;
@@ -3580,6 +4221,14 @@
       }
     }
     if (updateModalHandle) renderUpdateModalState(st);
+    if (inAutoCard && st.ready && !st.applying) {
+      runSelfUpdateApply();
+      return;
+    }
+    if (inAutoCard && st.error && !st.downloading && !st.applying) {
+      InstallUI.fail(new Error(st.error));
+      return;
+    }
     if (prev && prev.downloading && !st.downloading && st.ready) {
       window.Components.toast({ type: 'success', title: '更新包下载完成', text: '点击「重启并安装」完成更新。' });
       if (State.page === 'settings' && !updateModalHandle) renderPage();
@@ -5111,19 +5760,7 @@
         break;
       }
       case 'selfupdate-primary': {
-        const st = State.selfUpdate;
-        if (!st || st.downloading || st.applying) break;
-        try {
-          if (st.ready) {
-            await api.selfUpdate.apply();
-          } else if (!st.asset) {
-            await api.selfUpdate.openPage();
-          } else {
-            await api.selfUpdate.download();
-          }
-        } catch (err) {
-          window.Components.toast({ type: 'error', title: '更新失败', text: window.U.errText(err) });
-        }
+        await App.startSelfUpdate();
         break;
       }
       case 'selfupdate-page':
@@ -5177,11 +5814,14 @@
       case 'world-tab': {
         const vid = el.dataset.version || '';
         State.worldsVersion = vid;
+        State.wmRes = null;
         // 点击版本卡片直接启用该版本（切换当前启动版本），同时查看它的存档
         if (vid && vid !== '__shared__' && (State.installed || []).some((v) => v.id === vid)) {
           await App.selectVersion(vid);
         }
-        if (State.page === 'worlds') renderPage();
+        if (State.page !== 'worlds') break;
+        if ((State.worldsTab || 'worlds') !== 'worlds') await wmLoadRes(State.worldsTab);
+        else renderPage();
         break;
       }
       case 'open-saves': {
@@ -5206,9 +5846,213 @@
         if (!ok) return;
         try {
           await api.worlds.delete(el.dataset.path);
+          if (State.worldDetail && State.worldDetail.worldPath === el.dataset.path) {
+            State.worldDetail = null;
+            State.worldsData = null;
+          }
           await loadWorlds(true);
           window.Components.toast({ type: 'info', title: '存档已删除' });
         } catch (err) { showError(err, '删除存档失败'); }
+        break;
+      }
+      case 'world-manage':
+        await openWorldDetail(el.dataset.path || '', el.dataset.group || '');
+        break;
+      case 'world-detail-back':
+        State.worldDetail = null;
+        if (State.page === 'worlds') renderPage();
+        break;
+      case 'worlds-tab': {
+        const tab = el.dataset.tab || 'worlds';
+        State.worldsTab = tab;
+        if (tab === 'worlds') {
+          renderPage();
+        } else {
+          const cur = wmEnsureRes(tab);
+          if (cur && cur.loaded) renderPage();
+          else await wmLoadRes(tab);
+        }
+        break;
+      }
+      case 'wm-refresh': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        await wmLoadRes(wd.kind);
+        break;
+      }
+      case 'wm-open-dir': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        await api.worlds.contentOpenFolder({ groupId: wd.groupId, kind: wd.kind });
+        break;
+      }
+      case 'wm-install-local': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        const res = await api.worlds.contentInstallLocal({ groupId: wd.groupId, kind: wd.kind });
+        if (res && res.canceled) break;
+        const added = (res && res.added) || [];
+        const skipped = (res && res.skipped) || [];
+        if (added.length) {
+          window.Components.toast({ type: 'success', title: `已安装 ${added.length} 个${WM_LABEL[wd.kind] || '文件'}`, text: skipped.length ? `跳过 ${skipped.length} 个` : '' });
+        } else {
+          window.Components.toast({ type: 'info', title: '没有安装新文件', text: skipped.length ? `跳过 ${skipped.length} 个（格式不匹配或已存在）` : '' });
+        }
+        await wmLoadRes(wd.kind, { silent: true });
+        break;
+      }
+      case 'wm-download-new':
+        App.openWorldDownload(el.dataset.kind || (State.wmRes && State.wmRes.kind) || 'mods');
+        break;
+      case 'wm-check-updates':
+        await wmCheckUpdates();
+        break;
+      case 'wm-select-all': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        const checked = el.dataset.checked === '1';
+        wd.selected = wd.selected || {};
+        (wd.items || []).forEach((it) => {
+          if (checked) wd.selected[it.name] = true;
+          else delete wd.selected[it.name];
+        });
+        renderPage();
+        break;
+      }
+      case 'wm-item-select': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        wd.selected = wd.selected || {};
+        const n = el.dataset.name || '';
+        if (!n) break;
+        if (wd.selected[n]) delete wd.selected[n];
+        else wd.selected[n] = true;
+        renderPage();
+        break;
+      }
+      case 'wm-item-toggle': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        const it = (wd.items || []).find((x) => x.name === el.dataset.name);
+        if (!it) break;
+        try {
+          await api.worlds.contentToggle({ groupId: wd.groupId, kind: wd.kind, name: it.name, action: it.enabled ? 'disable' : 'enable' });
+          await wmLoadRes(wd.kind, { silent: true });
+        } catch (err) {
+          showError(err, it.enabled ? '禁用失败' : '启用失败');
+        }
+        break;
+      }
+      case 'wm-item-delete': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        const it = (wd.items || []).find((x) => x.name === el.dataset.name);
+        if (!it) break;
+        const ok = await window.Components.confirm({
+          title: `删除${WM_LABEL[wd.kind] || '文件'}`,
+          text: `确定删除「${it.title || it.name}」吗？此操作不可恢复。`,
+          okText: '删除',
+          danger: true,
+        });
+        if (!ok) break;
+        try {
+          await api.worlds.contentDelete({ groupId: wd.groupId, kind: wd.kind, name: it.name });
+          delete wd.selected[it.name];
+          delete wd.updates[it.name];
+          await wmLoadRes(wd.kind, { silent: true });
+          window.Components.toast({ type: 'info', title: '已删除' });
+        } catch (err) {
+          showError(err, '删除失败');
+        }
+        break;
+      }
+      case 'wm-item-folder': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        await api.worlds.contentOpenFolder({ groupId: wd.groupId, kind: wd.kind, name: el.dataset.name || '' });
+        break;
+      }
+      case 'wm-item-info': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        const it = (wd.items || []).find((x) => x.name === el.dataset.name);
+        if (!it) break;
+        const upd = wd.updates && wd.updates[it.name];
+        window.Components.modal({
+          title: it.title || it.name,
+          body: `<div class="wm-modal">
+            <div class="wm-ov-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0">
+              <div class="wm-ov-item"><span>文件名</span><b>${esc(it.name)}</b></div>
+              <div class="wm-ov-item"><span>版本</span><b>${esc(it.version || '未知')}</b></div>
+              <div class="wm-ov-item"><span>状态</span><b>${it.enabled ? '已启用' : '已禁用'}</b></div>
+              <div class="wm-ov-item"><span>大小</span><b>${it.isDir ? '文件夹' : esc(window.U.formatBytes(it.size || 0))}</b></div>
+              <div class="wm-ov-item"><span>模组 ID</span><b>${esc(it.modId || '未知')}</b></div>
+              <div class="wm-ov-item"><span>最近修改</span><b>${esc(window.U.timeAgo(it.mtime || Date.now()))}</b></div>
+            </div>
+            ${upd && upd.status === 'update' ? `<div class="wm-field-label">可用更新</div><div class="wm-target-opt">${esc(upd.currentVersion || '')} → ${esc(upd.latestVersion || '')}</div>` : ''}
+            <div class="wm-field-label">文件路径</div>
+            <div class="wm-target-opt" style="word-break:break-all">${esc(it.path || '')}</div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-wm-info-folder>打开所在文件夹</button>
+            <button type="button" class="btn btn-primary" data-wm-info-close>关闭</button>
+          </div>`,
+          onMount(card, close) {
+            card.querySelector('[data-wm-info-close]').addEventListener('click', () => close());
+            card.querySelector('[data-wm-info-folder]').addEventListener('click', () => api.worlds.contentOpenFolder({ groupId: wd.groupId, kind: wd.kind, name: it.name }));
+          },
+        });
+        break;
+      }
+      case 'wm-item-upgrade': {
+        const wd = State.wmRes;
+        if (!wd) break;
+        const it = (wd.items || []).find((x) => x.name === el.dataset.name);
+        const upd = wd.updates && wd.updates[it && it.name];
+        if (!it || !upd || upd.status !== 'update') break;
+        wd.upgrading = it.name;
+        renderPage();
+        try {
+          await api.worlds.upgradeMod({ groupId: wd.groupId, name: it.name, projectId: upd.projectId, versionId: upd.versionId });
+          if (State.wmRes === wd) {
+            delete wd.updates[it.name];
+          }
+          await wmLoadRes(wd.kind, { silent: true });
+          window.Components.toast({ type: 'success', title: `${it.title || it.name} 已升级`, text: `当前版本 ${upd.latestVersion}` });
+        } catch (err) {
+          showError(err, '升级模组失败');
+        } finally {
+          wd.upgrading = '';
+          if (State.wmRes === wd && State.page === 'worlds') renderPage();
+        }
+        break;
+      }
+      case 'wm-bulk-toggle':
+        await wmBulkToggle();
+        break;
+      case 'wm-bulk-delete':
+        await wmBulkDelete();
+        break;
+      case 'world-transfer':
+        App.openWorldTransferModal();
+        break;
+      case 'world-export': {
+        const wd = State.worldDetail;
+        if (!wd) break;
+        try {
+          const r = await api.worlds.exportZip(wd.worldPath);
+          if (r && !r.canceled) {
+            window.Components.toast({ type: 'success', title: '已导出存档备份', text: r.path || '' });
+          }
+        } catch (err) {
+          showError(err, '导出失败');
+        }
+        break;
+      }
+      case 'world-upgrade-version': {
+        const wd = State.worldDetail;
+        if (!wd || !wd.versionId) break;
+        await App.openUpgradeDialog(wd.versionId);
         break;
       }
       case 'browse-game-dir': {
@@ -5329,6 +6173,11 @@
     const navEl = e.target.closest('.nav-item[data-page]');
     if (navEl) {
       e.preventDefault();
+      if (navEl.dataset.page === 'worlds') {
+        State.worldDetail = null;
+        State.worldsTab = 'worlds';
+        State.wmRes = null;
+      }
       App.navigate(navEl.dataset.page);
     }
   });
@@ -5391,72 +6240,89 @@
       });
     })();
 
-    // 左侧侧边栏拖入：整合包 / 模组拖到侧边栏即可自动下载安装（同时阻止浏览器把文件当网页打开）
+    // 整窗拖入：整合包 / 模组拖到启动器任意位置即可安装（捕获阶段，弹窗遮罩也挡不住）
     (function initSidebarDrop() {
       const sidebar = $('#sidebar');
-      if (!sidebar || !window.api || !window.api.versions || !window.api.versions.importDropped) return;
-      const overlay = document.createElement('div');
-      overlay.className = 'sidebar-drop-overlay';
-      overlay.id = 'sidebarDropOverlay';
-      overlay.setAttribute('aria-hidden', 'true');
-      overlay.innerHTML = `
-        <div class="sdo-inner">
-          <span class="sdo-ico" data-icon="pack" data-icon-size="28"></span>
-          <div class="sdo-title">松开即可安装</div>
-          <div class="sdo-chips"><span>整合包</span><span>模组</span></div>
-        </div>`;
-      sidebar.appendChild(overlay);
-      if (window.mountIcons) window.mountIcons(overlay);
-
+      if (!window.api || !window.api.versions || !window.api.versions.importDropped) return;
+      let overlay = document.getElementById('sidebarDropOverlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.className = 'sidebar-drop-overlay';
+        overlay.id = 'sidebarDropOverlay';
+        overlay.setAttribute('aria-hidden', 'true');
+        overlay.innerHTML = `
+          <div class="sdo-inner">
+            <span class="sdo-ico" data-icon="pack" data-icon-size="28"></span>
+            <div class="sdo-title">松开即可安装</div>
+            <div class="sdo-chips"><span>整合包</span><span>模组</span></div>
+          </div>`;
+        (sidebar || document.body).appendChild(overlay);
+        if (window.mountIcons) window.mountIcons(overlay);
+      }
+      let dragDepth = 0;
+      const hasFiles = (e) => {
+        const dt = e && e.dataTransfer;
+        if (!dt) return false;
+        if (dt.types) {
+          for (let i = 0; i < dt.types.length; i += 1) if (dt.types[i] === 'Files') return true;
+        }
+        return Boolean(dt.files && dt.files.length);
+      };
+      const show = () => {
+        overlay.classList.add('show');
+        if (sidebar) sidebar.classList.add('is-dropping');
+        document.body.classList.add('file-dragging');
+      };
       const hide = () => {
         dragDepth = 0;
         overlay.classList.remove('show');
-        sidebar.classList.remove('is-dropping');
+        if (sidebar) sidebar.classList.remove('is-dropping');
+        document.body.classList.remove('file-dragging');
       };
-      const hasFiles = (e) => {
-        const dt = e.dataTransfer;
-        if (!dt) return false;
-        if (dt.files && dt.files.length) return true;
-        return Array.from(dt.types || []).includes('Files');
+      const handleDrop = (e) => {
+        const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+        hide();
+        if (!files.length) {
+          window.Components.toast({ type: 'error', title: '无法读取拖入的文件', text: '请从资源管理器直接拖入整合包或模组文件。' });
+          return;
+        }
+        let paths = [];
+        try { paths = (window.api.app && window.api.app.getFilePaths && window.api.app.getFilePaths(files)) || []; } catch { paths = []; }
+        if (!paths.length) paths = files.map((f) => (f && f.path) || '').filter(Boolean);
+        if (!paths.length) {
+          window.Components.toast({ type: 'error', title: '无法读取文件路径', text: '请重试，或使用版本列表里的「导入整合包」按钮。' });
+          return;
+        }
+        App.importDroppedPaths(paths);
       };
-      // 全局兜底：文件落到非侧边栏区域时不触发 Chromium 默认打开文件（避免离开启动器界面）
-      window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
-      window.addEventListener('drop', (e) => { if (hasFiles(e)) e.preventDefault(); });
-
-      let dragDepth = 0;
-      sidebar.addEventListener('dragenter', (e) => {
+      window.addEventListener('dragenter', (e) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
         e.stopPropagation();
         dragDepth += 1;
-        overlay.classList.add('show');
-        sidebar.classList.add('is-dropping');
-      });
-      sidebar.addEventListener('dragover', (e) => {
+        show();
+      }, true);
+      window.addEventListener('dragover', (e) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
         e.stopPropagation();
         try { e.dataTransfer.dropEffect = 'copy'; } catch { /* ignore */ }
-        overlay.classList.add('show');
-      });
-      sidebar.addEventListener('dragleave', (e) => {
+        show();
+      }, true);
+      window.addEventListener('dragleave', (e) => {
+        if (!e.dataTransfer || !hasFiles(e)) return;
         dragDepth = Math.max(0, dragDepth - 1);
         if (dragDepth === 0) hide();
-      });
-      sidebar.addEventListener('drop', (e) => {
+      }, true);
+      window.addEventListener('drop', (e) => {
+        const dt = e.dataTransfer;
+        if (!dt || !(hasFiles(e) || (dt.files && dt.files.length))) return;
         e.preventDefault();
         e.stopPropagation();
-        hide();
-        const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
-        if (!files.length) return;
-        let paths = [];
-        try { paths = window.api.app.getFilePaths(files) || []; } catch { paths = []; }
-        if (!paths.length) {
-          window.Components.toast({ type: 'info', title: '无法读取文件路径', text: '请重试，或使用版本列表里的「导入整合包」。' });
-          return;
-        }
-        App.importDroppedPaths(paths);
-      });
+        handleDrop(e);
+      }, true);
+      window.addEventListener('dragend', hide, true);
+      window.addEventListener('blur', hide);
     })();
 
     // 标题栏下边缘可往下拖动调整高度（30–110px），双击恢复默认
@@ -5539,10 +6405,13 @@
         if (!v || v.status !== 'running') return;
         btn.disabled = true;
         btn.textContent = '正在取消…';
-        v.stageText = '正在取消下载';
-        v.message = '正在停止下载并清理临时文件…';
+        v.stageText = '正在取消';
         InstallUI.update();
         window.api.install.cancel().catch(() => {});
+        if (v.kind === 'launch') {
+          if (State.runningId) window.api.game.stop(State.runningId).catch(() => {});
+          setTimeout(() => { if (State.installScreen === v) InstallUI.close(); }, 700);
+        }
       } else if (act === 'close') {
         InstallUI.close();
       } else if (act === 'launch') {

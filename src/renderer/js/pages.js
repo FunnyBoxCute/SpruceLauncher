@@ -236,8 +236,8 @@
     const external = Boolean(folder && folder.kind !== 'main');
     if (!total) {
       const exists = Boolean(folder && folder.exists);
-      return `<div class="panel vh-empty">${window.Components.empty('box', exists ? '这个文件夹里还没有版本' : '文件夹不存在', external ? '可把已有版本文件夹放进这里的 versions 目录，或切换到其他文件夹。' : '去下载一个版本，或导入整合包。')}
-        <div class="vh-empty-actions">
+      return `<div class="vhx-empty">${window.Components.empty('box', exists ? '这个文件夹里还没有版本' : '文件夹不存在', '')}
+        <div class="vhx-empty-acts">
           <button class="btn btn-primary btn-sm" data-act="goto" data-page="downloads" data-tab="versions">下载新版本</button>
           <button class="btn btn-ghost btn-sm" data-act="vh-import-pack">导入整合包</button>
         </div>
@@ -254,52 +254,50 @@
         ? `<img src="${attr(v.icon)}" alt="">`
         : loaderIcon
           ? `<img src="${attr(loaderIcon)}" alt="" onerror="this.style.display='none'">`
-          : `<span class="vh-icon-fallback" data-icon="box" data-icon-size="20"></span>`;
-      const sub = [
+          : `<span class="vh-icon-fallback" data-icon="box" data-icon-size="18"></span>`;
+      const info = [
         window.U.typeName(v.type),
         v.gameVersion && v.gameVersion !== v.id ? v.gameVersion : v.id,
-        `${window.U.loaderName(v.loader)}${v.loaderVersion ? ` ${v.loaderVersion}` : ''}`,
+        `${window.U.loaderName(v.loader)}${v.loaderVersion && !String(v.id).includes(v.loaderVersion) ? ` ${v.loaderVersion}` : ''}`,
         v.javaMajor ? `Java ${v.javaMajor}` : '',
+        v.savesCount ? `${v.savesCount} 存档` : '无存档',
+        v.modsCount ? `${v.modsCount} 模组` : '无模组',
+        window.U.formatBytes(v.size || 0),
+        meta.lastLaunched ? `上次启动 ${window.U.timeAgo(meta.lastLaunched)}` : '',
       ].filter(Boolean);
-      const stats = [];
-      stats.push(v.savesCount ? `${v.savesCount} 个存档` : '无存档');
-      stats.push(v.modsCount ? `${v.modsCount} 个模组` : '无模组');
-      stats.push(window.U.formatBytes(v.size || 0));
-      if (meta.lastLaunched) stats.push(`上次启动 ${window.U.timeAgo(meta.lastLaunched)}`);
-      return `<div class="vh-row ${selected ? 'selected' : ''} ${active ? 'active' : ''} ${fav ? 'is-fav' : ''}" data-act="vh-select" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" title="单击选择${external ? '' : ' · 双击启动'}">
-        <span class="vh-icon">${iconHtml}</span>
-        <div class="vh-main">
-          <div class="vh-name">
-            <span class="vh-title">${esc(meta.alias || v.id)}</span>
-            ${fav ? `<span class="vh-tag vh-tag-fav"><span data-icon="heart" data-icon-size="10"></span>喜欢</span>` : ''}
-            ${selected ? '<span class="vh-tag vh-tag-cur">当前</span>' : ''}
-            ${v.id === s.runningId ? '<span class="vh-tag vh-tag-run">运行中</span>' : ''}
+      const tip = `单击选择${external ? '' : ' · 双击启动'}${meta.note ? `\n${meta.note}` : ''}\n${info.join(' · ')}`;
+      return `<div class="vh-row vhx-row ${selected ? 'selected' : ''} ${active ? 'active' : ''} ${fav ? 'is-fav' : ''}" data-act="vh-select" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" title="${attr(tip)}">
+        <span class="vh-icon vhx-ico">${iconHtml}</span>
+        <div class="vhx-main">
+          <div class="vhx-line">
+            <span class="vhx-title">${esc(meta.alias || v.id)}</span>
+            ${fav ? '<span class="vhx-tag fav"><span data-icon="heart" data-icon-size="9"></span>喜欢</span>' : ''}
+            ${selected ? '<span class="vhx-tag cur">当前</span>' : ''}
+            ${v.id === s.runningId ? '<span class="vhx-tag run">运行中</span>' : ''}
+            ${meta.note ? `<span class="vhx-note">${esc(meta.note)}</span>` : ''}
           </div>
-          <div class="vh-sub">${esc(sub.join(' · '))}</div>
-          <div class="vh-meta">${meta.note ? `<span class="vh-note-text">${esc(meta.note)}</span>· ` : ''}${esc(stats.join(' · '))}</div>
+          <div class="vhx-line2">${esc(info.join(' · '))}</div>
         </div>
-        <div class="vh-actions">
-          <button type="button" class="vh-act ${fav ? 'active' : ''}" data-act="favorite-version" data-id="${attr(v.id)}" title="${fav ? '取消喜欢' : '喜欢这个版本'}" aria-label="喜欢这个版本"><span data-icon="heart" data-icon-size="16"></span></button>
-          ${external ? '' : `<button type="button" class="vh-act" data-act="upgrade-version" data-id="${attr(v.id)}" title="升级 / 重装" aria-label="升级或重装"><span data-icon="upgrade" data-icon-size="17"></span></button>`}
-          ${external ? '' : `<button type="button" class="vh-act danger" data-act="delete-version" data-id="${attr(v.id)}" title="删除版本" aria-label="删除版本"><span data-icon="trash" data-icon-size="16"></span></button>`}
-          <button type="button" class="vh-act" data-act="version-settings" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" data-root="${attr(folder ? folder.path : '')}" title="版本设置" aria-label="版本设置"><span data-icon="settings" data-icon-size="16"></span></button>
+        <div class="vh-actions vhx-acts">
+          <button type="button" class="vh-act ${fav ? 'active' : ''}" data-act="favorite-version" data-id="${attr(v.id)}" title="${fav ? '取消喜欢' : '喜欢这个版本'}" aria-label="喜欢这个版本"><span data-icon="heart" data-icon-size="15"></span></button>
+          ${external ? '' : `<button type="button" class="vh-act" data-act="upgrade-version" data-id="${attr(v.id)}" title="升级 / 重装" aria-label="升级或重装"><span data-icon="upgrade" data-icon-size="16"></span></button>`}
+          ${external ? '' : `<button type="button" class="vh-act danger" data-act="delete-version" data-id="${attr(v.id)}" title="删除版本" aria-label="删除版本"><span data-icon="trash" data-icon-size="15"></span></button>`}
+          <button type="button" class="vh-act" data-act="version-settings" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" data-root="${attr(folder ? folder.path : '')}" title="版本设置" aria-label="版本设置"><span data-icon="settings" data-icon-size="15"></span></button>
         </div>
       </div>`;
     }).join('');
     const emptyFilter = !list.length;
     return `
-      <div class="vh-toolbar vh-toolbar-list">
-        <div class="chips vh-chips">
-          <button class="chip ${vh.filter !== 'fav' ? 'active' : ''}" data-act="vh-filter" data-filter="all">全部 <b>${total}</b></button>
-          <button class="chip ${vh.filter === 'fav' ? 'active' : ''}" data-act="vh-filter" data-filter="fav">喜欢 <b>${favTotal}</b></button>
+      <div class="vhx-listbar">
+        <div class="segmented vhx-seg">
+          <button type="button" class="${vh.filter !== 'fav' ? 'active' : ''}" data-act="vh-filter" data-filter="all">全部 <em>${total}</em></button>
+          <button type="button" class="${vh.filter === 'fav' ? 'active' : ''}" data-act="vh-filter" data-filter="fav">喜欢 <em>${favTotal}</em></button>
         </div>
-        ${external
-          ? `<span class="vh-external-tip"><span data-icon="info" data-icon-size="13"></span>外部文件夹仅浏览，设为游戏目录后可操作</span>`
-          : ''}
+        ${external ? `<span class="vhx-ext"><span data-icon="info" data-icon-size="12"></span>外部文件夹仅浏览</span>` : ''}
       </div>
       ${emptyFilter
-        ? `<div class="panel">${window.Components.empty('search', '没有匹配的版本', vh.filter === 'fav' ? '还没有喜欢的版本；点击版本行右侧的心形即可收藏。' : '换一个关键词，或清空搜索重新查看。')}</div>`
-        : `<div class="vh-list">${rows}</div>`}
+        ? `<div class="vhx-empty">${window.Components.empty('search', '没有匹配的版本', '')}</div>`
+        : `<div class="vh-list vhx-list">${rows}</div>`}
     `;
   };
 
@@ -313,22 +311,20 @@
     const folder = app.versionFolder ? app.versionFolder() : null;
     const sort = vh.sort || 'recent';
     const external = Boolean(folder && folder.kind !== 'main');
-    return `<section class="page version-hub">
-      <div class="page-head vh-head">
-        <div>
-          <h1 class="page-title">版本选择</h1>
-        </div>
+    return `<section class="page version-hub vhx-page">
+      <div class="page-head vhx-head">
+        <h1 class="page-title">版本选择</h1>
         <div class="page-head-actions">
           <button class="btn btn-ghost btn-sm" data-act="vh-refresh">刷新</button>
           <button class="btn btn-primary btn-sm" data-act="goto" data-page="downloads" data-tab="versions">下载新版本</button>
         </div>
       </div>
-      <div class="vh-toolbar vh-toolbar-top">
-        <div class="search-box vh-search">
-          <span class="vh-search-ico" data-icon="search" data-icon-size="15"></span>
-          <input class="input" id="vhSearch" placeholder="搜索版本名称、加载器、游戏版本或备注…" value="${attr(vh.query || '')}">
+      <div class="vhx-bar">
+        <div class="search-box vhx-search">
+          <span class="vhx-search-ico" data-icon="search" data-icon-size="15"></span>
+          <input class="input" id="vhSearch" placeholder="搜索版本、加载器或备注" value="${attr(vh.query || '')}">
         </div>
-        <select class="input vh-sort" id="vhSort" aria-label="排序方式">
+        <select class="input vhx-sort" id="vhSort" aria-label="排序方式">
           <option value="recent" ${sort === 'recent' ? 'selected' : ''}>最近使用</option>
           <option value="modified" ${sort === 'modified' ? 'selected' : ''}>按修改日期</option>
           <option value="released" ${sort === 'released' ? 'selected' : ''}>版本先后（按发布日期）</option>
@@ -336,16 +332,17 @@
           <option value="size" ${sort === 'size' ? 'selected' : ''}>按占用大小</option>
         </select>
       </div>
-      ${folder ? `<div class="vh-folderbar ${external ? 'external' : ''}">
-        <div class="vh-folder-copy">
-          <span class="vh-folder-name">${esc(folder.label)}<span class="vh-folder-tag ${external ? 'external' : ''}">${external ? '外部文件夹' : '当前游戏目录'}</span></span>
-          <span class="vh-folder-path" title="${attr(folder.path)}">${esc(folder.path)}</span>
-        </div>
-        <button class="btn btn-ghost btn-sm" data-act="vh-open-folder">打开文件夹</button>
-        ${external ? `<button class="btn btn-soft btn-sm" data-act="vh-set-main" data-path="${attr(folder.path)}">设为游戏目录</button>` : ''}
-        ${folder.removable ? `<button class="btn btn-ghost btn-sm" data-act="vh-remove-folder" data-path="${attr(folder.path)}">移出列表</button>` : ''}
+      ${folder ? `<div class="vhx-folder ${external ? 'external' : ''}">
+        <span class="vhx-folder-name">${esc(folder.label)}</span>
+        <span class="vhx-folder-tag">${external ? '外部文件夹' : '当前游戏目录'}</span>
+        <span class="vhx-folder-path" title="${attr(folder.path)}">${esc(folder.path)}</span>
+        <span class="vhx-folder-acts">
+          <button type="button" data-act="vh-open-folder">打开文件夹</button>
+          ${external ? `<button type="button" data-act="vh-set-main" data-path="${attr(folder.path)}">设为游戏目录</button>` : ''}
+          ${folder.removable ? `<button type="button" data-act="vh-remove-folder" data-path="${attr(folder.path)}">移出</button>` : ''}
+        </span>
       </div>` : ''}
-      ${external ? `<div class="vh-note"><span data-icon="info" data-icon-size="14"></span><span>外部文件夹里的版本可以浏览与收藏；点击「设为游戏目录」后即可直接启动、删除和修改设置。</span></div>` : ''}
+      ${external ? `<div class="vhx-note"><span data-icon="info" data-icon-size="13"></span><span>外部文件夹里的版本可以浏览与收藏；设为游戏目录后即可直接启动、删除和修改设置。</span></div>` : ''}
       <div id="vhList">${P.versionHubList(app)}</div>
     </section>`;
   };
@@ -710,10 +707,13 @@
 
   // ---------------- 世界 ----------------
 
+  const WM_KIND_LABELS = { mods: '模组', shaderpacks: '光影包', resourcepacks: '材质包' };
+
   P.worlds = function (app) {
     const st = app.state;
     const d = st.worldsData;
     if (!d) return `<section class="page">${window.Components.loading('正在读取存档…')}</section>`;
+    if (st.worldDetail) return P.worldDetail(app, st.worldDetail);
     const groups = (Array.isArray(d.versions) && d.versions.length)
       ? d.versions
       : [{ id: '__shared__', label: '共享目录', dir: d.dir, worlds: d.worlds || [] }];
@@ -726,7 +726,6 @@
     const tabStyle = (st.settings && st.settings.worldTabStyle) || 'static';
     let versionBarHtml = '';
     if (tabStyle === 'marquee') {
-      // 多行弹幕滚动：设置 → 外观 → 世界管理滚动行数可调，上限 = 版本总数 ÷ 3（向下取整，至少 1 行）
       const prefRows = Math.max(1, Math.round(Number(st.settings && st.settings.worldTabRows) || 2));
       const maxRows = Math.max(1, Math.floor(groups.length / 3));
       const rowCount = Math.min(prefRows, maxRows, groups.length);
@@ -748,7 +747,6 @@
       }).join('');
       versionBarHtml = `<div class="world-version-rows">${versionRows}</div>`;
     } else {
-      // 经典模式：静态标签不重复不自动滚动，支持按设置行数分行横向排列（保持从左到右、从上到下顺序）
       const prefRows = Math.max(1, Math.round(Number(st.settings && st.settings.worldTabRows) || 1));
       const rowCount = Math.min(prefRows, Math.max(1, groups.length));
       if (rowCount <= 1) {
@@ -763,31 +761,140 @@
         versionBarHtml = `<div class="world-tabs-static-rows">${rows.join('')}</div>`;
       }
     }
+    const tab = st.worldsTab || 'worlds';
+    const tabs = [
+      ['worlds', '存档', `${worlds.length} 个`],
+      ['mods', '模组', ''],
+      ['shaderpacks', '光影包', ''],
+      ['resourcepacks', '材质包', ''],
+    ];
+    const subTabs = `<div class="segmented worlds-subtabs" role="tablist">
+      ${tabs.map(([k, n, c]) => `<button type="button" role="tab" data-act="worlds-tab" data-tab="${k}" class="${tab === k ? 'active' : ''}">${n}${c ? ` <em>${c}</em>` : ''}</button>`).join('')}
+    </div>`;
+    const worldsHtml = worlds.length ? `<div class="world-list">
+        ${worlds.map((w) => `<div class="world-row wm-world-row" data-act="world-manage" data-path="${attr(w.path)}" data-group="${attr(active.id)}" role="button" tabindex="0">
+          <span class="world-icon">${w.icon ? `<img src="${attr(w.icon)}" alt="">` : '<span data-icon="box" data-icon-size="18"></span>'}</span>
+          <div class="world-main">
+            <div class="world-name">${esc(w.name)}</div>
+            <div class="world-meta">${w.mcVersion ? esc(w.mcVersion) + ' · ' : ''}${esc(window.U.timeAgo(w.mtime))} · ${esc(window.U.formatBytes(w.size))}</div>
+          </div>
+          <div class="world-actions">
+            <button class="btn btn-soft btn-sm" data-act="world-manage" data-path="${attr(w.path)}" data-group="${attr(active.id)}">管理</button>
+            <button class="btn btn-ghost btn-sm" data-act="world-open" data-path="${attr(w.path)}">打开</button>
+            <button class="btn btn-danger btn-sm" data-act="world-delete" data-path="${attr(w.path)}" data-name="${attr(w.name)}">删除</button>
+          </div>
+        </div>`).join('')}
+      </div>` : `<div class="panel">${window.Components.empty('globe', '这个版本还没有存档', '启动一次该版本并创建世界后，存档会出现在这里')}</div>`;
     return `<section class="page">
       <div class="page-head">
-        <div>
-          <h1 class="page-title">世界管理</h1>
-          <p class="page-sub">点击版本即可启用并查看对应存档；双击行可直接打开存档目录。</p>
-        </div>
+        <h1 class="page-title">世界管理</h1>
         <div class="page-head-actions">
           <button class="btn btn-ghost btn-sm" data-act="worlds-refresh">刷新</button>
           <button class="btn btn-ghost btn-sm" data-act="open-saves">打开存档目录</button>
         </div>
       </div>
       ${versionBarHtml}
-      ${worlds.length ? `<div class="world-list">
-        ${worlds.map((w) => `<div class="world-row">
-          <span class="world-icon">${w.icon ? `<img src="${attr(w.icon)}" alt="">` : '<span data-icon="box" data-icon-size="18"></span>'}</span>
-          <div class="world-main">
-            <div class="world-name">${esc(w.name)}</div>
-            <div class="world-meta">${esc(window.U.timeAgo(w.mtime))} · ${esc(window.U.formatBytes(w.size))}</div>
+      ${subTabs}
+      ${tab === 'worlds' ? worldsHtml : P.worldRes(app, st.wmRes, tab)}
+    </section>`;
+  };
+
+  // 版本级资源管理面板（模组 / 光影包 / 材质包），跟随当前选中的版本
+  P.worldRes = function (app, res, tab) {
+    const label = WM_KIND_LABELS[tab] || '模组';
+    if (!res || res.kind !== tab) {
+      return `<div class="panel">${window.Components.loading(`正在读取${label}…`)}</div>`;
+    }
+    const items = Array.isArray(res.items) ? res.items : [];
+    const q = String(res.query || '').trim().toLowerCase();
+    const filtered = q ? items.filter((it) => `${it.title} ${it.name} ${it.version || ''}`.toLowerCase().includes(q)) : items;
+    const selectedCount = items.filter((it) => res.selected && res.selected[it.name]).length;
+    const allChecked = filtered.length > 0 && filtered.every((it) => res.selected && res.selected[it.name]);
+    const rowsHtml = res.loading
+      ? window.Components.loading(`正在读取${label}…`)
+      : (filtered.length ? filtered.map((it) => {
+        const upd = res.updates && res.updates[it.name];
+        const isUpgrading = res.upgrading === it.name;
+        const titlePrefix = it.modId && it.title && it.modId.toLowerCase() !== it.title.toLowerCase() ? `[${it.modId}] ` : '';
+        const sel = Boolean(res.selected && res.selected[it.name]);
+        return `<div class="wm-item ${sel ? 'selected' : ''} ${it.enabled ? '' : 'is-disabled'}" data-wm-item="${attr(it.name)}">
+          <label class="wm-check-wrap" data-stop="1"><input type="checkbox" class="wm-check" data-name="${attr(it.name)}" ${sel ? 'checked' : ''}></label>
+          <span class="wm-item-ico">${icon(tab === 'shaderpacks' ? 'sparkles' : tab === 'resourcepacks' ? 'layers' : 'box', 22, 1.5)}</span>
+          <div class="wm-item-main" data-act="wm-item-select" data-name="${attr(it.name)}">
+            <div class="wm-item-title">${esc(titlePrefix + it.title)}</div>
+            <div class="wm-item-meta">${it.version ? esc('v' + it.version + ' · ') : ''}${esc(it.name)}${it.enabled ? '' : ' · 已禁用'}</div>
           </div>
-          <div class="world-actions">
-            <button class="btn btn-ghost btn-sm" data-act="world-open" data-path="${attr(w.path)}">打开</button>
-            <button class="btn btn-danger btn-sm" data-act="world-delete" data-path="${attr(w.path)}" data-name="${attr(w.name)}">删除</button>
+          <div class="wm-item-side">
+            ${upd && upd.status === 'update' ? `<button class="btn btn-primary btn-xs wm-upd-btn" data-act="wm-item-upgrade" data-name="${attr(it.name)}" ${isUpgrading ? 'disabled' : ''}>${isUpgrading ? '升级中…' : `升级 → ${esc(upd.latestVersion)}`}</button>` : ''}
+            ${upd && upd.status === 'latest' ? '<span class="wm-state-tag ok">已最新</span>' : ''}
+            ${upd && upd.status === 'manual' ? '<span class="wm-state-tag">手动安装</span>' : ''}
+            <div class="wm-item-acts">
+              <button class="wm-ico-btn" title="详情" aria-label="详情" data-act="wm-item-info" data-name="${attr(it.name)}">${icon('info', 16)}</button>
+              <button class="wm-ico-btn" title="打开所在文件夹" aria-label="打开所在文件夹" data-act="wm-item-folder" data-name="${attr(it.name)}">${icon('folder', 16)}</button>
+              <button class="wm-ico-btn" title="${it.enabled ? '禁用' : '启用'}" aria-label="${it.enabled ? '禁用' : '启用'}" data-act="wm-item-toggle" data-name="${attr(it.name)}">${it.enabled ? '<svg viewBox="0 0 24 24" width="16" height="16"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>' : icon('plus', 16)}</button>
+              <button class="wm-ico-btn danger" title="删除" aria-label="删除" data-act="wm-item-delete" data-name="${attr(it.name)}">${icon('trash', 16)}</button>
+            </div>
           </div>
-        </div>`).join('')}
-      </div>` : `<div class="panel">${window.Components.empty('globe', '这个版本还没有存档', `启动一次该版本并创建世界后，存档会出现在 ${active.dir || d.dir}`)}</div>`}
+        </div>`;
+      }).join('') : `<div class="wm-empty">${window.Components.empty('box', `暂无${label}`, '')}</div>`);
+    return `
+      <div class="panel wm-toolbar-panel">
+        <div class="wm-search-row">
+          <div class="search-box wm-search-box">
+            ${icon('search', 15)}
+            <input class="input" id="wmItemSearch" placeholder="搜索 ${label} 名称 / 文件名" value="${attr(res.query || '')}" autocomplete="off">
+          </div>
+          ${res.checkingUpdates ? `<span class="wm-check-status" id="wmUpdateStatus">正在检查更新… ${res.updateProgress || ''}</span>` : ''}
+        </div>
+      </div>
+      <div class="panel wm-actions-panel">
+        <button class="btn btn-ghost btn-sm" data-act="wm-open-dir">打开文件夹</button>
+        <button class="btn btn-ghost btn-sm" data-act="wm-install-local">从文件安装</button>
+        <button class="btn btn-ghost btn-sm" data-act="wm-download-new" data-kind="${tab}">下载新${label}</button>
+        ${tab === 'mods' ? `<button class="btn btn-ghost btn-sm" data-act="wm-check-updates" ${res.checkingUpdates ? 'disabled' : ''}>${res.checkingUpdates ? '检查中…' : '检查更新'}</button>` : ''}
+        <button class="btn btn-ghost btn-sm" data-act="wm-select-all" data-checked="${allChecked ? '0' : '1'}">${allChecked ? '取消全选' : '全选'}</button>
+        ${selectedCount > 0 ? `<button class="btn btn-soft btn-sm" data-act="wm-bulk-toggle">启用/禁用所选 (${selectedCount})</button>
+        <button class="btn btn-danger btn-sm" data-act="wm-bulk-delete">删除所选 (${selectedCount})</button>` : ''}
+      </div>
+      <div class="panel wm-list-panel">
+        <div class="wm-list-head"><span>全部 (${filtered.length})</span></div>
+        <div class="wm-list">${rowsHtml}</div>
+      </div>`;
+  };
+
+  P.worldDetail = function (app, wd) {
+    return `<section class="page wm-detail-page">
+      <div class="page-head wm-detail-head">
+        <div class="wm-head-left">
+          <button class="btn btn-ghost btn-sm" data-act="world-detail-back">← 返回</button>
+          <h1 class="page-title">${esc(wd.name)}</h1>
+        </div>
+        <div class="page-head-actions">
+          <button class="btn btn-ghost btn-sm" data-act="wm-refresh">刷新</button>
+        </div>
+      </div>
+      <div class="panel wm-overview-card">
+        <div class="wm-ov-top">
+          <span class="world-icon wm-ov-icon">${wd.icon ? `<img src="${attr(wd.icon)}" alt="">` : icon('globe', 24)}</span>
+          <div>
+            <div class="wm-ov-name">${esc(wd.name)}</div>
+            <div class="wm-ov-meta">${esc(wd.groupLabel || wd.groupId)}</div>
+          </div>
+        </div>
+        <div class="wm-ov-grid">
+          <div class="wm-ov-item"><span>世界版本</span><b>${esc(wd.mcVersion || '未知')}</b></div>
+          <div class="wm-ov-item"><span>所属版本组</span><b>${esc(wd.versionId || wd.groupId || '共享目录')}</b></div>
+          <div class="wm-ov-item"><span>最后游玩</span><b>${esc(window.U.timeAgo(wd.mtime || Date.now()))}</b></div>
+          <div class="wm-ov-item"><span>占用空间</span><b>${esc(window.U.formatBytes(wd.size || 0))}</b></div>
+        </div>
+        <div class="wm-ov-actions">
+          <button class="btn btn-primary btn-sm" data-act="world-transfer">换版本</button>
+          ${wd.groupId !== '__shared__' ? '<button class="btn btn-soft btn-sm" data-act="world-upgrade-version">升级所属版本</button>' : ''}
+          <button class="btn btn-ghost btn-sm" data-act="world-export">导出备份</button>
+          <button class="btn btn-ghost btn-sm" data-act="world-open" data-path="${attr(wd.worldPath)}">打开文件夹</button>
+          <button class="btn btn-danger btn-sm" data-act="world-delete" data-path="${attr(wd.worldPath)}" data-name="${attr(wd.name)}">删除世界</button>
+        </div>
+      </div>
     </section>`;
   };
 
@@ -1614,7 +1721,7 @@
         </div>
 
         <div class="settings-card">
-          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.1.1'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.1.3'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
           <div class="setting-row">
             <div class="setting-label">自动检查更新</div>
             <div class="setting-control" style="justify-content:flex-end">

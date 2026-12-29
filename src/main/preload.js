@@ -16,7 +16,11 @@ contextBridge.exposeInMainWorld('api', {
     minimize: () => ipcRenderer.send('win:minimize'),
     close: () => ipcRenderer.send('win:close'),
     getFilePaths: (files) => {
-      try { return Array.from(files || []).map((f) => webUtils.getPathForFile(f)).filter(Boolean); } catch { return []; }
+      try {
+        return Array.from(files || []).map((f) => {
+          try { return webUtils.getPathForFile(f) || f.path || ''; } catch { return (f && f.path) || ''; }
+        }).filter(Boolean);
+      } catch { return []; }
     },
   },
   selfUpdate: {
@@ -154,12 +158,24 @@ contextBridge.exposeInMainWorld('api', {
   game: {
     launch: (payload) => invoke('game:launch', payload),
     stop: (id) => invoke('game:stop', id),
+    analyzeCrash: (payload) => invoke('game:analyze-crash', payload),
+    disableMods: (payload) => invoke('game:disable-mods', payload),
     onEvent: (cb) => on('game:event', cb),
   },
   worlds: {
     list: () => invoke('worlds:list'),
     open: (p) => invoke('worlds:open', p),
     delete: (p) => invoke('worlds:delete', p),
+    contentList: (opts) => invoke('worlds:content-list', opts),
+    contentToggle: (opts) => invoke('worlds:content-toggle', opts),
+    contentDelete: (opts) => invoke('worlds:content-delete', opts),
+    contentOpenFolder: (opts) => invoke('worlds:content-open-folder', opts),
+    contentInstallLocal: (opts) => invoke('worlds:content-install-local', opts),
+    checkModUpdates: (groupId) => invoke('worlds:content-check-updates', { groupId }),
+    upgradeMod: (opts) => invoke('worlds:content-upgrade-mod', opts),
+    transfer: (opts) => invoke('worlds:transfer', opts),
+    exportZip: (worldPath) => invoke('worlds:export', { worldPath }),
+    onModUpdateProgress: (cb) => on('worlds:mod-update-progress', cb),
   },
   shell: {
     external: (url) => invoke('shell:external', url),

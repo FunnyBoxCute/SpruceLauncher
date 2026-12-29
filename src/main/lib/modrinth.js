@@ -200,7 +200,7 @@ async function downloadToDir(version, dir, { onProgress, preferMrpack = false, p
   return { path: dest, filename: safeName, size: file.size };
 }
 
-async function install(projectId, versionId, { gameVersion = '', loader = '', projectType = 'mod', worldDir = '', selectedVersion = '', withDependencies = true, onProgress } = {}) {
+async function install(projectId, versionId, { gameVersion = '', loader = '', projectType = 'mod', worldDir = '', selectedVersion = '', targetRoot: targetRootOverride = '', withDependencies = true, onProgress } = {}) {
   Cancel.check();
   const pt = normalizeProjectType(projectType);
   const filterLoader = PROJECT_TYPES[pt].filterLoader;
@@ -214,7 +214,7 @@ async function install(projectId, versionId, { gameVersion = '', loader = '', pr
 
   const cfg = getConfig();
   const instId = selectedVersion || cfg.selectedVersion || cfg.lastLaunchVersion || '';
-  const targetRoot = P.versionGameDir(cfg, instId);
+  const targetRoot = targetRootOverride ? path.resolve(targetRootOverride) : P.versionGameDir(cfg, instId);
 
   // 整合包：下载 .mrpack 后走现有的整合包导入器（自动装加载器、下载 Mod、解压覆盖文件）
   if (pt === 'modpack') {
