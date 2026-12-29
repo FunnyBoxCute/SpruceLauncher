@@ -905,8 +905,10 @@ function registerIpc() {
 
   // 侧边栏拖入：整合包自动下载安装、模组 jar 自动安装到兼容版本（无兼容版本时自动下载）
   handle('versions:import-dropped', async (_e, payload) => {
-    const raw = Array.isArray(payload) ? payload : (payload && payload.paths) || [];
-    const list = [...new Set((raw || []).map((p) => String(p || '').trim()).filter(Boolean))].slice(0, 30);
+    let raw = Array.isArray(payload) ? payload : (payload && payload.paths != null ? payload.paths : payload);
+    if (raw && !Array.isArray(raw) && typeof raw === 'object' && raw.paths != null) raw = raw.paths;
+    if (typeof raw === 'string') raw = [raw];
+    const list = [...new Set((Array.isArray(raw) ? raw : []).map((p) => String(p || '').trim()).filter(Boolean))].slice(0, 30);
     if (!list.length) throw new Error('没有收到拖入的文件路径');
     const DropImport = lib('dropimport');
     return lib('cancel').task(async () => {
@@ -1042,9 +1044,16 @@ function registerIpc() {
   handle('modrinth:search', async (_e, opts) => lib('Modrinth').search(opts || {}));
   handle('modrinth:project', async (_e, projectId) => lib('Modrinth').getProject(projectId));
   handle('modrinth:versions', async (_e, projectId, opts) => lib('Modrinth').getVersions(projectId, opts || {}));
-  handle('modrinth:install', async (_e, { projectId, versionId, gameVersion, loader, withDependencies, projectType, worldDir, selectedVersion }) => lib('cancel').task(async () => {
+  handle('modrinth:install', async (_e, { projectId, versionId, gameVersion, loader, withDependencies, projectType, worldDir, selectedVersion, targetRoot }) => lib('cancel').task(async () => {
+    let safeTargetRoot = '';
+    if (targetRoot) {
+      const abs = path.resolve(String(targetRoot));
+      const gd = path.resolve(S.getConfig().gameDir);
+      if (abs === gd || abs.startsWith(gd + path.sep)) safeTargetRoot = abs;
+    }
     const result = await lib('Modrinth').install(projectId, versionId, {
       gameVersion, loader, withDependencies, projectType, worldDir, selectedVersion,
+      targetRoot: safeTargetRoot || undefined,
       onProgress: (p) => send('mod:progress', { projectId, ...p }),
     });
     return result;
@@ -1134,6 +1143,35 @@ function registerIpc() {
     return { ...result, account: S.publicAccount(account) };
   });
   handle('game:stop', async (_e, versionId) => lib('L').stop(versionId));
+  handle('game:analyze-crash', async (_e, opts = {}) => {
+    const cfg = S.getConfig();
+    const versionId = String(opts.versionId || '');
+    const instanceDir = versionId ? P.versionGameDir(cfg, versionId) : cfg.gameDir;
+    return lib('crashanalyze').analyzeCrash({
+      versionId,
+      exitCode: opts.code,
+      signal: opts.signal || '',
+      logFile: opts.logFile || '',
+      logText: opts.logText || '',
+      instanceDir,
+      modsDir: path.join(instanceDir, 'mods'),
+      gameDir: cfg.gameDir,
+      memoryMb: cfg.memoryMb,
+    });
+  });
+  handle('game:disable-mods', async (_e, { versionId, files } = {}) => {
+    const list = Array.isArray(files) ? files : [];
+    const disabled = [];
+    for (const f of list) {
+      const name = path.basename(String(f || ''));
+      if (!name.toLowerCase().endsWith('.jar')) continue;
+      try {
+        const r = require('./lib/worldmgr').setEnabled(S.getConfig(), { groupId: versionId, kind: 'mods', name, action: 'disable' });
+        if (r && r.name) disabled.push(r.name);
+      } catch { /* ignore */ }
+    }
+    return { disabled };
+  });
   handle('game:running', async () => [...new Set([])]);
 
   // 世界（按版本分组；开启版本隔离时每个版本读取 versions/<id>/saves）
@@ -1160,6 +1198,11 @@ function registerIpc() {
       } catch { iconUrl = ''; }
       let seed = null;
       try { seed = lib('U').readWorldSeed(full); } catch { seed = null; }
+      let mcVersion = '';
+      try {
+        const wi = lib('U')._internal.readWorldInfo(full);
+        if (wi && wi.name) mcVersion = wi.name;
+      } catch { mcVersion = ''; }
       out.push({
         name: e.name,
         folder: e.name,
@@ -1168,6 +1211,7 @@ function registerIpc() {
         size,
         icon: iconUrl,
         seed,
+        mcVersion,
       });
     }
     out.sort((a, b) => b.mtime - a.mtime);
@@ -1210,6 +1254,62 @@ function registerIpc() {
     if (!ok) throw new Error('非法路径');
     fs.rmSync(target, { recursive: true, force: true });
     return true;
+  });
+
+  // 世界详情：管理对应分组的 模组 / 光影包 / 材质包，以及存档换版本与备份导出
+  const WM = () => require('./lib/worldmgr');
+  handle('worlds:content-list', async (_e, opts = {}) => WM().listItems(S.getConfig(), opts.groupId, opts.kind));
+  handle('worlds:content-toggle', async (_e, opts = {}) => WM().setEnabled(S.getConfig(), opts));
+  handle('worlds:content-delete', async (_e, opts = {}) => WM().deleteItem(S.getConfig(), opts));
+  handle('worlds:content-open-folder', async (_e, { groupId, kind, name } = {}) => {
+    const dir = WM().contentDir(S.getConfig(), groupId, kind);
+    if (name) {
+      try {
+        const cur = WM().locateItem(S.getConfig(), groupId, kind, name);
+        if (fs.existsSync(cur.file)) { shell.showItemInFolder(cur.file); return true; }
+      } catch { /* ignore */ }
+    }
+    P.ensureDir(dir);
+    return shell.openPath(dir);
+  });
+  handle('worlds:content-install-local', async (_e, { groupId, kind } = {}) => {
+    const k = WM().normKind(kind);
+    const filters = k === 'mods'
+      ? [{ name: '模组文件 (.jar)', extensions: ['jar'] }, { name: '所有文件', extensions: ['*'] }]
+      : [{ name: `${k === 'shaderpacks' ? '光影包' : '材质包'} (.zip)`, extensions: ['zip'] }, { name: '所有文件', extensions: ['*'] }];
+    const r = await dialog.showOpenDialog(win, {
+      title: `安装到${WM().KINDS[k].label}`,
+      properties: ['openFile', 'multiSelections'],
+      filters,
+    });
+    if (r.canceled || !r.filePaths.length) return { canceled: true, added: [], skipped: [] };
+    return { canceled: false, ...WM().installFromPaths(S.getConfig(), { groupId, kind: k, paths: r.filePaths }) };
+  });
+  handle('worlds:content-check-updates', async (_e, { groupId } = {}) => {
+    return WM().checkModUpdates(S.getConfig(), {
+      groupId,
+      onProgress: (p) => send('worlds:mod-update-progress', p),
+    });
+  });
+  handle('worlds:content-upgrade-mod', async (_e, { groupId, name, projectId, versionId } = {}) => {
+    return lib('cancel').task(() => WM().upgradeMod(S.getConfig(), { groupId, name, projectId, versionId }));
+  });
+  handle('worlds:transfer', async (_e, opts = {}) => {
+    const r = WM().transferWorld(S.getConfig(), opts || {});
+    return r;
+  });
+  handle('worlds:export', async (_e, { worldPath } = {}) => {
+    const safe = WM().isAllowedWorldDir(S.getConfig(), worldPath);
+    if (!safe) throw new Error('存档路径不在游戏存档目录内');
+    const folder = path.basename(path.resolve(worldPath));
+    const r = await dialog.showSaveDialog(win, {
+      title: '导出存档备份',
+      defaultPath: path.join(app.getPath('downloads'), `${folder}-backup.zip`),
+      filters: [{ name: 'Zip 压缩包', extensions: ['zip'] }],
+    });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    const out = await WM().exportWorldZip(worldPath, r.filePath);
+    return { canceled: false, ...out };
   });
 
   // 系统

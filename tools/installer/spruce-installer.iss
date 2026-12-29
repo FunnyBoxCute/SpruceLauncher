@@ -15,7 +15,7 @@
 ;   - 安装目录内写入 installed.flag，启动器据此判断为安装版，数据改存到 %APPDATA%\.spruce。
 
 #define MyAppName "云杉启动器"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.1.3"
 #define MyAppPublisher "FunnyBoxCute"
 #define MyAppAuthor "FunnyBoxCute"
 #define MyAppGitHub "FunnyBoxCute"
@@ -49,8 +49,8 @@ AppCopyright=Copyright (C) 2026 {#MyAppAuthor}. Licensed under GNU GPL-3.0.
 VersionInfoCompany={#MyAppAuthor}
 VersionInfoDescription={#MyAppName} 安装向导
 VersionInfoProductName={#MyAppName}
-VersionInfoVersion=1.1.1.0
-VersionInfoProductVersion=1.1.1.0
+VersionInfoVersion=1.1.3.0
+VersionInfoProductVersion=1.1.3.0
 VersionInfoCopyright=Copyright (C) 2026 {#MyAppAuthor}. GNU GPL-3.0.
 DefaultDirName={#DefaultDir}
 DefaultGroupName={#MyAppName}
@@ -96,6 +96,7 @@ Name: "{commondesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFil
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runhidden runasoriginaluser; Check: IsSilentInstall
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\.spruce"
@@ -104,6 +105,13 @@ Type: filesandordirs; Name: "{app}\.spruce"
 var
   AuthorLabel: TNewStaticText;
   RightImage: TBitmapImage;
+
+function IsSilentInstall: Boolean;
+begin
+  { 自动更新静默安装结束时立即启动刚装好的新程序（默认以原始用户权限运行）：
+    旧版启动器的重启脚本即便指向旧目录，也会因单实例锁被忽略，确保用户升级到新版。 }
+  Result := WizardSilent;
+end;
 
 procedure InitializeWizard;
 var

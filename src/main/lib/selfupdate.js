@@ -390,6 +390,67 @@ function psQuote(s) {
   return `'${String(s).replace(/'/g, "''")}'`;
 }
 
+function buildWinApplyPsScript({ file, installDir, targetExe, exePath, flagPath, logFile, pid }) {
+  const q = (s) => psQuote(s);
+  return [
+    "$ErrorActionPreference = 'Continue'",
+    `$log = ${q(logFile)}`,
+    "function WLog($m) { try { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $m) -Encoding UTF8 } catch {} }",
+    `WLog "=== apply start pid=${pid} ==="`,
+    `$toWait = ${pid}`,
+    '$sw = [System.Diagnostics.Stopwatch]::StartNew()',
+    'while ((Get-Process -Id $toWait -ErrorAction SilentlyContinue) -and $sw.Elapsed.TotalSeconds -lt 90) { Start-Sleep -Milliseconds 250 }',
+    'Start-Sleep -Milliseconds 700',
+    `$hadFlag = Test-Path -LiteralPath ${q(flagPath)}`,
+    `$dirArg = '/DIR="' + ${q(installDir)} + '"`,
+    `WLog ("dirArg=" + $dirArg)`,
+    'for ($attempt = 1; $attempt -le 2; $attempt++) {',
+    '  try {',
+    `    $proc = Start-Process -FilePath ${q(file)} -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS', $dirArg) -Wait -PassThru`,
+    '    WLog ("installer attempt " + $attempt + " exit=" + $proc.ExitCode)',
+    '    if ($proc.ExitCode -eq 0) { break }',
+    `  } catch { WLog ("installer error: " + $_.Exception.Message) }`,
+    '  Start-Sleep -Seconds 2',
+    '}',
+    `if (-not $hadFlag -and (Test-Path -LiteralPath ${q(flagPath)})) { Remove-Item -LiteralPath ${q(flagPath)} -Force -ErrorAction SilentlyContinue; WLog 'removed installed.flag for portable dir' }`,
+    `$target = ${q(targetExe)}`,
+    `if (-not (Test-Path -LiteralPath $target)) { $target = ${q(exePath)} }`,
+    'Start-Sleep -Milliseconds 500',
+    `try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $target + '"'); WLog ("restarted via explorer: " + $target) } catch { try { Start-Process -FilePath $target; WLog "restarted direct" } catch { WLog ("restart failed: " + $_.Exception.Message) } }`,
+    '',
+  ].join('\r\n');
+}
+
+function runElevatedPsScript(ps1Path) {
+  return new Promise((resolve, reject) => {
+    const workDir = path.dirname(ps1Path);
+    const vbsPath = path.join(workDir, 'elevate.vbs');
+    // wscript 原生读取带 BOM 的 UTF-16 脚本，彻底避免中文/空格路径编码问题
+    const vbs = [
+      'On Error Resume Next',
+      'Dim sh, args',
+      'Set sh = CreateObject("Shell.Application")',
+      `args = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & "${ps1Path}" & """"`,
+      'sh.ShellExecute "powershell.exe", args, "", "runas", 0',
+      'If Err.Number <> 0 Then WScript.Quit(1)',
+      'WScript.Quit(0)',
+      '',
+    ].join('\r\n');
+    fs.writeFileSync(vbsPath, `\uFEFF${vbs}`, 'utf16le');
+    const child = spawn('wscript.exe', ['//B', vbsPath], { stdio: 'ignore', windowsHide: true });
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+      reject(new Error('等待管理员授权超时'));
+    }, 180000);
+    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error('已取消管理员授权，更新未安装（可重试并在 UAC 提示中点击“是”）'));
+    });
+  });
+}
+
 async function apply() {
   if (!state.ready || !state.filePath || !fs.existsSync(state.filePath)) {
     throw new Error('安装包尚未下载完成');
@@ -401,31 +462,29 @@ async function apply() {
   const file = state.filePath;
   try {
     if (process.platform === 'win32') {
-      const exeDir = path.dirname(app.getPath('exe'));
-      const isInstalled = !process.env.SPRUCE_PORTABLE_DIR && fs.existsSync(path.join(exeDir, 'installed.flag'));
-      if (isInstalled) {
-        // 安装版：通过 PowerShell Start-Process -Verb runAs 触发 UAC 提权，静默安装后重启启动器
-        const targetExe = path.join(exeDir, 'SpruceLauncher.exe');
-        const psScript = [
-          'Start-Sleep -Milliseconds 700',
-          `$p = Start-Process -FilePath ${psQuote(file)} -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS' -Verb runAs -PassThru`,
-          '$p.WaitForExit()',
-          `if ($p.ExitCode -eq 0) { Start-Process -FilePath ${psQuote(targetExe)} }`,
-        ].join('; ');
-        const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false,
-        });
+      // 开发模式（electron.exe）：不往 Electron 发行目录写 Inno 安装文件，改打开安装向导
+      if (!app.isPackaged) {
+        const child = spawn(file, ['/NORESTART'], { detached: true, stdio: 'ignore' });
         child.unref();
-        setTimeout(() => { try { app.quit(); } catch { /* ignore */ } }, 600);
-        return { ok: true, mode: 'win-installer-silent' };
+        setTimeout(() => { try { app.quit(); } catch { /* ignore */ } }, 1200);
+        return { ok: true, mode: 'win-installer-ui' };
       }
-      // 便携版 / 开发版：打开安装向导界面（不静默写目录），由用户确认安装位置
-      const child = spawn(file, ['/NORESTART'], { detached: true, stdio: 'ignore' });
-      child.unref();
-      if (app.isPackaged) setTimeout(() => { try { app.quit(); } catch { /* ignore */ } }, 1200);
-      return { ok: true, mode: 'win-installer-ui' };
+      const exePath = app.getPath('exe');
+      const installDir = path.dirname(exePath).replace(/\\+$/, '');
+      const targetExe = path.join(installDir, 'SpruceLauncher.exe');
+      const flagPath = path.join(installDir, 'installed.flag');
+      const logFile = path.join(P.ensureDir(P.logsDir()), 'selfupdate.log');
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'spruce-su-'));
+      const ps1Path = path.join(workDir, 'apply.ps1');
+      const psScript = buildWinApplyPsScript({
+        file, installDir, targetExe, exePath, flagPath, logFile, pid: process.pid,
+      });
+      fs.writeFileSync(ps1Path, `\uFEFF${psScript}`, 'utf8');
+      // 触发 UAC（wscript 同步等待用户确认）；用户点“否”时抛出错误且不退出启动器
+      await runElevatedPsScript(ps1Path);
+      emit();
+      setTimeout(() => { try { app.exit(0); } catch { try { process.exit(0); } catch { /* ignore */ } } }, 500);
+      return { ok: true, mode: 'win-scripted-silent' };
     }
 
     if (process.platform === 'darwin') {
@@ -472,7 +531,7 @@ async function apply() {
       fs.writeFileSync(scriptPath, shScript, { mode: 0o755 });
       const child = spawn('/bin/sh', [scriptPath], { detached: true, stdio: 'ignore' });
       child.unref();
-      setTimeout(() => { try { app.quit(); } catch { /* ignore */ } }, 600);
+      setTimeout(() => { try { app.exit(0); } catch { /* ignore */ } }, 600);
       return { ok: true, mode: 'mac-replace-app' };
     }
 
@@ -514,6 +573,7 @@ module.exports = {
   check,
   download,
   apply,
+  buildWinApplyPsScript,
   openPage,
   init,
 };
