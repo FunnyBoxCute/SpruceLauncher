@@ -71,13 +71,9 @@ function summarize(v) {
 
 function predictTargetId(gameVersion, loader, loaderVersion) {
   if (loader === 'vanilla') return gameVersion;
-  if (loader === 'fabric') return `fabric-loader-${loaderVersion}-${gameVersion}`;
-  if (loader === 'quilt') return `quilt-loader-${loaderVersion}-${gameVersion}`;
-  if (loader === 'forge') return `${gameVersion}-forge-${loaderVersion}`;
-  if (loader === 'neoforge') return `neoforge-${loaderVersion}`;
-  if (loader === 'optifine') return `${gameVersion}-OptiFine_${String(loaderVersion).replace(/\s+/g, '_')}`;
-  if (loader === 'liteloader') return `${gameVersion}-LiteLoader-${loaderVersion}`;
-  if (loader === 'cleanroom') return `${gameVersion}-cleanroom-${loaderVersion}`;
+  // 与 installLoader 安装后的整齐命名保持一致（1.21.4-Fabric 0.16.9 / 1.20.1-Forge_47.3.0 / 26.1.2-NeoForge_26.1.2.130）
+  const pretty = M.prettyLoaderVersionId(loader, gameVersion, loaderVersion);
+  if (pretty) return pretty;
   return `${gameVersion}-${loader}-${loaderVersion}`;
 }
 

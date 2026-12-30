@@ -6455,7 +6455,12 @@
     }
     api.versions.onProgress((p) => App.onInstallProgress(p));
     api.selfUpdate.onState((st) => handleSelfUpdateState(st));
-    api.selfUpdate.state().then((st) => { State.selfUpdate = st; }).catch(() => {});
+    api.selfUpdate.state().then((st) => {
+      State.selfUpdate = st;
+      if (st && st.notice) {
+        window.Components.toast({ type: 'error', title: '上次自动更新未完成', text: String(st.notice) });
+      }
+    }).catch(() => {});
     api.auth.onEvent((ev) => App.onAuthEvent(ev));
     api.game.onEvent((ev) => App.onGameEvent(ev));
     api.java.onProgress((p) => App.onJavaProgress(p));

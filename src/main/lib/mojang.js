@@ -286,30 +286,108 @@ function detectLoader(json, id) {
   return 'vanilla';
 }
 
+/** 版本目录整齐命名：Fabric/Quilt 用「{游戏版本}-{加载器} {版本}」，其余加载器用「{游戏版本}-{加载器}_{版本}」 */
+function prettyLoaderVersionId(loader, gameVersion, loaderVersion) {
+  const gv = String(gameVersion || '').trim();
+  const lv = String(loaderVersion || '').trim().replace(/[\\/:*?"<>|]/g, '_');
+  const names = {
+    fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge',
+    optifine: 'OptiFine', liteloader: 'LiteLoader', cleanroom: 'Cleanroom',
+  };
+  const label = names[loader];
+  if (!label || !gv) return '';
+  if (!lv) return `${gv}-${label}`;
+  if (loader === 'fabric' || loader === 'quilt') return `${gv}-${label} ${lv}`;
+  if (loader === 'optifine') return `${gv}-${label}_${lv.replace(/\s+/g, '_')}`;
+  return `${gv}-${label}_${lv}`;
+}
+
+/** 版本 ID 是否可安全用作目录名（去掉 Windows 非法字符与结尾的点 / 空格） */
+function sanitizeVersionId(id) {
+  return String(id || '').trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/g, '');
+}
+
+/**
+ * 把已安装的版本改名为整齐的版本 ID（目录、<id>.json、<id>.jar 与 JSON 里的 id / jar 同步更新）。
+ * 目标名已被占用时：若就是同一个加载器版本则直接复用已有目录（删掉多装的这份），否则追加序号。
+ * 返回最终使用的版本 ID（无法改名时原样返回）。
+ */
+function renameVersion(oldId, newId) {
+  const from = String(oldId || '');
+  let to = sanitizeVersionId(newId);
+  if (!from || !to || to === from) return from;
+  const root = P.versionsDir(getConfig().gameDir);
+  const oldDir = path.join(root, from);
+  if (!fs.existsSync(oldDir)) return from;
+  const json = readVersionJson(from);
+  if (!json) return from;
+  if (fs.existsSync(path.join(root, to))) {
+    const existJson = readVersionJson(to);
+    if (existJson) {
+      const loader = detectLoader(json, from);
+      const existLoader = detectLoader(existJson, existJson.id || to);
+      if (loader !== 'vanilla' && loader === existLoader && parseLoaderVersion(to, existLoader) && parseLoaderVersion(to, existLoader) === parseLoaderVersion(from, loader)) {
+        // 已经有同名同加载器版本：丢弃刚装出的重复目录，直接复用
+        try { fs.rmSync(oldDir, { recursive: true, force: true }); } catch { /* ignore */ }
+        return to;
+      }
+    }
+    let n = 2;
+    let candidate = `${to} (${n})`;
+    while (fs.existsSync(path.join(root, candidate))) { n += 1; candidate = `${to} (${n})`; }
+    to = candidate;
+  }
+  try {
+    fs.renameSync(oldDir, path.join(root, to));
+  } catch {
+    fs.cpSync(oldDir, path.join(root, to), { recursive: true });
+    fs.rmSync(oldDir, { recursive: true, force: true });
+  }
+  const dir = path.join(root, to);
+  const oldJson = path.join(dir, `${from}.json`);
+  const newJson = path.join(dir, `${to}.json`);
+  if (fs.existsSync(oldJson) && oldJson !== newJson) fs.renameSync(oldJson, newJson);
+  const oldJar = path.join(dir, `${from}.jar`);
+  const newJar = path.join(dir, `${to}.jar`);
+  if (fs.existsSync(oldJar) && oldJar !== newJar) fs.renameSync(oldJar, newJar);
+  json.id = to;
+  if (json.jar === from) json.jar = to;
+  fs.writeFileSync(newJson, JSON.stringify(json, null, 2));
+  return to;
+}
+
 function parseLoaderVersion(id, loader) {
   const s = String(id);
   if (loader === 'fabric') {
-    const m = /fabric-loader-([^-]+(?:-[^-]+)*)-[^-]+$/.exec(s);
-    return m ? m[1] : '';
+    let m = /fabric-loader-([^-]+(?:-[^-]+)*)-[^-]+$/.exec(s);
+    if (m) return m[1];
+    m = /-Fabric[ _](.+)$/i.exec(s);
+    return m ? m[1].trim() : '';
   }
   if (loader === 'quilt') {
-    const m = /quilt-loader-([^-]+)-[^-]+$/.exec(s);
-    return m ? m[1] : '';
+    let m = /quilt-loader-([^-]+)-[^-]+$/.exec(s);
+    if (m) return m[1];
+    m = /-Quilt[ _](.+)$/i.exec(s);
+    return m ? m[1].trim() : '';
   }
   if (loader === 'neoforge') {
-    const m = /neoforge-([^-]+(?:-[^-]+)*)$/.exec(s);
+    let m = /-NeoForge[ _](.+)$/i.exec(s);
+    if (m) return m[1].trim();
+    m = /neoforge-([^-]+(?:-[^-]+)*)$/i.exec(s);
     return m ? m[1] : s;
   }
   if (loader === 'forge') {
-    const m = /forge-(.+)$/.exec(s);
+    let m = /-Forge[ _](.+)$/i.exec(s);
+    if (m) return m[1].trim();
+    m = /forge-(.+)$/i.exec(s);
     return m ? m[1] : s;
   }
   if (loader === 'cleanroom') {
-    const m = /cleanroom-(.+)$/i.exec(s);
+    const m = /cleanroom[-_](.+)$/i.exec(s);
     return m ? m[1] : s;
   }
   if (loader === 'liteloader') {
-    const m = /liteloader-(.+)$/i.exec(s);
+    const m = /liteloader[-_](.+)$/i.exec(s);
     return m ? m[1] : s;
   }
   if (loader === 'optifine') {
@@ -543,5 +621,6 @@ module.exports = {
   versionDir, versionJsonFile, listInstalled, enrichGameVersions, inferGameVersionFast,
   isInstalled, deleteVersion, isVanillaVersionJson, repairVanillaJson,
   resolveChain, resolveMerged, detectLoader, parseLoaderVersion,
+  prettyLoaderVersionId, sanitizeVersionId, renameVersion,
   allowed, ruleMatches, osName, mergeVersions, mavenLibKey, sanitizeLibrariesForLoader,
 };

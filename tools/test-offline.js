@@ -208,6 +208,14 @@ group('版本号解析 M.parseLoaderVersion', () => {
     ['1.12.2-LiteLoader-1.12.2-SNAPSHOT', 'liteloader', '1.12.2-SNAPSHOT'],
     ['1.20.1-OptiFine_HD_U_I6', 'optifine', 'HD U I6'],
     ['1.21.4', 'vanilla', ''],
+    // 启动器安装加载器后使用的整齐命名
+    ['1.21.4-Fabric 0.16.9', 'fabric', '0.16.9'],
+    ['1.21.11-Fabric 0.20.1', 'fabric', '0.20.1'],
+    ['1.21.1-Quilt 0.27.1', 'quilt', '0.27.1'],
+    ['1.20.1-Forge_47.3.0', 'forge', '47.3.0'],
+    ['26.1.2-NeoForge_26.1.2.130', 'neoforge', '26.1.2.130'],
+    ['1.12.2-LiteLoader_1.12.2-SNAPSHOT', 'liteloader', '1.12.2-SNAPSHOT'],
+    ['1.12.2-Cleanroom_0.4.0-alpha', 'cleanroom', '0.4.0-alpha'],
   ];
   for (const [id, loader, expected] of cases) {
     test(`${id}（${loader}）→ "${expected}"`, () => {
@@ -410,13 +418,13 @@ group('存档降级不兼容提示 saveIncompatible', () => {
 group('预测目标版本 ID 并回解析（predictTargetId ↔ parseLoaderVersion）', () => {
   const cases = [
     ['vanilla', '1.21.4', '', '1.21.4'],
-    ['fabric', '1.21.4', '0.16.9', 'fabric-loader-0.16.9-1.21.4'],
-    ['quilt', '1.21.1', '0.27.1', 'quilt-loader-0.27.1-1.21.1'],
-    ['forge', '1.20.1', '47.3.0', '1.20.1-forge-47.3.0'],
-    ['neoforge', '1.21.1', '21.1.72', 'neoforge-21.1.72'],
+    ['fabric', '1.21.4', '0.16.9', '1.21.4-Fabric 0.16.9'],
+    ['quilt', '1.21.1', '0.27.1', '1.21.1-Quilt 0.27.1'],
+    ['forge', '1.20.1', '47.3.0', '1.20.1-Forge_47.3.0'],
+    ['neoforge', '1.21.1', '21.1.72', '1.21.1-NeoForge_21.1.72'],
     ['optifine', '1.20.1', 'HD U I6', '1.20.1-OptiFine_HD_U_I6'],
-    ['liteloader', '1.12.2', '1.12.2-SNAPSHOT', '1.12.2-LiteLoader-1.12.2-SNAPSHOT'],
-    ['cleanroom', '1.12.2', '0.4.0-alpha', '1.12.2-cleanroom-0.4.0-alpha'],
+    ['liteloader', '1.12.2', '1.12.2-SNAPSHOT', '1.12.2-LiteLoader_1.12.2-SNAPSHOT'],
+    ['cleanroom', '1.12.2', '0.4.0-alpha', '1.12.2-Cleanroom_0.4.0-alpha'],
     ['xyz', '1.21.4', '1.0', '1.21.4-xyz-1.0'],
   ];
   for (const [loader, gv, lv, expectedId] of cases) {
@@ -430,6 +438,74 @@ group('预测目标版本 ID 并回解析（predictTargetId ↔ parseLoaderVersi
       if (loader === 'vanilla' || loader === 'optifine' || loader === 'xyz') continue;
       const id = upgradeInternal.predictTargetId(gv, loader, lv);
       assert.equal(M.parseLoaderVersion(id, loader), lv, `${loader}: ${id}`);
+    }
+  });
+});
+
+group('安装加载器后的整齐命名（prettyLoaderVersionId / renameVersion）', () => {
+  test('各加载器的整齐命名格式', () => {
+    assert.equal(M.prettyLoaderVersionId('fabric', '1.21.11', '0.20.1'), '1.21.11-Fabric 0.20.1');
+    assert.equal(M.prettyLoaderVersionId('quilt', '1.21.11', '0.27.1'), '1.21.11-Quilt 0.27.1');
+    assert.equal(M.prettyLoaderVersionId('forge', '1.20.1', '47.4.22'), '1.20.1-Forge_47.4.22');
+    assert.equal(M.prettyLoaderVersionId('neoforge', '26.1.2', '26.1.2.130'), '26.1.2-NeoForge_26.1.2.130');
+    assert.equal(M.prettyLoaderVersionId('optifine', '1.20.1', 'HD U I7'), '1.20.1-OptiFine_HD_U_I7');
+    assert.equal(M.prettyLoaderVersionId('liteloader', '1.12.2', '1.12.2-SNAPSHOT'), '1.12.2-LiteLoader_1.12.2-SNAPSHOT');
+    assert.equal(M.prettyLoaderVersionId('cleanroom', '1.12.2', '0.4.0-alpha'), '1.12.2-Cleanroom_0.4.0-alpha');
+    assert.equal(M.prettyLoaderVersionId('fabric', '', '0.20.1'), '');
+    assert.equal(M.prettyLoaderVersionId('fabric', '1.21.11', '0.20/1'), '1.21.11-Fabric 0.20_1');
+  });
+  test('renameVersion 同步改目录 / JSON / jar，并保留加载器识别', () => {
+    const root = path.join(tmpRoot, 'rename-version');
+    const cfgRef = Store.getConfig();
+    const prevGameDir = cfgRef.gameDir;
+    const prevIso = cfgRef.versionIsolation;
+    try {
+      cfgRef.gameDir = root;
+      cfgRef.versionIsolation = true;
+      const oldId = 'fabric-loader-0.20.1-1.21.11';
+      const oldDir = path.join(root, 'versions', oldId);
+      fs.mkdirSync(oldDir, { recursive: true });
+      const json = { id: oldId, inheritsFrom: '1.21.11', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [] };
+      fs.writeFileSync(path.join(oldDir, `${oldId}.json`), JSON.stringify(json));
+      fs.writeFileSync(path.join(oldDir, `${oldId}.jar`), 'jar');
+      const newId = M.renameVersion(oldId, M.prettyLoaderVersionId('fabric', '1.21.11', '0.20.1'));
+      assert.equal(newId, '1.21.11-Fabric 0.20.1');
+      assert.equal(fs.existsSync(oldDir), false);
+      const newDir = path.join(root, 'versions', newId);
+      assert.equal(fs.existsSync(path.join(newDir, `${newId}.json`)), true);
+      assert.equal(fs.existsSync(path.join(newDir, `${newId}.jar`)), true);
+      const saved = JSON.parse(fs.readFileSync(path.join(newDir, `${newId}.json`), 'utf8'));
+      assert.equal(saved.id, newId);
+      assert.equal(saved.inheritsFrom, '1.21.11');
+      const inst = M.listInstalled().find((v) => v.id === newId);
+      assert.ok(inst, '改名后应被 listInstalled 识别');
+      assert.equal(inst.loader, 'fabric');
+      assert.equal(inst.loaderVersion, '0.20.1');
+      assert.equal(inst.gameVersion, '1.21.11');
+
+      // 同名同加载器版本已存在：复用已有目录，丢弃新装的重复目录
+      const dupOldId = 'fabric-loader-0.20.1-1.21.11';
+      const dupDir = path.join(root, 'versions', dupOldId);
+      fs.mkdirSync(dupDir, { recursive: true });
+      fs.writeFileSync(path.join(dupDir, `${dupOldId}.json`), JSON.stringify({ ...json }));
+      const again = M.renameVersion(dupOldId, '1.21.11-Fabric 0.20.1');
+      assert.equal(again, '1.21.11-Fabric 0.20.1');
+      assert.equal(fs.existsSync(dupDir), false, '重复目录应被清掉');
+      assert.equal(fs.existsSync(newDir), true);
+
+      // 目标名被别的版本占用：自动追加序号，不覆盖
+      const otherOld = 'neoforge-26.1.2.130';
+      const otherDir = path.join(root, 'versions', otherOld);
+      fs.mkdirSync(otherDir, { recursive: true });
+      fs.writeFileSync(path.join(otherDir, `${otherOld}.json`), JSON.stringify({ id: otherOld, mainClass: 'x.NeoForgeMain' }));
+      fs.mkdirSync(path.join(root, 'versions', '26.1.2-NeoForge_26.1.2.130'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'versions', '26.1.2-NeoForge_26.1.2.130', '26.1.2-NeoForge_26.1.2.130.json'), JSON.stringify({ id: '26.1.2-handmade', mainClass: 'net.minecraft.client.main.Main' }));
+      const moved = M.renameVersion(otherOld, '26.1.2-NeoForge_26.1.2.130');
+      assert.equal(moved, '26.1.2-NeoForge_26.1.2.130 (2)');
+      assert.equal(fs.existsSync(path.join(root, 'versions', moved, `${moved}.json`)), true);
+    } finally {
+      cfgRef.gameDir = prevGameDir;
+      cfgRef.versionIsolation = prevIso;
     }
   });
 });
@@ -620,6 +696,7 @@ group('配置存储 Store.DEFAULT_CONFIG / getConfig / setConfig', () => {
     bgImageName: 'Win2K-松树林与湖',
     liteMode: true,
   }));
+  Store.resetCache();
 
   test('DEFAULT_CONFIG 关键默认值', () => {
     assert.equal(Store.DEFAULT_CONFIG.liteMode, false);
@@ -1284,6 +1361,30 @@ group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
     assert.equal(SU.updateCandidates(url)[0], 'https://mirror.example/' + url);
     assert.deepEqual(SU.updateCandidates('https://example.com/a.exe'), ['https://example.com/a.exe']);
     Store.setConfig({ updateProxy: prev });
+  });
+  test('Windows 更新助手批处理：纯 ASCII，内置等待退出 / 静默安装 / 版本校验 / 重新拉起 / 结果文件', () => {
+    const cmd = SU.buildWinApplyCmd();
+    assert.ok(/^[\x00-\x7f]+$/.test(cmd), '批处理必须是纯 ASCII（避免中文 Windows 代码页乱码）');
+    assert.ok(cmd.includes('tasklist') && cmd.includes('SpruceLauncher.exe'));
+    assert.ok(cmd.includes('/VERYSILENT') && cmd.includes('/SUPPRESSMSGBOXES') && cmd.includes('/DIR="%DIR%"'));
+    assert.ok(cmd.includes('started.flag') && cmd.includes('selfupdate-result.txt') && cmd.includes('cancel.flag'));
+    assert.ok(cmd.includes('resources\\app\\package.json'), '应校验安装后的 package.json 版本');
+    assert.ok(cmd.includes('explorer.exe'), '应通过 explorer 以普通权限重新拉起启动器');
+    assert.ok(cmd.includes('start "" /wait "%INST%"'), '由安装包自己弹 UAC（start 使用 ShellExecute）');
+    assert.ok(!/wscript|powershell|\.vbs/i.test(cmd), '不再依赖 VBS / PowerShell 提权');
+  });
+  test('Windows 更新助手命令行：/d /s /c 外层引号 + 每个参数独立引号（兼容空格 / 中文路径）', () => {
+    const line = SU.buildWinHelperCommand('C:\\Users\\a b\\spruce-su-x\\apply.cmd', ['C:\\x y\\Setup.exe', 'C:\\Program Files\\Spruce Launcher']);
+    assert.equal(line, '/d /s /c ""C:\\Users\\a b\\spruce-su-x\\apply.cmd" "C:\\x y\\Setup.exe" "C:\\Program Files\\Spruce Launcher""');
+    const uni = SU.buildWinHelperCommand('C:\\Users\\张三\\Temp\\apply.cmd', []);
+    assert.equal(uni, '/d /s /c ""C:\\Users\\张三\\Temp\\apply.cmd""');
+  });
+  test('上次自动更新失败的结果会提示用户，成功 / 过期 / 空结果不提示', () => {
+    assert.equal(SU.noticeFromResult('fail', 1000), SU.UPDATE_NOTICE_FAIL);
+    assert.ok(SU.noticeFromResult('fail\n', 1000).includes('上次自动更新没有完成'));
+    assert.equal(SU.noticeFromResult('ok', 1000), '');
+    assert.equal(SU.noticeFromResult('', 1000), '');
+    assert.equal(SU.noticeFromResult('fail', 8 * 24 * 60 * 60 * 1000), '');
   });
 });
 

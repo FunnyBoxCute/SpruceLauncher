@@ -1,13 +1,13 @@
 # 云杉启动器 · Spruce Launcher
 
-Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.1.4**（正式版）。
+Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.1.5**（正式版）。
 
 ## 功能一览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
 | 游戏版本下载 | ✅ | 正式版 / 快照与预发布 / 远古版本均可筛选下载；无论是否已安装，点击「安装」都会先给版本命名再独立下载一套完整文件，同一游戏版本可同时安装多份实例；支持 Mojang 官方、BMCLAPI 与智能多源 |
-| 模组加载器 | ✅ | Fabric / Quilt 官方 meta 合并；Forge / NeoForge / OptiFine / Cleanroom 调用官方安装器（无头）自动安装；LiteLoader 按官方核心与依赖合成版本，支持 1.5.2–1.12.2 的对应版本 |
+| 模组加载器 | ✅ | Fabric / Quilt 官方 meta 合并；Forge / NeoForge / OptiFine / Cleanroom 调用官方安装器（无头）自动安装；LiteLoader 按官方核心与依赖合成版本，支持 1.5.2–1.12.2 的对应版本；新安装的加载器实例统一使用规整命名（如 `1.21.11-Fabric 0.20.1`、`26.1.2-NeoForge_26.1.2.130`） |
 | 版本升级 / 重装 | ✅ | 已安装版本可升级到其他游戏版本、安装或更换加载器、移除加载器或重装当前版本；可选保留升级前的版本，并将模组自动升级到兼容版本；遇到无法兼容的模组或存档时先提示冲突，由你决定「不升级」或「删除并继续升级」。版本列表每行保持单行简洁显示（已安装版本不再堆叠加载器徽标），点击「安装」统一走命名后下载新实例 |
 | 版本选择排序 | ✅ | 版本管理页支持按最近使用、修改日期、版本先后（按发布日期）、名称先后与占用大小排序 |
 | 版本组件管理 | ✅ | 每个版本可单独查看并管理 Minecraft 本体、Forge / NeoForge / Fabric / Quilt / OptiFine / LiteLoader / Cleanroom 与 Fabric API：安装、更换版本或移除 |
@@ -43,10 +43,10 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 - 默认更新源：`FunnyBoxCute/SpruceLauncher` 的 GitHub Releases（无需任何第三方依赖或服务器）。
 - **发版流程（浏览器即可）**：
   1. 用 `tools/release-assets.py`（或打包产物）准备 3 个文件：Windows `云杉启动器-<版本>-安装程序.exe`、macOS `spruce-launcher-<版本>-macos-<arch>.tar.gz`、`SHA256SUMS.txt`。
-  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.1.4` 或 `v1.1.4`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
-- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.1.4` / `v1.1.4` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
+  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.1.5` 或 `v1.1.5`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
+- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.1.5` / `v1.1.5` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
   - 下载支持断点文件缓存复用（同大小与 SHA-256 匹配则跳过重下），若 Release 带 `SHA256SUMS.txt` 或 `.sha256` 会自动校验 SHA-256。
-  - Windows 安装版（含 `installed.flag`）：UAC 提权后 `/VERYSILENT` 静默覆盖安装并重启启动器，游戏与配置数据（`%APPDATA%\.spruce`）不受影响；Windows 便携版打开安装界面由用户确认目录。
+  - Windows 安装版（含 `installed.flag`）：由独立的更新助手（纯 cmd 批处理，不依赖 PowerShell / VBScript）等待旧进程退出后调用安装包并弹出 UAC，安装完成会校验安装目录里的版本号再重新打开启动器，游戏与配置数据（`%APPDATA%\.spruce`）不受影响；若更新助手没能启动，界面会直接说明原因而不是悄悄退出，上次更新未完成时下次启动也会提示。Windows 便携版打开安装界面由用户确认目录。
   - macOS：自动解压 `.tar.gz` 并在后台脚本等待进程退出后替换 `.app`、去除隔离属性并重新打开；GitHub API 限流或网络不佳时可在 `config.json` 的 `updateProxy` 配置加速前缀。
 
 ### Modrinth 下载规则
@@ -86,6 +86,7 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 - 首次进入启动器**不会下载 Java**。
 - 启动游戏时若本机没有符合该游戏版本要求的 Java 环境，启动器会自动从 Adoptium 下载对应版本的 Temurin JRE，下载完成后自动继续启动；已装 Java 会优先复用。
 - 也可在「设置 → Java 运行时」提前下载其他版本或手动指定 `java.exe`。
+- 检测本机 Java 时使用最小堆内存（`-Xms16m -Xmx64m`）低并发探测，并补测漏掉的路径、在探测失败时沿用上次结果，内存紧张或正开着游戏时也不会漏检、不会从列表里消失。
 
 ### 版本升级、重装与组件管理
 
@@ -99,11 +100,11 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ## 安装与便携使用
 
-> 当前版本 `1.1.4` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
+> 当前版本 `1.1.5` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
 
 ### 安装程序（推荐分享给别人）
 
-文件：`云杉启动器-1.1.4-安装程序.exe`
+文件：`云杉启动器-1.1.5-安装程序.exe`
 
 - 默认强制以管理员身份运行（`requireAdministrator` 清单 + `PrivilegesRequired=admin`），弹出 UAC 提权。
 - 默认安装到 `C:\Program Files\Spruce Launcher`，可在向导中自定义目录；安装向导右侧显示松树林与太阳图，内置自动卸载。
@@ -112,13 +113,13 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ### 便携包（干净版 zip）
 
-解压 `云杉启动器-1.1.4-干净版.zip` 后得到文件夹 `Spruce Launcher 1.1.4\`：
+解压 `云杉启动器-1.1.5-干净版.zip` 后得到文件夹 `Spruce Launcher 1.1.5\`：
 
-- `Spruce Launcher 1.1.4.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
+- `Spruce Launcher 1.1.5.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
 - `runtime\`：Electron 运行库与应用代码，其中 `SpruceLauncher.exe` 已替换为松树与太阳图标。
 - 便携模式下数据默认存放在程序目录旁的 `.spruce\`（配置、账号等），不会污染 `%APPDATA%`。
 - 未签名程序首次运行可能触发 Windows SmartScreen，选择「更多信息 → 仍要运行」。
-- 源码包：`云杉启动器-1.1.4-干净源码.zip`，解压后为 `spruce-launcher-1.1.4\`。
+- 源码包：`云杉启动器-1.1.5-干净源码.zip`，解压后为 `spruce-launcher-1.1.5\`。
 
 ## 平台支持
 
@@ -137,7 +138,7 @@ npm install                  # 安装依赖（含 adm-zip、7z-wasm 与 Electron
 npm run package:mac          # 默认当前架构（Apple Silicon 为 arm64），可加 -- --arch x64 生成 Intel 版
 ```
 
-- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.1.4-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
+- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.1.5-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
 - 首次打包会从 npmmirror 镜像下载官方 Electron macOS 发行包（约 100 MB，缓存在 `tools/build/.cache/`），也可用 `-- --electron-zip <本地 zip>` 指定离线包。
 - 脚本会自动重命名主程序与 `SpruceLauncher Helper*.app`、生成 `Info.plist` 与 `icon.icns`、写入 Bundle ID `top.fuhua0209.spruce-launcher`；在 macOS 主机上还会自动做 ad-hoc 签名。
 - 分发给其他 Mac 用户前需要 Apple Developer ID 签名与公证（否则 Gatekeeper 会拦截）；临时本机运行可执行 `xattr -dr com.apple.quarantine "云杉启动器.app"`。完整命令见 `tools/README.md`。
