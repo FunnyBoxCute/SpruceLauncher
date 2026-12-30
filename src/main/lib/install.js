@@ -11,6 +11,7 @@ const M = require('./mojang');
 const J = require('./java');
 const Prefs = require('./gameprefs');
 const Legacy = require('./legacy');
+const EA = require('./erroranalyze');
 const { getConfig } = require('./store');
 
 const MC_RESOURCES = 'https://resources.download.minecraft.net';
@@ -91,6 +92,34 @@ function report(onProgress, payload) {
   if (typeof onProgress === 'function') {
     try { onProgress(payload); } catch { /* ignore */ }
   }
+}
+
+// 安装器失败：分析日志，输出「原因 + 建议」而不是整段堆栈；原始日志另存到 logs 目录
+function installerFailure(label, log, ctx, exitCode) {
+  const c = ctx || {};
+  const info = { label: c.loader || label, exitCode: exitCode == null ? null : exitCode, timedOut: Boolean(c.timedOut), gameVersion: c.gameVersion || '' };
+  const analysis = EA.analyzeInstallerLog(log, info);
+  let logFile = '';
+  try { logFile = EA.saveInstallerLog(log, info); } catch { logFile = ''; }
+  if (logFile) {
+    analysis.logFile = logFile;
+    analysis.message = EA.formatAnalysis(analysis);
+  }
+  const err = new Error(analysis.message);
+  err.analysis = analysis;
+  err.code = 'INSTALLER_FAILED';
+  if (exitCode != null) err.exitCode = exitCode;
+  return err;
+}
+
+function installerSpawnFailure(label, err, ctx) {
+  const c = ctx || {};
+  const analysis = EA.explainSpawnError(err, { label: c.loader || label });
+  const e = new Error(analysis.message);
+  e.analysis = analysis;
+  e.code = 'INSTALLER_SPAWN_FAILED';
+  e.cause = err;
+  return e;
 }
 
 async function downloadLibraries(libs, onProgress) {
@@ -337,7 +366,7 @@ function mapLiteLoaderEntries(items) {
 async function fetchLiteLoaderVersions(gameVersion) {
   let items = [];
   try {
-    const data = await H.json(`${LITELOADER_LIST}?mcversion=${encodeURIComponent(gameVersion)}`, { retries: 1, timeout: 20000 });
+    const data = await H.json(`${LITELOADER_LIST}?mcversion=${encodeURIComponent(gameVersion)}`, { retries: 1, timeout: 20000, errorContext: { action: '获取版本列表' } });
     if (Array.isArray(data)) items = data;
     else if (data && (data.build || data.version)) items = [data];
   } catch (err) {
@@ -346,7 +375,7 @@ async function fetchLiteLoaderVersions(gameVersion) {
   let list = mapLiteLoaderEntries(items.filter((it) => !it || !it.mcversion || it.mcversion === gameVersion));
   if (list.length) return list;
   // BMCLAPI 不可用时回退官方 versions.json
-  const all = await H.json(LITELOADER_VERSIONS, { retries: 1, timeout: 20000 });
+  const all = await H.json(LITELOADER_VERSIONS, { retries: 1, timeout: 20000, errorContext: { action: '获取版本列表' } });
   const info = all && all.versions && all.versions[gameVersion];
   if (!info) return [];
   const raw = [];
@@ -369,7 +398,7 @@ async function fetchCleanroomVersions() {
   const seen = new Set();
   try {
     const releases = await H.json(CLEANROOM_RELEASES, {
-      retries: 1, timeout: 25000, headers: { Accept: 'application/vnd.github+json' },
+      retries: 1, timeout: 25000, errorContext: { action: '获取版本列表' }, headers: { Accept: 'application/vnd.github+json' },
     });
     if (Array.isArray(releases)) {
       for (const r of releases) {
@@ -393,7 +422,7 @@ async function fetchCleanroomVersions() {
   }
   if (!out.length) {
     // GitHub API 受限时回退官方下载页
-    const html = await H.text(CLEANROOM_DOWNLOAD_PAGE, { retries: 1, timeout: 25000 });
+    const html = await H.text(CLEANROOM_DOWNLOAD_PAGE, { retries: 1, timeout: 25000, errorContext: { action: '获取版本列表' } });
     const found = [];
     for (const m of String(html).matchAll(/cleanroom-([0-9A-Za-z._-]+)-installer\.jar/g)) {
       const ver = m[1];
@@ -418,7 +447,7 @@ async function fetchCleanroomVersions() {
 
 async function fetchLoaderVersions(gameVersion, loader) {
   if (loader === 'fabric') {
-    const data = await H.json(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}`);
+    const data = await H.json(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}`, { errorContext: { action: '获取版本列表' } });
     return data.map((it) => ({
       version: it.loader.version,
       stable: Boolean(it.loader.stable),
@@ -426,7 +455,7 @@ async function fetchLoaderVersions(gameVersion, loader) {
     })).sort((a, b) => cmpVersion(a.version, b.version));
   }
   if (loader === 'quilt') {
-    const data = await H.json(`https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(gameVersion)}`);
+    const data = await H.json(`https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(gameVersion)}`, { errorContext: { action: '获取版本列表' } });
     return data.map((it) => ({
       version: it.loader.version,
       stable: !String(it.loader.version).includes('beta'),
@@ -434,7 +463,7 @@ async function fetchLoaderVersions(gameVersion, loader) {
     })).sort((a, b) => cmpVersion(a.version, b.version));
   }
   if (loader === 'forge') {
-    const data = await H.json(FORGE_META);
+    const data = await H.json(FORGE_META, { errorContext: { action: '获取版本列表' } });
     const arr = (data[gameVersion] || []).slice();
     return arr.map((full) => ({
       version: full.replace(`${gameVersion}-`, ''),
@@ -445,7 +474,7 @@ async function fetchLoaderVersions(gameVersion, loader) {
     })).sort((a, b) => cmpVersion(a.version, b.version));
   }
   if (loader === 'neoforge') {
-    const data = await H.json(`${NEOFORGE_LIST}${encodeURIComponent(gameVersion)}`);
+    const data = await H.json(`${NEOFORGE_LIST}${encodeURIComponent(gameVersion)}`, { errorContext: { action: '获取版本列表', label: 'NeoForge' } });
     return (data || []).map((it) => ({
       version: it.version,
       full: it.version,
@@ -455,7 +484,7 @@ async function fetchLoaderVersions(gameVersion, loader) {
     })).sort((a, b) => cmpVersion(a.version, b.version));
   }
   if (loader === 'optifine') {
-    const data = await H.json(`${OPTIFINE_LIST}${encodeURIComponent(gameVersion)}`, { retries: 1 });
+    const data = await H.json(`${OPTIFINE_LIST}${encodeURIComponent(gameVersion)}`, { retries: 1, errorContext: { action: '获取版本列表' } });
     const list = Array.isArray(data) ? data : [];
     const mapped = list.map((it) => {
       const filename = String(it.filename || `OptiFine_${gameVersion}_${it.type}_${it.patch}.jar`);
@@ -510,15 +539,16 @@ function ensureLauncherProfiles(root) {
 }
 
 async function getFabricProfile(gameVersion, loaderVersion) {
-  return H.json(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}/${encodeURIComponent(loaderVersion)}/profile/json`);
+  return H.json(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}/${encodeURIComponent(loaderVersion)}/profile/json`, { errorContext: { action: '获取加载器配置' } });
 }
 
 async function getQuiltProfile(gameVersion, loaderVersion) {
-  return H.json(`https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(gameVersion)}/${encodeURIComponent(loaderVersion)}/profile/json`);
+  return H.json(`https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(gameVersion)}/${encodeURIComponent(loaderVersion)}/profile/json`, { errorContext: { action: '获取加载器配置' } });
 }
 
-async function runInstaller(installerJar, gameDir, javaPath, onProgress, label, argsOverride) {
+async function runInstaller(installerJar, gameDir, javaPath, onProgress, label, argsOverride, ctx) {
   return new Promise((resolve, reject) => {
+    const info = ctx || {};
     P.ensureDir(gameDir);
     ensureLauncherProfiles(gameDir);
     const args = Array.isArray(argsOverride) && argsOverride.length
@@ -553,21 +583,28 @@ async function runInstaller(installerJar, gameDir, javaPath, onProgress, label, 
     }, 300);
     const timer = setTimeout(() => {
       try { child.kill(); } catch { /* ignore */ }
-      finish(() => reject(new Error(`${label} 安装器超时（10 分钟）`)));
+      finish(() => reject(installerFailure(label, log, { ...info, timedOut: true }, null)));
     }, 10 * 60 * 1000);
-    child.on('error', (err) => { finish(() => reject(err)); });
+    child.on('error', (err) => {
+      finish(() => {
+        if (err && (err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EPERM' || /spawn/i.test(String(err.message || '')))) {
+          reject(installerSpawnFailure(label, err, info));
+        } else reject(err);
+      });
+    });
     child.on('close', (code) => {
       finish(() => {
         if (Cancel.isCancelled()) reject(Cancel.makeError());
         else if (code === 0) resolve(log);
-        else reject(new Error(`${label} 安装器退出码 ${code}\n${log.slice(-1200)}`));
+        else reject(installerFailure(label, log, info, code));
       });
     });
   });
 }
 
-async function runOptiFineInstaller(installerJar, gameDir, javaPath, onProgress, label = 'OptiFine') {
+async function runOptiFineInstaller(installerJar, gameDir, javaPath, onProgress, label = 'OptiFine', ctx) {
   return new Promise((resolve, reject) => {
+    const info = ctx || {};
     P.ensureDir(gameDir);
     ensureLauncherProfiles(gameDir);
     // 官方安装器 jar + 无头运行器（调用 optifine.Installer.doInstall，避免弹出 Swing 界面）
@@ -606,14 +643,20 @@ async function runOptiFineInstaller(installerJar, gameDir, javaPath, onProgress,
     }, 300);
     const timer = setTimeout(() => {
       try { child.kill(); } catch { /* ignore */ }
-      finish(() => reject(new Error(`${label} 安装器超时（10 分钟）`)));
+      finish(() => reject(installerFailure(label, log, { ...info, timedOut: true }, null)));
     }, 10 * 60 * 1000);
-    child.on('error', (err) => { finish(() => reject(err)); });
+    child.on('error', (err) => {
+      finish(() => {
+        if (err && (err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EPERM' || /spawn/i.test(String(err.message || '')))) {
+          reject(installerSpawnFailure(label, err, info));
+        } else reject(err);
+      });
+    });
     child.on('close', (code) => {
       finish(() => {
         if (Cancel.isCancelled()) reject(Cancel.makeError());
         else if (code === 0) resolve(log);
-        else reject(new Error(`${label} 安装器退出码 ${code}\n${log.slice(-1200)}`));
+        else reject(installerFailure(label, log, info, code));
       });
     });
   });
@@ -685,6 +728,7 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     const jar = path.join(installerDir, `${loader}-${entry.version}-installer.jar`);
     await H.download(entry.url, jar, {
       timeout: 900000,
+      errorContext: { action: '下载安装器', label: loader },
       onProgress: (p) => report(onProgress, {
         stage: 'loader', percent: 5 + Math.round(((p && p.received ? p.received : 0) / Math.max((p && p.total) || 1, 1)) * 20),
         message: '下载加载器安装器',
@@ -693,7 +737,7 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     Cancel.check();
     const before = new Set(M.listInstalled().map((v) => v.id));
     report(onProgress, { stage: 'installer', percent: 30, message: '运行安装器（可能需要几分钟）' });
-    await runInstaller(jar, root, java.path, onProgress, loader);
+    await runInstaller(jar, root, java.path, onProgress, loader, undefined, { gameVersion, loader });
     Cancel.check();
     // 找到安装器新建的版本
     const after = M.listInstalled();
@@ -726,6 +770,7 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     const jar = path.join(installerDir, entry.full || `OptiFine_${gameVersion}_${String(entry.version).replace(/\s+/g, '_')}.jar`);
     await H.download(entry.url, jar, {
       timeout: 900000,
+      errorContext: { action: '下载安装包', label: 'OptiFine' },
       onProgress: (p) => report(onProgress, {
         stage: 'loader', percent: 5 + Math.round(((p && p.received ? p.received : 0) / Math.max((p && p.total) || 1, 1)) * 20),
         message: '下载 OptiFine 安装包',
@@ -734,7 +779,7 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     Cancel.check();
     const before = new Set(M.listInstalled().map((v) => v.id));
     report(onProgress, { stage: 'installer', percent: 30, message: '运行 OptiFine 安装器（为原版客户端打补丁，可能需要几十秒）' });
-    await runOptiFineInstaller(jar, root, java.path, onProgress, 'OptiFine');
+    await runOptiFineInstaller(jar, root, java.path, onProgress, 'OptiFine', { gameVersion, loader: 'optifine' });
     Cancel.check();
     const after = M.listInstalled();
     let installed = after.find((v) => !before.has(v.id) && /optifine/i.test(v.id) && v.gameVersion === gameVersion)
@@ -858,6 +903,7 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
       size: entry.size || undefined,
       retries: 3,
       timeout: 900000,
+      errorContext: { action: '下载安装器', label: 'Cleanroom' },
       onProgress: (p) => report(onProgress, {
         stage: 'loader',
         percent: 10 + Math.round(((p && p.received ? p.received / Math.max(p.total || p.received, 1) : 0) * 18)),
@@ -872,7 +918,7 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
       '-Djava.awt.headless=true', '-jar', jar, 'client',
       '-d', root, '--version', String(entry.version),
       '--no-gui', '-y', '--java', java.path, '--no-provision-java',
-    ]);
+    ], { gameVersion, loader: 'cleanroom' });
     Cancel.check();
     const after = M.listInstalled();
     let installed = after.find((v) => !before.has(v.id) && (v.loader === 'cleanroom' || /cleanroom/i.test(v.id)))

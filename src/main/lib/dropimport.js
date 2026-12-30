@@ -13,6 +13,9 @@
  *   7. 普通 .minecraft / 实例压缩包（含 PCL 版本文件夹打包）：按 versions/<ver>/<ver>.json 识别版本与加载器
  *   8. 仅含 mods/ 等游戏目录的压缩包：复制游戏文件，并尝试从包内模组元数据推断兼容 MC 版本与加载器
  *
+ * 支持的容器：.zip / .mrpack（adm-zip 直接读取，外层多套一层文件夹也能识别）；
+ * .rar / .7z 先用 7z-wasm（7-Zip 的 WASM 版，见 archive7z.js）解压到临时目录，再按上面同一套规则解析，结束后清理临时目录。
+ *
  * 模组 .jar：读取 fabric.mod.json / quilt.mod.json / neoforge.mods.toml / mods.toml / mcmod.info，
  * 优先安装进本地兼容版本；本地没有兼容版本时自动下载兼容的 Minecraft 与对应加载器，再放入 mods。
  */
@@ -25,8 +28,8 @@ const M = require('./mojang');
 const H = require('./http');
 const Cancel = require('./cancel');
 
-const PACK_EXTS = new Set(['.zip', '.mrpack']);
-const ARCHIVE_EXTS = new Set(['.zip', '.mrpack', '.rar', '.7z']);
+const PACK_EXTS = new Set(['.zip', '.mrpack', '.rar', '.7z']);
+const ARCHIVE_EXTS = PACK_EXTS;
 const PACK_MARKERS = new Set(['mcbbs.packmeta', 'mmc-pack.json', 'modrinth.index.json', 'manifest.json', 'modpack.json', 'modpack.zip', 'modpack.mrpack']);
 
 function loadZip() {
@@ -564,8 +567,9 @@ function entriesFromZip(zip) {
 
 const DIR_WALK_SKIP = new Set(['libraries', 'assets', 'logs', 'crash-reports', '.git', 'node_modules', '__pycache__', 'bin']);
 
-function entriesFromDir(dirPath) {
+function entriesFromDir(dirPath, opts = {}) {
   const out = [];
+  const keepTop = Boolean(opts.keepTop);
   const base = path.resolve(dirPath);
   function walk(abs, rel) {
     let items;
@@ -573,7 +577,7 @@ function entriesFromDir(dirPath) {
     for (const it of items) {
       const r = rel ? `${rel}/${it.name}` : it.name;
       if (it.isDirectory()) {
-        if (rel === '' && DIR_WALK_SKIP.has(it.name.toLowerCase())) continue;
+        if (!keepTop && rel === '' && DIR_WALK_SKIP.has(it.name.toLowerCase())) continue;
         if (it.name === '__MACOSX') continue;
         walk(path.join(abs, it.name), r);
         continue;
@@ -948,7 +952,7 @@ function extractSpecOverrides(overrideSpecs, list, instanceDir) {
 
 async function importPackFromList(list, fileLabel, { onProgress, instanceName, depth = 0 } = {}) {
   const report = (percent, message, stage = 'pack') => onProgress && onProgress({ stage, percent, message });
-  const fallbackName = String(fileLabel || '整合包').replace(/\.(mrpack|zip)$/i, '').trim() || '整合包';
+  const fallbackName = String(fileLabel || '整合包').replace(/\.(mrpack|zip|rar|7z)$/i, '').trim() || '整合包';
   const names = list.map((e) => e.name);
   const found = findPackFormat(names, makeReader(list));
 
@@ -968,7 +972,7 @@ async function importPackFromList(list, fileLabel, { onProgress, instanceName, d
 
   const spec = parsePackSpec(found, list, fallbackName, context);
   if (!spec) {
-    throw new Error('无法识别的整合包结构：支持 CurseForge / Modrinth / MultiMC / HMCL / MCBBS / PCL 压缩包及包含 mods 文件夹的 .zip');
+    throw new Error('无法识别的整合包结构：支持 CurseForge / Modrinth / MultiMC / HMCL / MCBBS / PCL 压缩包及包含 mods 文件夹的压缩包（.zip / .mrpack / .rar / .7z）');
   }
   if (!spec.gameVersion) {
     throw new Error(`未从整合包（${found.format}）中识别出 Minecraft 游戏版本，请确认压缩包结构完整`);
@@ -1046,15 +1050,43 @@ async function importPack(filePath, { onProgress, instanceName } = {}) {
   const target = String(filePath || '').trim();
   if (!target || !fs.existsSync(target)) throw new Error('找不到要导入的整合包文件');
   const st = fs.statSync(target);
-  if (!st.isDirectory()) {
-    const ext = path.extname(target).toLowerCase();
-    if (ext === '.rar' || ext === '.7z') {
-      throw new Error('暂不支持直接读取 .rar / .7z 压缩包，请先解压后打包为 .zip，或直接拖入解压后的整合包文件夹');
-    }
-    if (!PACK_EXTS.has(ext)) throw new Error(`不支持的整合包文件类型 ${ext || '（无扩展名）'}，请使用 .zip 或 .mrpack`);
+  const ext = st.isDirectory() ? '' : path.extname(target).toLowerCase();
+  if (!st.isDirectory() && !PACK_EXTS.has(ext)) {
+    throw new Error(`不支持的整合包文件类型 ${ext || '（无扩展名）'}，请使用 .zip / .mrpack / .rar / .7z`);
   }
-  const list = st.isDirectory() ? entriesFromDir(target) : entriesFromZip(new (loadZip())(target));
-  return importPackFromList(list, path.basename(target.replace(/\.(mrpack|zip)$/i, '')), { onProgress, instanceName });
+  const label = path.basename(target.replace(/\.(mrpack|zip|rar|7z)$/i, ''));
+  if (st.isDirectory()) return importPackFromList(entriesFromDir(target), label, { onProgress, instanceName });
+  if (ext === '.rar' || ext === '.7z') return importArchivePack(target, label, { onProgress, instanceName });
+  return importPackFromList(entriesFromZip(new (loadZip())(target)), label, { onProgress, instanceName });
+}
+
+// .rar / .7z：先用 7z-wasm 解压到临时目录（子线程执行），再按「已解压的整合包文件夹」读取同一套解析逻辑；
+// 无论成功失败都清理临时目录。
+async function importArchivePack(target, label, { onProgress, instanceName } = {}) {
+  const A7 = require('./archive7z');
+  const report = (p) => onProgress && onProgress(p);
+  const fileName = `${label}${path.extname(target)}`;
+  // 解压进度映射到 1%–4%，后续导入映射到 4%–100%，保证整体进度只增不退
+  report({ stage: 'pack', percent: 1, message: `正在解压 ${fileName}…` });
+  const tempDir = await A7.extractArchive(target, {
+    onProgress: (p) => report({
+      stage: 'pack',
+      percent: 1 + (Math.max(0, Math.min(100, Number(p.percent) || 0)) / 100) * 3,
+      message: `正在解压 ${fileName}… ${p.percent}%`,
+    }),
+  });
+  try {
+    const list = entriesFromDir(tempDir, { keepTop: true });
+    if (!list.length) throw new Error(`压缩包 ${fileName} 是空的`);
+    const forward = (p) => {
+      if (!onProgress || !p) return;
+      const q = Math.max(0, Math.min(100, Number(p.percent) || 0));
+      onProgress({ ...p, percent: 4 + q * 0.96 });
+    };
+    return await importPackFromList(list, label, { onProgress: forward, instanceName });
+  } finally {
+    A7.cleanupExtractDir(tempDir);
+  }
 }
 
 // ---------------- 模组 .jar 安装到兼容版本 ----------------
@@ -1204,4 +1236,5 @@ module.exports = {
   classifyDroppedPath,
   importPack,
   installModJar,
+  entriesFromDir,
 };

@@ -885,7 +885,7 @@ function registerIpc() {
       title: '导入整合包',
       properties: ['openFile'],
       filters: [
-        { name: '整合包（.mrpack / .zip，含 PCL 格式）', extensions: ['mrpack', 'zip'] },
+        { name: '整合包（.mrpack / .zip / .rar / .7z，含 PCL 格式）', extensions: ['mrpack', 'zip', 'rar', '7z'] },
         { name: '所有文件', extensions: ['*'] },
       ],
     });
@@ -938,7 +938,7 @@ function registerIpc() {
           let r;
           if (kind === 'pack') r = await DropImport.importPack(item, { onProgress: report });
           else if (kind === 'mod') r = await DropImport.installModJar(item, { onProgress: report });
-          else throw new Error('不支持的文件类型：请拖入 .zip / .mrpack 整合包或 .jar 模组（也可拖入解压好的整合包文件夹）');
+          else throw new Error('不支持的文件类型：请拖入 .zip / .mrpack / .rar / .7z 整合包或 .jar 模组（也可拖入解压好的整合包文件夹）');
           results.push({ ok: true, kind: r.kind, ...r });
         } catch (err) {
           if (lib('cancel').isCancelError(err)) throw err;

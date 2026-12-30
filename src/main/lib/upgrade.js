@@ -291,7 +291,7 @@ async function analyzeMods(oldDir, targetGame, targetLoader) {
         });
       } catch (err) {
         if (Cancel.isCancelled() || Cancel.isCancelError(err)) throw Cancel.makeError();
-        out.conflicts.push({ type: 'mod', name: filename, reason: `检查失败：${err.message}` });
+        out.conflicts.push({ type: 'mod', name: filename, reason: `检查失败：${err && err.analysis ? err.analysis.title : err.message}` });
       }
     }
   };

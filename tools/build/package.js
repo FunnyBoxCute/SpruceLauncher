@@ -10,7 +10,8 @@
  *   node tools/build/package.js --platform win32  [--arch x64|arm64]
  *
  * 说明：
- * - 需要先 `npm install`（脚本使用 adm-zip 解开官方 Electron 发行包）；也可用 --adm-zip 指定目录。
+ * - 需要先 `npm install`（脚本使用 adm-zip 解开官方 Electron 发行包，并把运行依赖 adm-zip 与 7z-wasm 复制进应用负载）；
+ *   也可用 --adm-zip / --7z-wasm 指定对应模块目录。
  * - Electron 发行包默认从 npmmirror 镜像下载并缓存到 tools/build/.cache/，可用 --electron-zip 指定本地文件。
  * - macOS：组装 `云杉启动器.app`（重命名主程序与 Helper、写入 Info.plist、生成 icns、放入资源），
  *   输出 .app 与保留权限的 tar.gz；在 macOS 主机上还会自动做 ad-hoc 签名并给出正式签名 / 公证命令。
@@ -261,7 +262,32 @@ function findAdmZipDir() {
     const resolved = require.resolve('adm-zip/package.json');
     return path.dirname(resolved);
   } catch {
-    throw new Error('找不到 adm-zip 模块目录：请先 npm install（或用 --adm-zip 指定）');
+    throw new Error('找不到 adm-zip 模块目录：请先在项目根目录运行 npm install（或用 --adm-zip 指定）');
+  }
+}
+
+// 7z-wasm：运行只需要 7zz.umd.js + 7zz.wasm + package.json 与许可证文本（CLI 用到的 readline-sync 不打包）
+function findSevenZipWasmDir() {
+  if (args['7z-wasm']) return path.resolve(args['7z-wasm']);
+  try {
+    return path.dirname(require.resolve('7z-wasm/package.json'));
+  } catch {
+    throw new Error('找不到 7z-wasm 模块目录：请先在项目根目录运行 npm install（或用 --7z-wasm 指定）');
+  }
+}
+
+function copyRuntimeDeps(appDir) {
+  const nodeModules = path.join(appDir, 'node_modules');
+  const admZipDir = findAdmZipDir();
+  copyDir(admZipDir, path.join(nodeModules, 'adm-zip'));
+
+  const sevenDir = findSevenZipWasmDir();
+  const sevenDest = path.join(nodeModules, '7z-wasm');
+  fs.mkdirSync(sevenDest, { recursive: true });
+  for (const file of ['package.json', '7zz.umd.js', '7zz.wasm', 'License.txt', 'unRarLicense.txt']) {
+    const src = path.join(sevenDir, file);
+    if (!fs.existsSync(src)) throw new Error(`7z-wasm 目录缺少文件：${file}`);
+    fs.copyFileSync(src, path.join(sevenDest, file));
   }
 }
 
@@ -275,8 +301,7 @@ function populateAppPayload(appDir) {
   }
   const buildDir = path.join(ROOT, 'build');
   if (fs.existsSync(buildDir)) copyDir(buildDir, path.join(appDir, 'build'));
-  const admZipDir = findAdmZipDir();
-  copyDir(admZipDir, path.join(appDir, 'node_modules', 'adm-zip'));
+  copyRuntimeDeps(appDir);
   writeRuntimePackageJson(path.join(appDir, 'package.json'));
 }
 

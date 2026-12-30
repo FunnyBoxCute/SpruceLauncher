@@ -5150,7 +5150,7 @@
           title: '正在导入整合包',
           sub: '',
           stageText: '选择整合包文件',
-          message: '请在弹出的窗口中选择 .mrpack 或 .zip 文件…',
+          message: '请在弹出的窗口中选择 .zip / .mrpack / .rar / .7z 文件…',
         });
         try {
           const res = await api.versions.importPack();
@@ -6254,7 +6254,7 @@
           <div class="sdo-inner">
             <span class="sdo-ico" data-icon="pack" data-icon-size="28"></span>
             <div class="sdo-title">松开即可安装</div>
-            <div class="sdo-chips"><span>整合包</span><span>模组</span></div>
+            <div class="sdo-chips"><span>整合包 .zip / .rar / .7z</span><span>模组 .jar</span></div>
           </div>`;
         (sidebar || document.body).appendChild(overlay);
         if (window.mountIcons) window.mountIcons(overlay);
