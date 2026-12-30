@@ -56,9 +56,15 @@ function parseVersion(text) {
   return { raw, major };
 }
 
+// 探测 Java 版本时给 JVM 加上小堆参数：java -version 默认按物理内存的 1/64 申请初始堆
+// （16GB 内存约 256MB），同时探测多个 Java、或游戏正在运行内存紧张时，个别 JVM 会直接
+// 启动失败（Could not reserve enough space / insufficient memory），导致已安装的 Java 被
+// 误判成「没检测到」甚至从列表里消失。压到 16m/64m 后几乎不占内存，任何 Java 版本都支持。
+const PROBE_ARGS = ['-Xms16m', '-Xmx64m', '-version'];
+
 function execVersion(javaPath) {
   return new Promise((resolve) => {
-    execFile(javaPath, ['-version'], { timeout: 12000, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(javaPath, PROBE_ARGS, { timeout: 15000, windowsHide: true }, (err, stdout, stderr) => {
       const out = `${stdout || ''}\n${stderr || ''}`;
       const v = parseVersion(out);
       if (!v) {
@@ -133,9 +139,11 @@ function candidatePaths() {
     const bases = [
       path.join(pf, 'Java'), path.join(pf, 'Eclipse Adoptium'), path.join(pf, 'Eclipse Foundation'),
       path.join(pf, 'Microsoft'), path.join(pf, 'BellSoft'), path.join(pf, 'Zulu'),
-      path.join(pf, 'Amazon Corretto'), path.join(pf86, 'Java'),
+      path.join(pf, 'Amazon Corretto'), path.join(pf, 'OpenJDK'), path.join(pf, 'Semeru'),
+      path.join(pf, 'Eclipse Temurin'), path.join(pf86, 'Java'),
       path.join(local, 'Programs', 'Eclipse Adoptium'), path.join(local, 'Programs', 'Java'),
       path.join(local, 'Programs', 'Microsoft'), path.join(local, 'Programs', 'BellSoft'),
+      path.join(local, 'Programs', 'OpenJDK'), path.join(local, 'Programs', 'Zulu'),
       path.join(roaming, '.minecraft', 'runtime'),
       path.join(roaming, '.spruce', 'java'),
       path.join(P.dataRoot(), 'java'),
@@ -174,26 +182,59 @@ async function detect(force = false) {
       return cache;
     }
   }
+  // 上一次已知的结果（可能来自内存或磁盘，不限时效）：仅用于「探测失败但文件没变」时兜底
+  const prev = (Array.isArray(cache) && cache.length ? cache : null) || readDiskCacheAnyAge() || [];
   const list = candidatePaths();
   const results = [];
-  // 并行检测各 Java（每个都要启动一次 JVM，串行耗时叠加；并发上限 6 避免过度占用）
+  // 并行检测各 Java（每个都要启动一次 JVM）。并发上限压到 3，并配合 PROBE_ARGS 的小堆参数，
+  // 避免同时在内存紧张时把 JVM 挤崩而漏检。
   let cursor = 0;
-  const workers = Array.from({ length: Math.min(6, list.length) }, async () => {
+  const workers = Array.from({ length: Math.min(3, list.length) }, async () => {
     while (cursor < list.length) {
       const p = list[cursor++];
       const v = await execVersion(p);
-      if (v) {
-        v.recommended = v.major >= 21;
-        results.push(v);
-      }
+      if (v) results.push(v);
     }
   });
   await Promise.all(workers);
-  results.sort((a, b) => b.major - a.major);
-  cache = results;
+  // 没探测出来的候选：再串行补测一次（此时内存更宽裕），仍失败且文件未变动则沿用上次结果，
+  // 保证不会因为一次瞬时失败把已装好的 Java 从列表里「弄丢」。
+  const seenPaths = new Set(results.map((r) => path.resolve(r.path)));
+  const missing = list.filter((p) => !seenPaths.has(path.resolve(p)));
+  for (const p of missing) {
+    if (seenPaths.has(path.resolve(p))) continue;
+    const v = await execVersion(p);
+    if (v) {
+      results.push(v);
+      seenPaths.add(path.resolve(v.path));
+    }
+  }
+  for (const p of missing) {
+    const key = path.resolve(p);
+    if (seenPaths.has(key)) continue;
+    const old = prev.find((j) => j && j.path && path.resolve(j.path) === key);
+    if (!old) continue;
+    try {
+      const st = fs.statSync(p);
+      if (st.isFile() && old.mtimeMs && st.mtimeMs === old.mtimeMs) {
+        results.push({ ...old, path: p, recommended: Number(old.major) >= 21 });
+        seenPaths.add(key);
+      }
+    } catch { /* ignore */ }
+  }
+  // 同一路径只保留一条（补测 / 兜底可能与并行结果重复）
+  const unique = [];
+  for (const r of results) {
+    const key = path.resolve(r.path);
+    if (unique.some((u) => path.resolve(u.path) === key)) continue;
+    r.recommended = Number(r.major) >= 21;
+    unique.push(r);
+  }
+  unique.sort((a, b) => (b.major - a.major) || String(a.path).localeCompare(String(b.path)));
+  cache = unique;
   cacheTime = Date.now();
-  writeDiskCache(results);
-  return results;
+  writeDiskCache(unique);
+  return unique;
 }
 
 // 纯函数：从已检测的 Java 列表中按版本要求挑选
@@ -338,5 +379,6 @@ async function ensureLegacyJava({ onProgress } = {}) {
 
 module.exports = {
   detect, pick, downloadJava, ensureLegacyJava, execVersion, versionOf, chooseJava,
+  PROBE_ARGS,
   clearCache: () => { cache = null; cacheTime = 0; try { fs.rmSync(cacheFile(), { force: true }); } catch { /* ignore */ } },
 };

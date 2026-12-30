@@ -714,8 +714,10 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     extractNatives(id, [...(vanilla.libraries || []), ...(profile.libraries || [])]);
     Cancel.check();
     applyVersionDefaults(id);
+    // 整齐命名：fabric-loader-0.20.1-1.21.11 → 1.21.11-Fabric 0.20.1（Quilt 同理）
+    const prettyId = M.renameVersion(id, M.prettyLoaderVersionId(loader, gameVersion, loaderVersion));
     report(onProgress, { stage: 'done', percent: 100, message: `${loader} ${loaderVersion} 安装完成` });
-    return { id, loader, loaderVersion, gameVersion };
+    return { id: prettyId || id, loader, loaderVersion, gameVersion };
   }
 
   if (loader === 'forge' || loader === 'neoforge') {
@@ -754,8 +756,10 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
       extractNatives(installed.id, merged.libraries || []);
     } catch { /* 不阻断 */ }
     applyVersionDefaults(installed.id);
+    // 整齐命名：neoforge-26.1.2.130 → 26.1.2-NeoForge_26.1.2.130；forge-47.4.22 → 1.20.1-Forge_47.4.22
+    const prettyId = M.renameVersion(installed.id, M.prettyLoaderVersionId(loader, gameVersion, entry.version));
     report(onProgress, { stage: 'done', percent: 100, message: `${loader} ${entry.version} 安装完成` });
-    return { id: installed.id, loader, loaderVersion: entry.version, gameVersion };
+    return { id: prettyId || installed.id, loader, loaderVersion: entry.version, gameVersion };
   }
 
   if (loader === 'optifine') {
@@ -793,8 +797,12 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
       extractNatives(installed.id, merged.libraries || []);
     } catch { /* 不阻断 */ }
     applyVersionDefaults(installed.id);
+    // 整齐命名：保留 OptiFine 版本号（HD_U_xxx），统一成 {游戏版本}-OptiFine_{版本}
+    const om = /OptiFine_([A-Za-z0-9_]+)/i.exec(installed.id);
+    const edition = om ? om[1] : String(entry.version || '').replace(/\s+/g, '_');
+    const prettyId = M.renameVersion(installed.id, M.prettyLoaderVersionId('optifine', gameVersion, edition));
     report(onProgress, { stage: 'done', percent: 100, message: `OptiFine ${entry.version} 安装完成` });
-    return { id: installed.id, loader, loaderVersion: entry.version, gameVersion };
+    return { id: prettyId || installed.id, loader, loaderVersion: entry.version, gameVersion };
   }
 
   if (loader === 'liteloader') {
@@ -854,7 +862,7 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     }
 
     Cancel.check();
-    const id = `${gameVersion}-LiteLoader-${entry.version}`;
+    const id = M.prettyLoaderVersionId('liteloader', gameVersion, entry.version) || `${gameVersion}-LiteLoader_${entry.version}`;
     const baseJson = M.readVersionJson(gameVersion) || {};
     const tweak = entry.tweakClass || 'com.mumfrey.liteloader.launch.LiteLoaderTweaker';
     const json = {
@@ -957,8 +965,11 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
       extractNatives(installed.id, merged.libraries || []);
     } catch { /* 不阻断 */ }
     applyVersionDefaults(installed.id);
+    // 整齐命名：cleanroom-0.7.0 → 1.12.2-Cleanroom_0.7.0
+    const cm = /cleanroom[-_](.+)$/i.exec(installed.id);
+    const prettyId = M.renameVersion(installed.id, M.prettyLoaderVersionId('cleanroom', gameVersion, cm ? cm[1] : entry.version));
     report(onProgress, { stage: 'done', percent: 100, message: `Cleanroom ${entry.version} 安装完成` });
-    return { id: installed.id, loader, loaderVersion: entry.version, gameVersion };
+    return { id: prettyId || installed.id, loader, loaderVersion: entry.version, gameVersion };
   }
 
   throw new Error(`不支持的加载器：${loader}`);

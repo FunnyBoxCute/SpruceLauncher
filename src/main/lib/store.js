@@ -213,6 +213,7 @@ function publicAccount(a) {
 
 module.exports = {
   DEFAULT_CONFIG, getConfig, setConfig, readJson, writeJson,
+  resetCache: () => { configCache = null; },
   loadAccounts, saveAccounts, getActiveAccount, upsertAccount, removeAccount,
   setActiveAccount, publicAccount,
 };
