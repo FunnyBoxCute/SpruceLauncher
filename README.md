@@ -1,6 +1,6 @@
 # 云杉启动器 · Spruce Launcher
 
-Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.1.3**（正式版）。
+Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.1.4**（正式版）。
 
 ## 功能一览
 
@@ -21,19 +21,21 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 | 基岩版（仅 Windows） | ✅ | 商店版检测与启动、官方安装程序下载、历史版本任意版本下载（MCAPPX 版本库 + Xbox CDN 镜像节点）、`.mcpack` / `.mcaddon` / `.mcworld` 内容导入；非 Windows 平台自动隐藏入口 |
 | 世界管理 | ✅ | 按版本浏览存档、打开 / 删除目录；点击版本标签即启用该版本并切换到它的存档，多行弹幕式版本标签（行数可在设置中调整） |
 | 多人联机 | ✅ | 服务器列表管理与一键加入、陶瓦联机（Terracotta）内置下载与一键启动；实时显示房间人数/人数上限，玩家列表中房主始终置顶 |
-| 拖入自动安装 | ✅ | 把整合包（.zip / .mrpack）或模组（.jar）拖到左侧侧边栏即可自动下载安装；兼容 PCL 整合包（详见下文），模组自动匹配并安装到兼容的游戏版本 |
+| 拖入自动安装 | ✅ | 把整合包（.zip / .mrpack / .rar / .7z）或模组（.jar）拖到左侧侧边栏即可自动下载安装；兼容 PCL 整合包（详见下文），模组自动匹配并安装到兼容的游戏版本 |
+| 下载报错分析 | ✅ | 下载或安装失败时，自动把超时、域名解析失败、连接被重置、404 / 429 / 503、安装器堆栈等原始错误翻译成「原因 + 建议」（例如 NeoForge 镜像连不上会直接说明网络问题），不再只甩一串错误码；安装器完整日志另存到 `logs/` 目录 |
 | 主题系统 | ✅ | `.lanchtheme` 主题包导入与切换，规范见 [docs/主题制作说明.md](docs/主题制作说明.md) |
 
 ### 拖入整合包 / 模组与 PCL 兼容
 
 - **怎么用**：把文件直接拖到左侧侧边栏（侧边栏会出现「松开即可安装」提示），松手后自动完成解析、下载与安装，完成后自动启用对应实例。支持一次拖入多个文件。
-- **整合包（.zip / .mrpack）**：自动安装所需 Minecraft 原版与加载器（Fabric / Forge / NeoForge / Quilt 等），下载清单中的模组并写入覆盖配置（mods / config / options.txt 等），创建独立命名的实例目录。支持 CurseForge `manifest.json`、Modrinth `modrinth.index.json`、MultiMC `mmc-pack.json`、HMCL `modpack.json`、MCBBS `mcbbs.packmeta` / `addons`，外层多套一层同名文件夹也能识别；普通包含 `.minecraft` 或 `mods/` 的压缩包同样支持。
+- **整合包（.zip / .mrpack / .rar / .7z）**：自动安装所需 Minecraft 原版与加载器（Fabric / Forge / NeoForge / Quilt 等），下载清单中的模组并写入覆盖配置（mods / config / options.txt 等），创建独立命名的实例目录。支持 CurseForge `manifest.json`、Modrinth `modrinth.index.json`、MultiMC `mmc-pack.json`、HMCL `modpack.json`、MCBBS `mcbbs.packmeta` / `addons`，外层多套一层同名文件夹也能识别；普通包含 `.minecraft` 或 `mods/` 的压缩包同样支持。
+- **`.rar` / `.7z` 压缩包**：内置 7-Zip 解压内核（7z-wasm，Wasm 运行，**无需**系统安装 WinRAR / 7-Zip），支持 RAR4 / RAR5 与 7z；解压到临时目录后走与 `.zip` 完全相同的识别与安装流程，结束后自动清理临时文件。带密码 / 加密的压缩包暂不支持，会提示先解压去掉密码后再导入；损坏或不支持的压缩算法也会给出明确原因。
 - **PCL 整合包兼容**：
   - PCL 原版「导出整合包」的 `.minecraft` 目录压缩包、按版本文件夹（`versions/<版本>/…`）打包的压缩包，以及仅含 `mods/`、`config/` 等目录的打包；
   - PCL 带启动器的压缩包（外层含 `modpack.zip` / `modpack.mrpack` 与 PCL 程序文件）会自动解开内层整合包继续安装，不使用外层自带启动器；
   - PCL CE 默认导出的 Modrinth 格式（含打包资源模式）与 CurseForge 格式直接支持。
-  - `.rar` / `.7z` 暂不能直接读取，请先解压为 `.zip` 或直接拖入解压后的整合包文件夹。
-- **模组（.jar）**：读取模组内置元数据（`fabric.mod.json` / `quilt.mod.json` / `META-INF/mods.toml` / `META-INF/neoforge.mods.toml` / `mcmod.info`）识别加载器与兼容 MC 版本区间。本地已有兼容版本时优先安装到该版本（优先当前启用版本）；本地没有兼容版本时自动下载兼容的 Minecraft 与对应加载器后安装；Fabric 模组缺少 Fabric API 时按设置自动补装。非 `.zip` / `.mrpack` / `.jar` 文件或未识别的压缩结构会给出明确错误提示，不会写入游戏根目录。
+  - PCL 导出的 `.rar` / `.7z` 压缩包可直接拖入，无需手动解压；也可以继续直接拖入解压后的整合包文件夹。
+- **模组（.jar）**：读取模组内置元数据（`fabric.mod.json` / `quilt.mod.json` / `META-INF/mods.toml` / `META-INF/neoforge.mods.toml` / `mcmod.info`）识别加载器与兼容 MC 版本区间。本地已有兼容版本时优先安装到该版本（优先当前启用版本）；本地没有兼容版本时自动下载兼容的 Minecraft 与对应加载器后安装；Fabric 模组缺少 Fabric API 时按设置自动补装。非 `.zip` / `.mrpack` / `.rar` / `.7z` / `.jar` 文件或未识别的压缩结构会给出明确错误提示，不会写入游戏根目录。
 - 菜单导入（版本列表「导入整合包」）与侧边栏拖入共用同一套解析与安装逻辑。
 
 ### 启动器自动更新（GitHub Releases）
@@ -41,8 +43,8 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 - 默认更新源：`FunnyBoxCute/SpruceLauncher` 的 GitHub Releases（无需任何第三方依赖或服务器）。
 - **发版流程（浏览器即可）**：
   1. 用 `tools/release-assets.py`（或打包产物）准备 3 个文件：Windows `云杉启动器-<版本>-安装程序.exe`、macOS `spruce-launcher-<版本>-macos-<arch>.tar.gz`、`SHA256SUMS.txt`。
-  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.1.3` 或 `v1.1.3`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
-- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.1.3` / `v1.1.3` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
+  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.1.4` 或 `v1.1.4`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
+- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.1.4` / `v1.1.4` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
   - 下载支持断点文件缓存复用（同大小与 SHA-256 匹配则跳过重下），若 Release 带 `SHA256SUMS.txt` 或 `.sha256` 会自动校验 SHA-256。
   - Windows 安装版（含 `installed.flag`）：UAC 提权后 `/VERYSILENT` 静默覆盖安装并重启启动器，游戏与配置数据（`%APPDATA%\.spruce`）不受影响；Windows 便携版打开安装界面由用户确认目录。
   - macOS：自动解压 `.tar.gz` 并在后台脚本等待进程退出后替换 `.app`、去除隔离属性并重新打开；GitHub API 限流或网络不佳时可在 `config.json` 的 `updateProxy` 配置加速前缀。
@@ -61,6 +63,12 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 | 资源包 / 材质包 | `resourcepack` | `<实例>/resourcepacks/` |
 | 光影 | `shader` | `<实例>/shaderpacks/`（游戏内启用需已安装 Iris 或 OptiFine） |
 | 数据包 | `datapack` | 安装前弹窗选择目标存档，装入 `<存档>/datapacks/`（进世界执行 `/reload` 生效）；优先选择 `.zip` 文件；无本地存档时可保存到实例 `datapacks/` 目录 |
+
+### 下载报错分析
+
+- 下载版本、加载器或整合包失败时，会把底层错误翻译成看得懂的中文说明：首行是结论（如「NeoForge 下载安装器失败：文件不存在（HTTP 404）」「NeoForge 安装器运行失败：下载依赖时域名解析失败」），随后是可能的原因与最多 3 条建议。
+- 可识别的网络类问题：域名解析失败、连接超时、连接被拒绝、连接被中断、网络不可达、HTTPS 证书校验失败、代理连接失败；HTTP 状态类：404 / 403 / 429 / 5xx；文件类：校验失败、磁盘写入失败；安装器日志类：NeoForge / Forge / OptiFine / Cleanroom 安装器里的下载异常、Java 版本过低、安装器内存不足、安装器文件损坏、文件被占用等。
+- 分析规则全部在本地离线执行（`src/main/lib/erroranalyze.js`），不会上传任何日志；安装器的原始日志仍完整保存到数据目录的 `logs/install-<加载器>-<时间>.log`，方便进一步排查。
 
 ### 下载源与镜像回退
 
@@ -91,11 +99,11 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ## 安装与便携使用
 
-> 当前版本 `1.1.3` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
+> 当前版本 `1.1.4` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
 
 ### 安装程序（推荐分享给别人）
 
-文件：`云杉启动器-1.1.3-安装程序.exe`
+文件：`云杉启动器-1.1.4-安装程序.exe`
 
 - 默认强制以管理员身份运行（`requireAdministrator` 清单 + `PrivilegesRequired=admin`），弹出 UAC 提权。
 - 默认安装到 `C:\Program Files\Spruce Launcher`，可在向导中自定义目录；安装向导右侧显示松树林与太阳图，内置自动卸载。
@@ -104,13 +112,13 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ### 便携包（干净版 zip）
 
-解压 `云杉启动器-1.1.3-干净版.zip` 后得到文件夹 `Spruce Launcher 1.1.3\`：
+解压 `云杉启动器-1.1.4-干净版.zip` 后得到文件夹 `Spruce Launcher 1.1.4\`：
 
-- `Spruce Launcher 1.1.3.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
+- `Spruce Launcher 1.1.4.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
 - `runtime\`：Electron 运行库与应用代码，其中 `SpruceLauncher.exe` 已替换为松树与太阳图标。
 - 便携模式下数据默认存放在程序目录旁的 `.spruce\`（配置、账号等），不会污染 `%APPDATA%`。
 - 未签名程序首次运行可能触发 Windows SmartScreen，选择「更多信息 → 仍要运行」。
-- 源码包：`云杉启动器-1.1.3-干净源码.zip`，解压后为 `spruce-launcher-1.1.3\`。
+- 源码包：`云杉启动器-1.1.4-干净源码.zip`，解压后为 `spruce-launcher-1.1.4\`。
 
 ## 平台支持
 
@@ -125,11 +133,11 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 ### macOS 打包与签名
 
 ```bash
-npm install                  # 安装依赖（含 adm-zip 与 Electron 版本信息）
+npm install                  # 安装依赖（含 adm-zip、7z-wasm 与 Electron 版本信息）
 npm run package:mac          # 默认当前架构（Apple Silicon 为 arm64），可加 -- --arch x64 生成 Intel 版
 ```
 
-- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.1.3-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
+- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.1.4-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
 - 首次打包会从 npmmirror 镜像下载官方 Electron macOS 发行包（约 100 MB，缓存在 `tools/build/.cache/`），也可用 `-- --electron-zip <本地 zip>` 指定离线包。
 - 脚本会自动重命名主程序与 `SpruceLauncher Helper*.app`、生成 `Info.plist` 与 `icon.icns`、写入 Bundle ID `top.fuhua0209.spruce-launcher`；在 macOS 主机上还会自动做 ad-hoc 签名。
 - 分发给其他 Mac 用户前需要 Apple Developer ID 签名与公证（否则 Gatekeeper 会拦截）；临时本机运行可执行 `xattr -dr com.apple.quarantine "云杉启动器.app"`。完整命令见 `tools/README.md`。
@@ -138,7 +146,7 @@ npm run package:mac          # 默认当前架构（Apple Silicon 为 arm64）�
 
 ## 从源码运行
 
-需要 Node.js 20+（开发使用 Node 22）。唯一 npm 运行依赖为 `adm-zip`。Windows、macOS 与 Linux 均可直接 `npm start` 源码运行（macOS 上 `npm install` 会自动获取 macOS 版 Electron 内核）。
+需要 Node.js 20+（开发使用 Node 22）。npm 运行依赖为 `adm-zip` 与 `7z-wasm`（整合包 `.rar` / `.7z` 解压）。Windows、macOS 与 Linux 均可直接 `npm start` 源码运行（macOS 上 `npm install` 会自动获取 macOS 版 Electron 内核）。
 
 若 Electron 二进制下载缓慢，可设置镜像后安装：
 
@@ -197,6 +205,10 @@ src/
 │     └─ cancel.js         # 可取消任务上下文
 │     ├─ platform.js      # 平台差异（系统名 / Java 路径 / JRE 归档 / 陶瓦资产）
 │     ├─ archive.js       # 纯 JS tar.gz 解压与 Java 可执行文件定位
+│     ├─ archive7z.js     # .rar / .7z 整合包解压入口（临时目录、进度、取消与错误文案）
+│     ├─ archive7z-worker.js # 7z-wasm 解压工作线程（不阻塞主进程）
+│     ├─ erroranalyze.js  # 下载 / 安装失败报错日志分析（网络错误、HTTP 状态与安装器堆栈翻译）
+│     └─ dropimport.js    # 拖入 / 导入整合包与模组（.zip / .mrpack / .rar / .7z / .jar）解析
 └─ renderer/
    ├─ index.html
    ├─ css/app.css          # 设计令牌、组件样式与多行滚动动画
@@ -233,7 +245,7 @@ tools/
 
 | 部分 | 语言 / 技术 | 位置 |
 | --- | --- | --- |
-| 启动器主程序 | JavaScript（Electron 44.9.0 / Node.js，依赖 `adm-zip`） | `src/main/`、`src/renderer/` |
+| 启动器主程序 | JavaScript（Electron 44.9.0 / Node.js，依赖 `adm-zip`、`7z-wasm`） | `src/main/`、`src/renderer/` |
 | 界面结构与样式 | HTML + CSS + SVG | `src/renderer/index.html`、`src/renderer/css/app.css` |
 | 可选单文件自解压壳 | Go 1.23+（标准库 `archive/zip`、`embed`） | `tools/launcher-sfx/` |
 | 安装向导与打包辅助 | Inno Setup 5.6.1 Unicode（Pascal Script）+ Python | `tools/installer/` |

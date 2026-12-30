@@ -12,7 +12,7 @@ $env:APPDATA="$PWD\.test-appdata"; npx electron tools/test-core.js
 
 | 脚本 | 作用 |
 | --- | --- |
-| `test-offline.js` | **离线纯逻辑单元测试**（只需 Node，无需 Electron / 联网 / 显示器）：加载器识别、版本号解析与比较、Maven 坐标、LiteLoader 列表映射、NBT 存档读取、降级不兼容判断、规则匹配、Modrinth 映射、主题清洗、配置默认值、跨平台辅助与 tar.gz 解压、多实例命名与基础版本识别、拖入整合包与模组解析（PCL/CurseForge/Modrinth/HMCL/MultiMC/MCBBS 格式与加载器/版本区间兼容匹配）、启动器自动更新（GitHub Releases 版本比较与安装包/SHA256 选择），共 104 项，全部读写都在临时目录内完成；`node tools/test-offline.js` 或 `npm run test:offline` |
+| `test-offline.js` | **离线纯逻辑单元测试**（只需 Node，无需 Electron / 联网 / 显示器）：加载器识别、版本号解析与比较、Maven 坐标、LiteLoader 列表映射、NBT 存档读取、降级不兼容判断、规则匹配、Modrinth 映射、主题清洗、配置默认值、跨平台辅助与 tar.gz 解压、多实例命名与基础版本识别、拖入整合包与模组解析（PCL/CurseForge/Modrinth/HMCL/MultiMC/MCBBS 格式与加载器/版本区间兼容匹配）、.rar / .7z 整合包解压（7z-wasm 真实解压与端到端导入）、下载报错日志分析（网络错误码、HTTP 状态、安装器日志翻译与 http.js 集成）、启动器自动更新（GitHub Releases 版本比较与安装包/SHA256 选择），共 152 项，全部读写都在临时目录内完成；`node tools/test-offline.js` 或 `npm run test:offline` |
 | `build/package.js` | **三平台打包脚本**：`--platform darwin\|linux\|win32`、`--arch arm64\|x64`、`--out <目录>`、`--electron-zip <本地Electron包>`（详见下文「三平台打包」） |
 | `ui-contrast-scan.mjs` | **界面对比度自动扫描**（只需 Node，零依赖）：以临时便携配置离屏启动启动器，遍历「主题 × 深浅色 × 背景 × 页面」组合，截图并逐元素计算 WCAG 对比度（正文 4.5 / 大字与图标 3.0），输出 JSON 报告；存在不达标项时退出码为 1。用法见下方 |
 | `test-core.js` | 版本清单、四类加载器版本列表、Modrinth 接口、新闻、设备码接口、早期版本安装 |

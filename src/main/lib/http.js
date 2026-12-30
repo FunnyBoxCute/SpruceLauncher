@@ -8,6 +8,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const P = require('./paths');
 const Cancel = require('./cancel');
+const EA = require('./erroranalyze');
 const { getConfig } = require('./store');
 
 const UA = 'SpruceLauncher/1.0.0 (Electron; +https://github.com/spruce-launcher)';
@@ -83,9 +84,21 @@ function mirrorUrl(url) {
   return mirrorCandidates(url)[0] || url;
 }
 
+// 把最后一次失败（fetch / HTTP 状态 / 校验值等）翻译成用户看得懂的报错分析
+function failureError(kind, url, lastErr, { timeout = 0, candidates = [], errorContext = null } = {}) {
+  const analysis = EA.explainHttpFailure({ kind, url, err: lastErr, timeout, candidates, ctx: errorContext || {} });
+  const err = new Error(analysis.message);
+  err.analysis = analysis;
+  err.cause = lastErr;
+  err.category = analysis.category;
+  const status = analysis.status || (lastErr && lastErr.status);
+  if (status) err.status = status;
+  return err;
+}
+
 async function request(url, opts = {}) {
   Cancel.check();
-  const { retries = 2, timeout = DEFAULT_TIMEOUT, candidates: candOpt, source, ...rest } = opts;
+  const { retries = 2, timeout = DEFAULT_TIMEOUT, candidates: candOpt, source, errorContext, ...rest } = opts;
   const candidates = Array.isArray(candOpt) ? candOpt : mirrorCandidates(url, source);
   let lastErr;
   for (const finalUrl of candidates) {
@@ -119,12 +132,21 @@ async function request(url, opts = {}) {
       }
     }
   }
-  throw new Error(`请求失败：${url}\n${lastErr && lastErr.message}`);
+  throw failureError('request', url, lastErr, { timeout, candidates, errorContext });
 }
 
 async function json(url, opts = {}) {
   const res = await request(url, opts);
-  return res.json();
+  const body = await res.text().catch(() => '');
+  try {
+    return JSON.parse(body);
+  } catch {
+    const analysis = EA.explainBadResponse({ url, preview: body, status: res.status, ctx: opts.errorContext || {} });
+    const err = new Error(analysis.message);
+    err.analysis = analysis;
+    err.category = analysis.category;
+    throw err;
+  }
 }
 
 async function text(url, opts = {}) {
@@ -132,7 +154,7 @@ async function text(url, opts = {}) {
   return res.text();
 }
 
-async function download(url, dest, { sha1, sha256, sha512, md5, size, onProgress, retries = 3, source, timeout = 60000 } = {}) {
+async function download(url, dest, { sha1, sha256, sha512, md5, size, onProgress, retries = 3, source, timeout = 60000, errorContext } = {}) {
   Cancel.check();
   P.ensureDir(path.dirname(dest));
   if (fs.existsSync(dest)) {
@@ -221,7 +243,7 @@ async function download(url, dest, { sha1, sha256, sha512, md5, size, onProgress
       }
     }
   }
-  throw new Error(`下载失败：${url}\n${lastErr && lastErr.message}`);
+  throw failureError('download', url, lastErr, { timeout, candidates, errorContext });
 }
 
 async function hashFile(file, algo = 'sha1') {
@@ -264,8 +286,14 @@ async function pool(items, limit, worker, { onProgress } = {}) {
   Cancel.check();
   const errors = results.filter((r) => r && r.__error);
   if (errors.length) {
-    const err = new Error(`${errors.length} 个文件处理失败：${errors[0].__error.message}`);
+    const first = errors[0].__error;
+    const a = first && first.analysis;
+    const detail = a ? `${a.title}。${a.reason}` : ((first && first.message) || '');
+    const tips = a && a.suggestions && a.suggestions.length ? `\n建议：${a.suggestions.join('；')}。` : '';
+    const err = new Error(`${errors.length} 个文件未能下载完成：${detail}${tips}`);
     err.errors = errors.map((e) => e.__error);
+    err.analysis = a || null;
+    err.category = (a && a.category) || '';
     throw err;
   }
   return results;

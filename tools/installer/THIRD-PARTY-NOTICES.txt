@@ -1,9 +1,9 @@
-云杉启动器（Spruce Launcher）BETA1.7 · 第三方许可与素材声明
+云杉启动器（Spruce Launcher）1.1.4 · 第三方许可与素材声明
 ============================================================
 
 第三方许可与素材声明 · Third-Party Notices
 
-适用版本：云杉启动器（Spruce Launcher）BETA1.7
+适用版本：云杉启动器（Spruce Launcher）1.1.4
 
 本启动器自身源代码以 GNU GPL-3.0-only 授权，完整许可证见仓库根目录 LICENSE。
 以下列出随程序分发或由程序调用的第三方组件、工具与品牌素材及其许可归属。安装程序会在安装目录附带本声明的纯文本版 THIRD-PARTY-NOTICES.txt。
@@ -18,29 +18,35 @@
 - 项目：https://www.electronjs.org/
 - 分发形式：Electron 运行时随 runtime\ 分发；其 MIT 许可证见 runtime/LICENSE，Chromium / V8 / FFmpeg / Skia 等下层组件的许可汇总见 runtime/LICENSES.chromium.html（随包附带）。
 
-2. adm-zip 0.5.16
+2. adm-zip 0.5.18
 - 许可：MIT License
 - 版权：Copyright (c) 2012 Another-D-Mention Software and other contributors
 - 项目：https://github.com/adm-zip/adm-zip
 - 分发形式：位于 resources/app/node_modules/adm-zip/，其许可证见同目录 LICENSE（随包附带）。
 
-3. Go 标准库
+3. 7z-wasm 1.2.0（内嵌 7-Zip 24.09 的 WebAssembly 编译）
+- 许可：GNU LGPL-2.1-or-later + unRAR restriction（7zz.umd.js、7zz.wasm）；其余文件为 GNU LGPL-2.1-or-later
+- 版权：7-Zip Copyright (C) 1999-2015 Igor Pavlov；RAR 解压引擎（unRAR 源码）版权归 Alexander Roshal 所有；7z-wasm 封装 Copyright (c) Alexandru Ciuca
+- 项目：https://github.com/use-strict/7z-wasm
+- 分发形式：位于 resources/app/node_modules/7z-wasm/，仅随包复制运行所需的 package.json、7zz.umd.js、7zz.wasm、License.txt、unRarLicense.txt（许可原文随包附带）；用于解压用户拖入的 .rar / .7z 整合包。7-Zip / unRAR 对应源码可从官方项目获取（https://www.7-zip.org/ 、https://www.rarlab.com/ ）；本项目未修改 7z-wasm 与 7-Zip 代码。遵守 unRAR restriction：不将 unRAR 代码用于开发 RAR 压缩器。
+
+4. Go 标准库
 - 许可：BSD 3-Clause License
 - 版权：Copyright (c) 2009 The Go Authors. All rights reserved.
 - 项目：https://go.dev/LICENSE
-- 分发形式：仅用于编译 tools/launcher-sfx 自解压启动壳（Spruce Launcher BETA1.7.exe），静态链接进二进制；不单独附带源文件。
+- 分发形式：仅用于编译 tools/launcher-sfx 自解压启动壳（Spruce Launcher 1.1.4.exe），静态链接进二进制；不单独附带源文件。
 
 ============================================================
 
 二、安装程序与构建工具
 
-4. Inno Setup 5.6.1 (Unicode)
+5. Inno Setup 5.6.1 (Unicode)
 - 许可：Inno Setup License（Jordan Russell，自定义免费许可，非 GPL / 非 OSI 认证开源协议；允许用于商业与再分发）
 - 版权：Copyright (C) 1997-2018 Jordan Russell. All rights reserved. Portions Copyright (C) 2000-2018 Martijn Laan. All rights reserved.
 - 项目：https://www.jrsoftware.org/isinfo.php
 - 分发形式：安装程序由 Inno Setup Compiler 生成，setup 存根二进制内含其版权信息；完整许可文本附于本文件第五节。
 
-5. rcedit（仅构建期使用）
+6. rcedit（仅构建期使用）
 - 许可：MIT License
 - 用途：构建安装包时替换 SpruceLauncher.exe 的图标资源，不随成品分发。
 
@@ -48,15 +54,14 @@
 
 三、运行时下载、不随安装包分发的组件
 
-| 组件 | 许可 | 说明 |
-|---|---|---|
-| authlib-injector | AGPL-3.0 | 用户使用外置登录时由程序从官方渠道下载，不随安装包打包；https://authlib-injector.yushi.moe/ |
-| Fabric / Quilt profile 与依赖 | 各自官方许可（Fabric 为 Apache-2.0，Quilt 以项目声明为准） | 从官方 meta 获取并下载，不随本程序打包 |
-| Forge / NeoForge 官方安装器 | 各自官方许可（Forge 安装器含 LGPL-2.1 等组件，NeoForge 以项目声明为准） | 安装对应加载器时从官方服务器下载并执行，其随附组件的许可文件由安装器自身携带 |
-| OptiFine 官方安装包 | 闭源免费软件（OptiFine 自有许可，不允许再分发） | 仅在用户选择安装 OptiFine 时由程序从 BMCLAPI 镜像下载到用户数据目录，并以本项目自研的无头入口（tools/SpruceOptiFineInstaller.java 编译为 optifine-headless.jar）调用其官方安装器为原版客户端打补丁；不随安装包分发 |
-| LiteLoader 官方核心与依赖 | 闭源（未声明开源许可，版权归原作者 Mumfrey 所有） | 仅在用户选择安装 LiteLoader 时由程序从官方 / BMCLAPI 镜像下载官方核心 jar 与 Maven 依赖到用户游戏目录；不随本程序打包或再分发 |
-| Cleanroom 官方安装器 | CleanroomMC License Version 1.0（visible-source / source-available；非 OSI 开源许可，禁止未经书面许可公开再分发） | 仅在用户选择安装 Cleanroom 时由程序从官方 GitHub Releases 下载官方安装器到用户数据目录，并以无头子命令（client -d <游戏目录> --version <版本> --no-gui -y）运行它完成安装；不随本程序打包或分发任何 Cleanroom 文件，不反编译、不修改其代码 |
-| Java 运行时 | 各自官方许可 | 使用系统已安装 Java，或由程序从 Mojang / Adoptium 官方渠道下载对应 JRE |
+组件 / 许可 / 说明
+authlib-injector：AGPL-3.0；用户使用外置登录时由程序从官方渠道下载，不随安装包打包；https://authlib-injector.yushi.moe/
+Fabric / Quilt profile 与依赖：各自官方许可（Fabric 为 Apache-2.0，Quilt 以项目声明为准）；从官方 meta 获取并下载，不随本程序打包
+Forge / NeoForge 官方安装器：各自官方许可（Forge 安装器含 LGPL-2.1 等组件，NeoForge 以项目声明为准）；安装对应加载器时从官方服务器下载并执行，其随附组件的许可文件由安装器自身携带
+OptiFine 官方安装包：闭源免费软件（OptiFine 自有许可，不允许再分发）；仅在用户选择安装 OptiFine 时由程序从 BMCLAPI 镜像下载到用户数据目录，并以本项目自研的无头入口（tools/SpruceOptiFineInstaller.java 编译为 optifine-headless.jar）调用其官方安装器为原版客户端打补丁；不随安装包分发
+LiteLoader 官方核心与依赖：闭源（未声明开源许可，版权归原作者 Mumfrey 所有）；仅在用户选择安装 LiteLoader 时由程序从官方 / BMCLAPI 镜像下载官方核心 jar 与 Maven 依赖到用户游戏目录；不随本程序打包或再分发
+Cleanroom 官方安装器：CleanroomMC License Version 1.0（visible-source / source-available；非 OSI 开源许可，禁止未经书面许可公开再分发）；仅在用户选择安装 Cleanroom 时由程序从官方 GitHub Releases 下载官方安装器到用户数据目录，并以无头子命令（client -d <游戏目录> --version <版本> --no-gui -y）运行它完成安装；不随本程序打包或分发任何 Cleanroom 文件，不反编译、不修改其代码
+Java 运行时：各自官方许可；使用系统已安装 Java，或由程序从 Mojang / Adoptium 官方渠道下载对应 JRE
 
 ============================================================
 
@@ -122,6 +127,49 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+7-Zip License（GNU LGPL + unRAR restriction，适用于 7z-wasm）
+
+  7-Zip
+  ~~~~~
+  License for use and distribution
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  7-Zip Copyright (C) 1999-2015 Igor Pavlov.
+  Licenses for files are:
+    1) 7zz.*.js, 7zz.wasm: GNU LGPL + unRAR restriction
+    2) All other files:  GNU LGPL
+  The GNU LGPL + unRAR restriction means that you must follow both
+  GNU LGPL rules and unRAR restriction rules.
+  Note:
+    You can use 7-Zip on any computer, including a computer in a commercial
+    organization. You don't need to register or pay for 7-Zip.
+  GNU LGPL information
+  --------------------
+    This library is free software; you can redistribute it and/or
+    modify it under the terms of the GNU Lesser General Public
+    License as published by the Free Software Foundation; either
+    version 2.1 of the License, or (at your option) any later version.
+    This library is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+    Lesser General Public License for more details.
+    You can receive a copy of the GNU Lesser General Public License from
+    http://www.gnu.org/
+  unRAR restriction
+  -----------------
+    The decompression engine for RAR archives was developed using source
+    code of unRAR program.
+    All copyrights to original unRAR code are owned by Alexander Roshal.
+    The license for original unRAR code has the following restriction:
+      The unRAR sources cannot be used to re-create the RAR compression algorithm,
+      which is proprietary. Distribution of modified unRAR sources in separate form
+      or as a part of other software is permitted, provided that it is clearly
+      stated in the documentation and source comments that the code may
+      not be used to develop a RAR (WinRAR) compatible archiver.
+  --
+  Igor Pavlov
+
+（unRAR 许可证全文见随包附带的 resources/app/node_modules/7z-wasm/unRarLicense.txt；GNU LGPL-2.1 全文见 https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html 。）
+
 Inno Setup License（原文）
 
 Inno Setup License
@@ -154,16 +202,16 @@ http://www.jrsoftware.org/
 
 ============================================================
 
-六、许可合规自查结论（BETA1.7）
+六、许可合规自查结论（1.1.4）
 
 检查项 / 结论
-1. 启动器自身源代码：GNU GPL-3.0-only；每个发布包同时附带完整源码包（spruce-launcher-BETA1.7/）与 LICENSE，符合 GPL 系列许可要求。
-2. 随包分发的第三方二进制 / 代码：Electron（MIT）、adm-zip（MIT）、Go 标准库构建的轻量启动入口（BSD-3-Clause）、Inno Setup 生成的安装程序存根（其许可允许再分发）；未打包任何 GPL / AGPL / LGPL 第三方代码。
-3. 构建工具：Inno Setup 5.6.1（免费许可）、rcedit（MIT）等仅在构建期使用，不随成品分发。
-4. 运行时下载的第三方组件：authlib-injector（AGPL-3.0）、Fabric / Quilt / Forge / NeoForge / OptiFine / LiteLoader / Cleanroom 的安装器、核心文件与依赖，均仅在用户主动安装或使用时下载到本机，不随安装包分发。
-5. 闭源 / 受限加载器处理：OptiFine、LiteLoader 为闭源作品，Cleanroom 采用 CleanroomMC License Version 1.0（visible-source，非开源）；本项目仅下载并使用其官方或授权的镜像文件与官方安装器，不打包、不再分发其文件，不修改其代码；界面与声明中均已注明来源与归属。
-6. 新增加载器（LiteLoader / Cleanroom）接入方式：LiteLoader 版本列表取自 BMCLAPI 接口（回退官方 versions.json），核心与依赖从官方 / BMCLAPI 镜像下载，再由本程序按公开格式写入版本 JSON 与启动参数；Cleanroom 版本列表取自官方 GitHub Releases API（回退官方下载页），本项目仅下载官方安装器并以无头子命令（client -d <游戏目录> --version <版本> --no-gui -y）调用其完成安装，不在本程序中内嵌、打包或分发其任何文件，不反编译、不修改其代码。
-7. 品牌与素材：界面视觉、应用图标与安装向导配图均为作者原创或按设计稿重绘；Minecraft 及各加载器名称仅用于兼容性说明，与官方无隶属或合作关系。
-8. 结论：BETA1.7 未发现违反开源许可证或版权许可的功能实现；若未来需要将闭源加载器文件（OptiFine / LiteLoader 等）直接打包进发布物，须另行取得权利人许可。
+启动器自身源代码：GNU GPL-3.0-only；每个发布包同时附带完整源码包（spruce-launcher-1.1.4/）与 LICENSE，符合 GPL 系列许可要求
+随包分发的第三方二进制 / 代码：Electron（MIT）、adm-zip（MIT）、7z-wasm（LGPL-2.1-or-later + unRAR restriction，许可原文随包附带，对应源码可从官方项目获取，未修改其代码）、Go 标准库构建的轻量启动入口（BSD-3-Clause）、Inno Setup 生成的安装程序存根（其许可允许再分发）
+构建工具：Inno Setup 5.6.1（免费许可）、rcedit（MIT）等仅在构建期使用，不随成品分发
+运行时下载的第三方组件：authlib-injector（AGPL-3.0）、Fabric / Quilt / Forge / NeoForge / OptiFine / LiteLoader / Cleanroom 的安装器、核心文件与依赖，均仅在用户主动安装或使用时下载到本机，不随安装包分发
+闭源 / 受限加载器处理：OptiFine、LiteLoader 为闭源作品，Cleanroom 采用 CleanroomMC License Version 1.0（visible-source，非开源）；本项目仅下载并使用其官方或授权的镜像文件与官方安装器，不打包、不再分发其文件，不修改其代码；界面与声明中均已注明来源与归属
+新增加载器（LiteLoader / Cleanroom）接入方式：LiteLoader：版本列表取自 BMCLAPI 接口（回退官方 versions.json），核心与依赖从官方 / BMCLAPI 镜像下载，再由本程序按公开格式写入版本 JSON 与启动参数；Cleanroom：版本列表取自官方 GitHub Releases API（回退官方下载页），本项目仅下载官方安装器并以无头子命令（client -d <游戏目录> --version <版本> --no-gui -y）调用其完成安装，不在本程序中内嵌、打包或分发其任何文件，不反编译、不修改其代码
+品牌与素材：界面视觉、应用图标与安装向导配图均为作者原创或按设计稿重绘；Minecraft 及各加载器名称仅用于兼容性说明，与官方无隶属或合作关系
+结论：1.1.4 未发现违反开源许可证或版权许可的功能实现；若未来需要将闭源加载器文件（OptiFine / LiteLoader 等）直接打包进发布物，须另行取得权利人许可
 
 如对以上声明或本程序使用的第三方组件有异议，请通过官网 https://fuhua0209.top 或原作者 GitHub 联系。

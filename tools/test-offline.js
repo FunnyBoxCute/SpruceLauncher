@@ -84,6 +84,7 @@ const P = require(path.join(ROOT, 'src/main/lib/paths'));
 const upgradeInternal = U._internal;
 const Platform = require(path.join(ROOT, 'src/main/lib/platform'));
 const Archive = require(path.join(ROOT, 'src/main/lib/archive'));
+const EA = require(path.join(ROOT, 'src/main/lib/erroranalyze'));
 
 // ---------------- 迷你测试框架 ----------------
 const results = [];
@@ -993,6 +994,230 @@ group('拖入整合包与模组解析（含 PCL / CurseForge / HMCL / MMC / MCBB
   });
 });
 
+// ---------------- 整合包 .rar / .7z 解压（7z-wasm） ----------------
+group('整合包 .rar / .7z 解压（7z-wasm）', () => {
+  const A7 = require(path.join(ROOT, 'src/main/lib/archive7z'));
+  const Drop = require(path.join(ROOT, 'src/main/lib/dropimport'));
+  let SevenZip = null;
+  try { SevenZip = require('7z-wasm'); } catch { SevenZip = null; }
+
+  // RAR4（store 不压缩）最小夹具生成器：RAR 为专有格式、没有自由压缩器，测试里按 RAR 4.x 格式手写合法归档
+  function makeRar4(files) {
+    const table = (() => {
+      const t = new Uint32Array(256);
+      for (let n = 0; n < 256; n += 1) {
+        let c = n;
+        for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        t[n] = c >>> 0;
+      }
+      return t;
+    })();
+    const crc32 = (buf) => {
+      let c = 0xFFFFFFFF;
+      for (let i = 0; i < buf.length; i += 1) c = table[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    };
+    const block = (type, flags, body) => {
+      const h = Buffer.alloc(7 + body.length);
+      h.writeUInt8(type, 2);
+      h.writeUInt16LE(flags, 3);
+      h.writeUInt16LE(7 + body.length, 5);
+      body.copy(h, 7);
+      h.writeUInt16LE(crc32(h.subarray(2)) & 0xffff, 0);
+      return h;
+    };
+    const parts = [Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00])];
+    parts.push(block(0x73, 0, Buffer.alloc(6))); // MAIN_HEAD
+    const dosTime = (((2025 - 1980) << 25) | (1 << 21) | (2 << 16) | (3 << 11) | (4 << 5) | 3) >>> 0; // 2025-01-02 03:04:06
+    for (const f of files) {
+      const name = Buffer.from(f.name, 'utf8');
+      const data = Buffer.isBuffer(f.data) ? f.data : Buffer.from(String(f.data), 'utf8');
+      const body = Buffer.alloc(25 + name.length);
+      body.writeUInt32LE(data.length, 0); // PACK_SIZE
+      body.writeUInt32LE(data.length, 4); // UNP_SIZE
+      body.writeUInt8(2, 8); // HOST_OS = Win32
+      body.writeUInt32LE(crc32(data), 9); // FILE_CRC
+      body.writeUInt32LE(dosTime, 13); // FTIME
+      body.writeUInt8(20, 17); // UNP_VER 2.0
+      body.writeUInt8(0x30, 18); // METHOD = store
+      body.writeUInt16LE(name.length, 19);
+      body.writeUInt32LE(0x20, 21); // ATTR
+      name.copy(body, 25);
+      parts.push(block(0x74, 0x8000, body), data);
+    }
+    parts.push(block(0x7b, 0x4000, Buffer.alloc(0))); // END_ARC
+    return Buffer.concat(parts);
+  }
+
+  // 用 7z-wasm 把 workDir/stageDir 下的指定条目打成 workDir/<archiveName>（仅用于准备测试素材）
+  async function build7z(workDir, stageDir, names, archiveArchive) {
+    const sz = await SevenZip({ print: () => {}, printErr: () => {}, stdin: () => null });
+    sz.FS.mkdir('/w');
+    sz.FS.mount(sz.NODEFS, { root: workDir }, '/w');
+    sz.FS.chdir(`/w/${stageDir}`);
+    sz.callMain(['a', '-t7z', `../${archiveArchive}`, ...names]);
+  }
+
+  function writeFakeInstalled(gameDir, id) {
+    const vd = path.join(gameDir, 'versions', id);
+    fs.mkdirSync(vd, { recursive: true });
+    fs.writeFileSync(path.join(vd, `${id}.json`), JSON.stringify({ id, type: 'release', mainClass: 'net.minecraft.client.main.Main', downloads: { client: { sha1: '0'.repeat(40) } }, libraries: [] }));
+    fs.writeFileSync(path.join(vd, `${id}.jar`), Buffer.alloc(32));
+  }
+
+  function tempPackDirs() {
+    try { return new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('spruce-pack-'))); } catch { return new Set(); }
+  }
+
+  test('扩展名判定、7-Zip 参数与错误文案映射', () => {
+    assert.equal(A7.isExtractArchive('a.RAR'), true);
+    assert.equal(A7.isExtractArchive('x.y.7z'), true);
+    assert.equal(A7.isExtractArchive('a.zip'), false);
+    assert.equal(A7.isExtractArchive(''), false);
+    const args = A7.buildExtractArgs('/in/包.7z');
+    assert.deepEqual(args.slice(0, 5), ['x', '-y', '-p', '-sccUTF-8', '-bsp1']);
+    assert.equal(args[args.length - 1], '/in/包.7z');
+    assert.equal(args.some((a) => a.startsWith('-mcp=')), false);
+    assert.ok(A7.buildExtractArgs('/in/a.rar', { rarCharset: '936' }).includes('-mcp=936'));
+    assert.ok(/加密/.test(A7.describeExtractError('ERROR: Data Error in encrypted file. Wrong password?')));
+    assert.ok(/损坏/.test(A7.describeExtractError('Can not open the file as archive')));
+    assert.ok(/不支持的压缩算法/.test(A7.describeExtractError('ERROR: Unsupported Method')));
+    assert.ok(/解压失败/.test(A7.describeExtractError('')));
+    assert.equal(Drop.classifyDroppedPath('整合包.rar'), 'pack');
+    assert.equal(Drop.classifyDroppedPath('整合包.7z'), 'pack');
+  });
+
+  test('entriesFromDir：默认跳过顶层 libraries/assets，keepTop 保留全部', () => {
+    const dir = path.join(tmpRoot, 'dir-keep');
+    fs.mkdirSync(path.join(dir, 'assets', 'minecraft'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'mods'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'assets', 'minecraft', 'x.txt'), 'x');
+    fs.writeFileSync(path.join(dir, 'mods', 'a.jar'), 'j');
+    const listDefault = Drop.entriesFromDir(dir);
+    assert.equal(listDefault.some((e) => e.name.startsWith('assets/')), false);
+    assert.equal(listDefault.some((e) => e.name === 'mods/a.jar'), true);
+    const listKeep = Drop.entriesFromDir(dir, { keepTop: true });
+    assert.equal(listKeep.some((e) => e.name === 'assets/minecraft/x.txt'), true);
+  });
+
+  test('不存在的压缩包 / 不支持的扩展名在启动解压线程前直接报错', async () => {
+    await assert.rejects(() => A7.extractArchive(path.join(tmpRoot, 'nope.7z')), /找不到要解压的压缩包文件/);
+    const fakeZip = path.join(tmpRoot, 'not-archive.zip');
+    fs.writeFileSync(fakeZip, 'x');
+    await assert.rejects(() => A7.extractArchive(fakeZip), /仅支持解压 \.rar \/ \.7z/);
+  });
+
+  // 真实解压用例全部放在同一个异步用例里顺序执行（多个异步用例会并发运行，会互相干扰临时目录快照）
+  test('7z-wasm 真实解压 + importPack 端到端：.7z / RAR4 夹具 / 损坏与加密 / 临时目录清理', async () => {
+    if (!SevenZip) {
+      console.log('      （跳过真实解压：当前环境未安装 7z-wasm，如干净源码目录）');
+      return;
+    }
+    const before = tempPackDirs();
+    const work = path.join(tmpRoot, 'archives');
+    const stage = path.join(work, 'stage');
+    fs.mkdirSync(path.join(stage, 'overrides', '配置'), { recursive: true });
+    fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({ name: '七z整合包', minecraft: { version: '1.20.1', modLoaders: [] }, files: [], overrides: 'overrides' }));
+    fs.writeFileSync(path.join(stage, 'overrides', '配置', '中文文件.txt'), '内容-7z');
+    await build7z(work, 'stage', ['manifest.json', 'overrides'], 'pack.7z');
+
+    // ① .7z 解压：中文文件名保留、内容一致、清理临时目录
+    const progress = [];
+    const dir7z = await A7.extractArchive(path.join(work, 'pack.7z'), { onProgress: (p) => progress.push(p.percent) });
+    assert.equal(fs.readFileSync(path.join(dir7z, 'overrides', '配置', '中文文件.txt'), 'utf8'), '内容-7z');
+    assert.equal(fs.readFileSync(path.join(dir7z, 'manifest.json'), 'utf8').includes('七z整合包'), true);
+    assert.ok(progress.length >= 1 && progress.every((p) => p >= 0 && p <= 100));
+    A7.cleanupExtractDir(dir7z);
+    assert.equal(fs.existsSync(dir7z), false, '7z 临时目录应被清理');
+
+    // ② RAR4 夹具解压：文件内容 + 识别为 CurseForge 整合包规格
+    const rarLib = path.join(work, 'rar');
+    fs.mkdirSync(rarLib, { recursive: true });
+    const rarPath = path.join(rarLib, '整合包.rar');
+    fs.writeFileSync(rarPath, makeRar4([
+      { name: 'manifest.json', data: JSON.stringify({ name: '镜像包', minecraft: { version: '1.20.1', modLoaders: [{ id: 'fabric-0.15.7' }] }, files: [], overrides: 'overrides' }) },
+      { name: 'overrides/config/rar-ok.txt', data: 'ok-from-rar' },
+    ]));
+    const dirRar = await A7.extractArchive(rarPath);
+    assert.equal(fs.readFileSync(path.join(dirRar, 'overrides', 'config', 'rar-ok.txt'), 'utf8'), 'ok-from-rar');
+    const found = Drop.findPackFormat(['manifest.json', 'overrides/config/rar-ok.txt'], (rel) => (rel === 'manifest.json' ? fs.readFileSync(path.join(dirRar, rel), 'utf8') : ''));
+    assert.equal(found.format, 'curseforge');
+    A7.cleanupExtractDir(dirRar);
+    assert.equal(fs.existsSync(dirRar), false, 'rar 临时目录应被清理');
+
+    // ③ 损坏的 .7z / .rar 给出友好中文错误
+    const bad7z = path.join(work, 'bad.7z');
+    fs.writeFileSync(bad7z, '7z\u00bc\u00af\u0027\u001c this is not really an archive');
+    await assert.rejects(() => A7.extractArchive(bad7z), /压缩包无法解压/);
+    const badRar = path.join(work, 'bad.rar');
+    fs.writeFileSync(badRar, 'Rar!\u001a\u0007\u0000broken');
+    await assert.rejects(() => A7.extractArchive(badRar), /压缩包无法解压/);
+
+    // ④ 加密 7z（带内容密码）：7z-wasm 创建夹具，用空密码解压应提示已加密而不是卡住等待输入
+    fs.writeFileSync(path.join(work, 'secret.txt'), 'top secret');
+    const sz = await SevenZip({ print: () => {}, printErr: () => {}, stdin: () => null });
+    sz.FS.mkdir('/w2');
+    sz.FS.mount(sz.NODEFS, { root: work }, '/w2');
+    sz.FS.chdir('/w2');
+    sz.callMain(['a', '-t7z', '-psecret', 'enc.7z', 'secret.txt']);
+    await assert.rejects(() => A7.extractArchive(path.join(work, 'enc.7z')), /已加密/);
+
+    // ⑤ importPack 端到端：准备假已安装版本与版本清单缓存（离线不访问网络）
+    const gameDir = path.join(tmpRoot, 'pack-e2e-game');
+    writeFakeInstalled(gameDir, '1.20.1');
+    const cacheDir = path.join(tmpRoot, '.spruce', 'cache');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'version_manifest_v2.json'), JSON.stringify({ latest: { release: '1.20.1' }, versions: [{ id: '1.20.1', type: 'release' }] }));
+    const prevCfg = Store.getConfig();
+    Store.setConfig({ gameDir, versionIsolation: true });
+    try {
+      const packStage = path.join(work, 'pack7z');
+      fs.mkdirSync(path.join(packStage, 'overrides', 'config'), { recursive: true });
+      fs.writeFileSync(path.join(packStage, 'manifest.json'), JSON.stringify({ name: '压缩包整合包7z', minecraft: { version: '1.20.1', modLoaders: [] }, files: [], overrides: 'overrides' }));
+      fs.writeFileSync(path.join(packStage, 'overrides', 'config', '七z配置.txt'), 'from-7z');
+      await build7z(work, 'pack7z', ['manifest.json', 'overrides'], '测试包.7z');
+      const packProgress = [];
+      const res7z = await Drop.importPack(path.join(work, '测试包.7z'), { onProgress: (p) => packProgress.push({ percent: p.percent, message: p.message }) });
+      assert.equal(res7z.kind, 'pack');
+      assert.equal(res7z.format, 'curseforge');
+      assert.equal(res7z.name, '压缩包整合包7z');
+      assert.equal(res7z.gameVersion, '1.20.1');
+      assert.equal(res7z.overrides, 1);
+      assert.ok(res7z.versionId, '应创建独立实例');
+      const inst7z = P.versionGameDir(Store.getConfig(), res7z.versionId);
+      assert.equal(fs.readFileSync(path.join(inst7z, 'config', '七z配置.txt'), 'utf8'), 'from-7z');
+      assert.ok(packProgress.length >= 2, '应上报解压/导入进度');
+      assert.equal(packProgress[packProgress.length - 1].percent, 100);
+      for (let i = 1; i < packProgress.length; i += 1) assert.ok(packProgress[i].percent >= packProgress[i - 1].percent, `进度不应回退：${JSON.stringify(packProgress)}`);
+      assert.ok(packProgress.some((p) => /正在解压 测试包\.7z/.test(String(p.message || ''))), '解压阶段消息应包含文件名');
+
+      // ⑥ importPack .rar（手写 RAR4 夹具）
+      const rarPack = path.join(work, '整合包二.rar');
+      fs.writeFileSync(rarPack, makeRar4([
+        { name: 'manifest.json', data: JSON.stringify({ name: '压缩包整合包rar', minecraft: { version: '1.20.1', modLoaders: [] }, files: [], overrides: 'overrides' }) },
+        { name: 'overrides/config/rar-config.txt', data: 'from-rar' },
+      ]));
+      const resRar = await Drop.importPack(rarPack);
+      assert.equal(resRar.format, 'curseforge');
+      assert.equal(resRar.name, '压缩包整合包rar');
+      assert.equal(resRar.overrides, 1);
+      assert.notEqual(resRar.versionId, res7z.versionId);
+      const instRar = P.versionGameDir(Store.getConfig(), resRar.versionId);
+      assert.equal(fs.readFileSync(path.join(instRar, 'config', 'rar-config.txt'), 'utf8'), 'from-rar');
+
+      // ⑦ 不是整合包的 .rar：解压成功但识别失败，给出明确错误
+      const notPack = path.join(work, '随便什么.rar');
+      fs.writeFileSync(notPack, makeRar4([{ name: 'readme.txt', data: 'hello' }]));
+      await assert.rejects(() => Drop.importPack(notPack), /无法识别的整合包结构/);
+    } finally {
+      Store.setConfig({ gameDir: prevCfg.gameDir, versionIsolation: prevCfg.versionIsolation });
+    }
+
+    // ⑧ 所有成功/失败的解压都不应在系统临时目录留下 spruce-pack-* 残留
+    for (const n of tempPackDirs()) assert.equal(before.has(n), true, `临时目录未清理：${n}`);
+  });
+});
+
 // ---------------- 启动器自动更新（GitHub Releases） ----------------
 group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
   const SU = require(path.join(ROOT, 'src', 'main', 'lib', 'selfupdate'));
@@ -1886,6 +2111,299 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     // 分块填充结果与 20 区块 generate 在 (0,0) 方块一致
     assert.equal(big.biomes[(0 - big.origin) * big.size + (0 - big.origin)], SM.generate({ seed: '云杉', version: 'java:1.12.2', chunks: 20 }).biomes[160 * 320 + 160]);
     big.dispose();
+  });
+});
+
+// ---------------- 下载 / 安装报错日志分析（erroranalyze） ----------------
+
+group('下载 / 安装报错日志分析（erroranalyze）', () => {
+  const fetchErr = (code, msg) => {
+    const c = new Error(msg || `connect ${code}`);
+    c.code = code;
+    const e = new TypeError('fetch failed');
+    e.cause = c;
+    return e;
+  };
+  const noRawInMessage = (msg) => {
+    // 面向用户的文案里不应出现原始错误码 / 堆栈 / fetch failed
+    assert.ok(!/ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|UND_ERR|fetch failed|java\.net\.|^\s+at\s/m.test(msg), `文案不应包含原始错误码或堆栈：\n${msg}`);
+    assert.ok(!/^\s+at\s/m.test(msg), '文案不应包含 Java 堆栈');
+  };
+
+  test('网络错误码翻译：超时 / DNS / 拒绝 / 重置 / 不可达 / 证书', () => {
+    const mk = (code, msg, url = 'https://bmclapi2.bangbang93.com/neoforge/list/1.21.1') => EA.explainHttpFailure({
+      kind: 'request', url, err: fetchErr(code, msg), timeout: 30000, errorContext: { action: '获取版本列表' },
+    });
+    const t = mk('ETIMEDOUT', 'connect ETIMEDOUT 104.21.1.1:443');
+    assert.equal(t.category, 'timeout');
+    assert.match(t.title, /NeoForge 获取版本列表失败：网络连接超时/);
+    assert.match(t.reason, /超过 30 秒没有响应/);
+    assert.ok(t.suggestions.length >= 2);
+    noRawInMessage(t.message);
+
+    const d = mk('ENOTFOUND', 'getaddrinfo ENOTFOUND bmclapi2.bangbang93.com');
+    assert.equal(d.category, 'dns');
+    assert.match(d.message, /域名解析失败/);
+    assert.match(d.reason, /bmclapi2\.bangbang93\.com/);
+    assert.match(d.message, /建议：/);
+    noRawInMessage(d.message);
+
+    assert.equal(mk('ECONNREFUSED').category, 'refused');
+    assert.equal(mk('ECONNRESET', 'read ECONNRESET').category, 'reset');
+    assert.equal(mk('EHOSTUNREACH').category, 'unreachable');
+    const cert = mk('DEPTH_ZERO_SELF_SIGNED_CERT', 'self-signed certificate');
+    assert.equal(cert.category, 'tls');
+    assert.match(cert.message, /证书校验失败/);
+    noRawInMessage(cert.message);
+
+    // AbortError（请求超时触发 abort）也算超时；Undici 的连接超时码同样识别
+    const abort = new TypeError('fetch failed');
+    abort.cause = Object.assign(new Error('This operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    assert.equal(EA.explainHttpFailure({ url: 'https://meta.fabricmc.net/v2/versions/loader/1.20.1', err: abort }).category, 'timeout');
+    // Undici 的 AggregateError（多个 IP 均连接失败）
+    const agg = new TypeError('fetch failed');
+    agg.cause = new AggregateError([Object.assign(new Error('connect ECONNREFUSED ::1:443'), { code: 'ECONNREFUSED' })], '');
+    assert.equal(EA.explainHttpFailure({ url: 'https://meta.fabricmc.net/x', err: agg }).category, 'refused');
+  });
+
+  test('服务识别：NeoForge / Forge / Fabric / Quilt / Mojang / Modrinth / GitHub 与下载源建议', () => {
+    assert.equal(EA.serviceFromText('https://bmclapi2.bangbang93.com/neoforge/list/1.21.1'), 'NeoForge');
+    assert.equal(EA.serviceFromText('https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/21.1.0/neoforge-21.1.0-installer.jar'), 'NeoForge');
+    assert.equal(EA.serviceFromText('https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar'), 'Forge');
+    assert.equal(EA.serviceFromText('https://meta.fabricmc.net/v2/versions/loader/1.20.1'), 'Fabric');
+    assert.equal(EA.serviceFromText('https://meta.quiltmc.org/v3/versions/loader/1.20.1'), 'Quilt');
+    assert.equal(EA.serviceFromText('https://bmclapi2.bangbang93.com/optifine/1.20.1'), 'OptiFine');
+    assert.equal(EA.serviceFromText('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'), 'Minecraft 官方服务器');
+    assert.equal(EA.serviceFromText('https://api.modrinth.com/v2/project/sodium'), 'Modrinth');
+    assert.equal(EA.serviceFromText('https://api.github.com/repos/CleanroomMC/Cleanroom/releases'), 'Cleanroom');
+
+    // 官方源失败时建议改用 BMCLAPI / 智能多源；BMCLAPI 失败时建议换源
+    const official = EA.explainHttpFailure({ kind: 'request', url: 'https://meta.fabricmc.net/v2/versions/loader/1.20.1', err: fetchErr('ETIMEDOUT'), timeout: 30000 });
+    assert.match(official.title, /^Fabric /);
+    assert.ok(official.suggestions.some((s) => /BMCLAPI 镜像或智能多源/.test(s)), official.suggestions.join(' | '));
+    const mirror = EA.explainHttpFailure({ kind: 'request', url: 'https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar', err: fetchErr('ECONNRESET'), ctx: { action: '下载安装器', label: 'forge' } });
+    assert.match(mirror.title, /^Forge 下载安装器失败：连接被中断/);
+    assert.ok(mirror.suggestions.some((s) => /切换下载源/.test(s)), mirror.suggestions.join(' | '));
+  });
+
+  test('HTTP 状态码：404 / 403 / 429 / 503 与候选源回退说明', () => {
+    const statusErr = (status, extra = '') => Object.assign(new Error(`HTTP ${status} ${extra}`), { status });
+    const u404 = 'https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/21.1.0/neoforge-21.1.0-installer.jar';
+    const a = EA.explainHttpFailure({ kind: 'download', url: u404, err: statusErr(404, 'Not Found'), ctx: { action: '下载安装器' } });
+    assert.equal(a.category, 'http-404');
+    assert.equal(a.status, 404);
+    assert.match(a.title, /NeoForge 下载安装器失败：文件不存在（HTTP 404）/);
+    assert.match(a.reason, /还没同步到镜像|没有找到/);
+    assert.ok(a.suggestions.some((s) => /NeoForge 版本/.test(s)), a.suggestions.join(' | '));
+
+    const b = EA.explainHttpFailure({ kind: 'request', url: 'https://meta.fabricmc.net/v2/versions/loader/1.20.1', err: statusErr(403, 'Forbidden') });
+    assert.equal(b.category, 'http-403');
+    assert.match(b.message, /访问被拒绝/);
+    assert.equal(EA.explainHttpFailure({ url: 'https://api.modrinth.com/v2/x', err: statusErr(429) }).category, 'http-429');
+    const c = EA.explainHttpFailure({ kind: 'download', url: 'https://piston-data.mojang.com/x.jar', err: statusErr(503, 'Service Unavailable') });
+    assert.equal(c.category, 'http-5xx');
+    assert.match(c.title, /Minecraft 官方服务器 下载失败：服务器暂时出错（HTTP 503）/);
+    assert.match(c.reason, /不是你的网络问题/);
+    noRawInMessage(c.message);
+
+    // 候选源（原始地址 + 镜像）都失败时说明已自动尝试
+    const multi = EA.explainHttpFailure({
+      kind: 'download',
+      url: 'https://libraries.minecraft.net/com/example/a.jar',
+      candidates: ['https://libraries.minecraft.net/com/example/a.jar', 'https://bmclapi2.bangbang93.com/maven/com/example/a.jar'],
+      err: fetchErr('ETIMEDOUT'),
+      timeout: 60000,
+    });
+    assert.match(multi.suggestions.join(' '), /已自动尝试 2 个下载源/);
+  });
+
+  test('返回内容不是有效 JSON：给出可读原因而不是 JSON 解析异常', () => {
+    const a = EA.explainBadResponse({ url: 'https://bmclapi2.bangbang93.com/neoforge/list/1.21.1', preview: '<html><body>502 Bad Gateway</body></html>', status: 200 });
+    assert.equal(a.category, 'bad-response');
+    assert.match(a.title, /^NeoForge .*失败：返回的数据无法解析/);
+    assert.match(a.reason, /不是有效的 JSON/);
+    assert.match(a.reason, /502 Bad Gateway/);
+    assert.ok(a.suggestions.length >= 2);
+  });
+
+  test('NeoForge 安装器日志：UnknownHostException → 域名解析失败（不甩整段堆栈）', () => {
+    const log = [
+      '[main/INFO] Loading NeoForge installer',
+      'Downloading libraries...',
+      'java.net.UnknownHostException: maven.neoforged.net',
+      '    at java.base/java.net.InetAddress.checkLookupTable(InetAddress.java:1)',
+      '    at java.base/java.net.InetAddress.getAllByName0(InetAddress.java:2)',
+      '    at java.base/java.net.Socket.connect(Socket.java:3)',
+      'Caused by: java.net.UnknownHostException: maven.neoforged.net',
+      '    at installer.ClientInstall.download(ClientInstall.java:4)',
+      'Failed to download libraries',
+    ].join('\n');
+    const a = EA.analyzeInstallerLog(log, { label: 'neoforge', exitCode: 1, gameVersion: '1.21.1' });
+    assert.equal(a.category, 'dns');
+    assert.equal(a.host, 'maven.neoforged.net');
+    assert.equal(a.service, 'NeoForge');
+    assert.match(a.title, /^NeoForge 安装器运行失败：下载依赖时域名解析失败/);
+    assert.match(a.reason, /无法解析/);
+    assert.match(a.reason, /maven\.neoforged\.net/);
+    assert.match(a.reason, /安装器在下载依赖库时网络出错/);
+    assert.ok(a.suggestions.length >= 2);
+    noRawInMessage(a.message);
+    assert.ok(!/ClientInstall\.java|InetAddress\.java/.test(a.message), '用户文案不应包含堆栈行');
+    assert.ok(a.evidence.length >= 1 && /UnknownHostException/.test(a.evidence[0]));
+    assert.ok(a.technical.includes('ClientInstall.java'), '完整日志仍保留在 technical 中便于落盘');
+  });
+
+  test('安装器日志：连接超时 / 连接被拒绝 / HTTP 503 / 校验失败 → 归类到具体网络问题', () => {
+    const timeoutLog = 'Downloading\njava.net.SocketTimeoutException: Connect timed out\n\tat java.base/sun.nio.ch.Net.connect(Net.java:1)\n';
+    const t = EA.analyzeInstallerLog(timeoutLog, { label: 'neoforge', exitCode: 1 });
+    assert.equal(t.category, 'timeout');
+    assert.match(t.title, /下载依赖时网络连接超时/);
+    assert.match(t.reason, /超时/);
+    noRawInMessage(t.message);
+
+    const refusedLog = 'java.net.ConnectException: Connection refused: connect\n\tat java.base/sun.nio.ch.Net.connect(Net.java:1)\n';
+    assert.equal(EA.analyzeInstallerLog(refusedLog, { label: 'forge', exitCode: 1 }).category, 'refused');
+
+    const httpLog = 'Failed to download\njava.io.IOException: Server returned HTTP response code: 503 for URL: https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.0/neoforge-21.1.0-universal.jar\n    at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1)\n';
+    const h = EA.analyzeInstallerLog(httpLog, { label: 'neoforge', exitCode: 1 });
+    assert.equal(h.category, 'http-5xx');
+    assert.equal(h.status, 503);
+    assert.equal(h.host, 'maven.neoforged.net');
+    assert.match(h.title, /下载依赖时服务器暂时出错（HTTP 503）/);
+    assert.match(h.reason, /暂时不可用/);
+    noRawInMessage(h.message);
+
+    const hashLog = 'Downloading neoforge-21.1.0-universal.jar\nHash mismatch for file neoforge-21.1.0-universal.jar\nInstallation failed\n';
+    const hm = EA.analyzeInstallerLog(hashLog, { label: 'neoforge', exitCode: 1 });
+    assert.equal(hm.category, 'checksum');
+    assert.match(hm.title, /下载依赖时文件校验失败/);
+  });
+
+  test('安装器日志：Java 版本过低 / 内存不足 / 安装器损坏 / 文件被占用', () => {
+    const java = EA.analyzeInstallerLog('Exception in thread "main" java.lang.UnsupportedClassVersionError: com/example/Main has been compiled by a more recent version of the Java Runtime (class file version 65.0)\n\tat java.base/java.lang.ClassLoader.defineClass1(Native Method)\n', { label: 'neoforge', exitCode: 1 });
+    assert.equal(java.category, 'java-version');
+    assert.match(java.title, /NeoForge 安装失败：Java 版本过低/);
+    assert.match(java.reason, /更高版本的 Java/);
+    assert.ok(java.suggestions.some((s) => /设置 → Java 运行时/.test(s)));
+
+    const oom = EA.analyzeInstallerLog('Exception in thread "main" java.lang.OutOfMemoryError: Java heap space\n', { label: 'forge', exitCode: 1 });
+    assert.equal(oom.category, 'java-oom');
+    assert.match(oom.title, /Forge 安装失败：安装器内存不足/);
+
+    const corrupt = EA.analyzeInstallerLog("Error: Invalid or corrupt jarfile /home/player/.spruce/installers/neoforge-21.1.0-installer.jar\n", { label: 'neoforge', exitCode: 1 });
+    assert.equal(corrupt.category, 'installer-corrupt');
+    assert.match(corrupt.title, /安装器文件损坏或不完整/);
+
+    const locked = EA.analyzeInstallerLog('java.nio.file.AccessDeniedException: /home/player/mc/libraries/a.jar\n\tat java.base/sun.nio.fs.WindowsException.translateToIOException(WindowsException.java:1)\n', { label: 'neoforge', exitCode: 1 });
+    assert.equal(locked.category, 'file-locked');
+    assert.match(locked.title, /文件被占用或没有写入权限/);
+  });
+
+  test('无特征日志 / 超时兜底：保留关键行、不输出整段日志', () => {
+    const log = [
+      'Some installer banner',
+      'Loading 12 libraries',
+      'Exception in thread "main" java.lang.IllegalStateException: Unexpected installer state',
+      '\tat installer.Main.run(Main.java:1)',
+      '\tat installer.Main.main(Main.java:2)',
+      'more noise line 1',
+      'more noise line 2',
+    ].join('\n');
+    const a = EA.analyzeInstallerLog(log, { label: 'neoforge', exitCode: 2 });
+    assert.equal(a.category, 'installer-failed');
+    assert.match(a.title, /NeoForge 安装器运行失败（退出码 2）/);
+    assert.match(a.reason, /IllegalStateException|Unexpected installer state/);
+    assert.ok(a.message.length < 300, `兜底文案不应过长：${a.message.length}`);
+    assert.ok(!/more noise line 2/.test(a.message), '不应把整段日志塞进用户文案');
+    assert.ok(!/^\s+at\s/m.test(a.message), '不应输出堆栈行');
+
+    const t = EA.analyzeInstallerLog('Downloading libraries...\nstill waiting...\n', { label: 'neoforge', timedOut: true });
+    assert.equal(t.category, 'timeout');
+    assert.match(t.title, /NeoForge 安装器运行超时/);
+    assert.match(t.reason, /下载依赖库/);
+    assert.ok(t.suggestions.length >= 2);
+  });
+
+  test('安装器日志落盘：写入 logs 目录、保留原始堆栈、旧日志自动裁剪', () => {
+    const P2 = require(path.join(ROOT, 'src/main/lib/paths'));
+    const dir = P2.logsDir();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+    const log = 'java.net.UnknownHostException: maven.neoforged.net\n\tat installer.ClientInstall.run(ClientInstall.java:9)\n';
+    const file = EA.saveInstallerLog(log, { label: 'neoforge', exitCode: 1, gameVersion: '1.21.1' });
+    assert.ok(file && fs.existsSync(file), '应写出安装器日志文件');
+    assert.match(path.basename(file), /^install-neoforge-\d{8}-\d{6}\.log$/);
+    const content = fs.readFileSync(file, 'utf8');
+    assert.match(content, /gameVersion=1\.21\.1/);
+    assert.match(content, /exitCode=1/);
+    assert.match(content, /ClientInstall\.run\(ClientInstall\.java:9\)/);
+    // 裁剪：只保留最近 12 份
+    for (let i = 0; i < 15; i += 1) EA.saveInstallerLog(`dummy ${i}`, { label: 'neoforge', exitCode: 1 });
+    const left = fs.readdirSync(dir).filter((n) => /^install-neoforge-.*\.log$/.test(n));
+    assert.ok(left.length <= 12, `旧日志应被裁剪，实际保留 ${left.length} 份`);
+  });
+
+  test('安装器启动失败（spawn）：ENOENT → 找不到 Java 的说明', () => {
+    const e = Object.assign(new Error('spawn java.exe ENOENT'), { code: 'ENOENT' });
+    const a = EA.explainSpawnError(e, { label: 'neoforge' });
+    assert.equal(a.category, 'spawn');
+    assert.match(a.title, /NeoForge 安装器无法启动：找不到 Java/);
+    assert.ok(a.suggestions.some((s) => /Java 运行时/.test(s)));
+    noRawInMessage(a.message.replace(/spawn java\.exe ENOENT/g, ''));
+  });
+
+  test('http.js 集成：抓取失败 / 404 / 非 JSON 都抛出中文分析（保留 status 与 analysis）', async () => {
+    const H = require(path.join(ROOT, 'src/main/lib/http'));
+    const origFetch = global.fetch;
+    try {
+      global.fetch = async () => {
+        const e = new TypeError('fetch failed');
+        e.cause = Object.assign(new Error('getaddrinfo ENOTFOUND bmclapi2.bangbang93.com'), { code: 'ENOTFOUND' });
+        throw e;
+      };
+      let caught = null;
+      try {
+        await H.request('https://bmclapi2.bangbang93.com/neoforge/list/1.21.1', { retries: 0, timeout: 5000, errorContext: { action: '获取版本列表' } });
+      } catch (e) { caught = e; }
+      assert.ok(caught, '应当抛出错误');
+      assert.equal(caught.analysis.category, 'dns');
+      assert.match(caught.message, /^NeoForge 获取版本列表失败：域名解析失败/);
+      assert.match(caught.message, /建议：/);
+      assert.ok(!/ENOTFOUND|fetch failed|bmclapi2\.bangbang93\.com\/neoforge\/list/.test(caught.message), `不应暴露原始错误码与 URL：${caught.message}`);
+
+      global.fetch = async () => new Response('not found', { status: 404, statusText: 'Not Found' });
+      caught = null;
+      const jar = path.join(tmpRoot, 'neoforge-test-installer.jar');
+      try {
+        await H.download('https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/21.1.0/neoforge-21.1.0-installer.jar', jar, { retries: 0, errorContext: { action: '下载安装器', label: 'neoforge' } });
+      } catch (e) { caught = e; }
+      assert.ok(caught, '404 应当抛出错误');
+      assert.equal(caught.status, 404);
+      assert.equal(caught.analysis.category, 'http-404');
+      assert.match(caught.message, /^NeoForge 下载安装器失败：文件不存在（HTTP 404）/);
+      assert.ok(!fs.existsSync(jar), '失败时不应留下目标文件');
+
+      global.fetch = async () => new Response('<html><body>Bad Gateway</body></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      caught = null;
+      try {
+        await H.json('https://bmclapi2.bangbang93.com/neoforge/list/1.21.1');
+      } catch (e) { caught = e; }
+      assert.ok(caught, '非 JSON 应当抛出错误');
+      assert.equal(caught.analysis.category, 'bad-response');
+      assert.match(caught.message, /^NeoForge 请求失败：返回的数据无法解析/);
+
+      // 池化下载失败：汇总为「N 个文件未能下载完成」+ 首个错误的可读原因
+      global.fetch = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' }) }); };
+      caught = null;
+      try {
+        await H.pool([1, 2, 3], 2, async (i) => H.download(`https://bmclapi2.bangbang93.com/neoforge/list/${i}`, path.join(tmpRoot, `pool-${i}.jar`), { retries: 0, timeout: 5000 }));
+      } catch (e) { caught = e; }
+      assert.ok(caught, '池化下载失败应当抛出错误');
+      assert.match(caught.message, /^3 个文件未能下载完成：NeoForge 下载失败：网络连接超时。/);
+      assert.match(caught.message, /建议：/);
+      assert.equal(caught.errors.length, 3);
+    } finally {
+      global.fetch = origFetch;
+    }
   });
 });
 
