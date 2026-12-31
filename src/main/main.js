@@ -1469,7 +1469,15 @@ app.whenReady().then(() => {
     setTimeout(() => {
       try {
         if (win && !win.isDestroyed() && S.getConfig().autoUpdate !== false) {
-          lib('SU').check({ manual: false }).catch(() => {});
+          const runOnce = (retry) => lib('SU').check({ manual: false }).then((st) => {
+            // 静默检查因网络问题失败时，30 秒后自动再试一次（成功或有结果就不再重试）
+            if (retry && st && st.error) {
+              setTimeout(() => {
+                try { if (win && !win.isDestroyed() && S.getConfig().autoUpdate !== false) runOnce(false); } catch { /* ignore */ }
+              }, 30000);
+            }
+          }).catch(() => {});
+          runOnce(true);
         }
       } catch { /* ignore */ }
     }, 9000);

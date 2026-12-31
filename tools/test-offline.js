@@ -1571,13 +1571,27 @@ group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
   test('Windows 更新助手批处理：纯 ASCII，内置等待退出 / 静默安装 / 版本校验 / 重新拉起 / 结果文件', () => {
     const cmd = SU.buildWinApplyCmd();
     assert.ok(/^[\x00-\x7f]+$/.test(cmd), '批处理必须是纯 ASCII（避免中文 Windows 代码页乱码）');
-    assert.ok(cmd.includes('tasklist') && cmd.includes('SpruceLauncher.exe'));
+    assert.ok(!/tasklist/i.test(cmd), '不再用 tasklist 轮询进程（隐藏控制台下 tasklist 会挂起）');
+    assert.ok(cmd.includes('/FORCECLOSEAPPLICATIONS'), '依靠安装包的 /FORCECLOSEAPPLICATIONS 关闭仍在运行的旧启动器');
+    assert.ok(cmd.includes('call :sleep') && cmd.includes('ping -n'), '用 ping 做固定等待，不依赖外部进程检测');
     assert.ok(cmd.includes('/VERYSILENT') && cmd.includes('/SUPPRESSMSGBOXES') && cmd.includes('/DIR="%DIR%"'));
     assert.ok(cmd.includes('started.flag') && cmd.includes('selfupdate-result.txt') && cmd.includes('cancel.flag'));
     assert.ok(cmd.includes('resources\\app\\package.json'), '应校验安装后的 package.json 版本');
     assert.ok(cmd.includes('explorer.exe'), '应通过 explorer 以普通权限重新拉起启动器');
     assert.ok(cmd.includes('start "" /wait "%INST%"'), '由安装包自己弹 UAC（start 使用 ShellExecute）');
     assert.ok(!/wscript|powershell|\.vbs/i.test(cmd), '不再依赖 VBS / PowerShell 提权');
+  });
+  test('Windows 更新助手以 detached 方式启动（不会随启动器 app.exit 被终结）', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src', 'main', 'lib', 'selfupdate.js'), 'utf8');
+    const body = src.slice(src.indexOf('function launchWinHelper'), src.indexOf('function waitForPath'));
+    assert.ok(body.includes('detached: true'), 'launchWinHelper 必须 detached 启动 cmd 助手');
+  });
+  test('检查更新的网络错误会翻译成可读中文提示', () => {
+    assert.ok(SU.describeCheckError(new Error('fetch failed')).includes('无法连接 GitHub'));
+    assert.ok(SU.describeCheckError(new Error('This operation was aborted')).includes('无法连接 GitHub'));
+    assert.ok(SU.describeCheckError(Object.assign(new Error('x'), { status: 403 })).includes('403'));
+    assert.ok(SU.describeCheckError(Object.assign(new Error('x'), { status: 404 })).includes('仓库不存在'));
+    assert.equal(SU.describeCheckError(new Error('GitHub API HTTP 500')), 'GitHub API HTTP 500');
   });
   test('Windows 更新助手命令行：/d /s /c 外层引号 + 每个参数独立引号（兼容空格 / 中文路径）', () => {
     const line = SU.buildWinHelperCommand('C:\\Users\\a b\\spruce-su-x\\apply.cmd', ['C:\\x y\\Setup.exe', 'C:\\Program Files\\Spruce Launcher']);
