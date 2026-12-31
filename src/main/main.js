@@ -903,6 +903,41 @@ function registerIpc() {
     });
   });
 
+  // 导出整合包（Modrinth .mrpack / 云杉通用 .zip）
+  handle('pack:export-info', async (_e, versionId) => lib('packexport').info(versionId));
+  handle('pack:export', async (_e, payload = {}) => {
+    const info = lib('packexport').info(payload.versionId);
+    const format = payload.format === 'zip' ? 'zip' : 'mrpack';
+    const ext = format === 'zip' ? 'zip' : 'mrpack';
+    const baseName = lib('packexport').sanitizeFileName(payload.name || info.name || payload.versionId, '整合包');
+    const ver = lib('packexport').normalizePackVersion(payload.version);
+    const r = await dialog.showSaveDialog(win, {
+      title: '导出整合包',
+      defaultPath: path.join(app.getPath('downloads'), `${baseName}-${ver}.${ext}`),
+      filters: format === 'zip'
+        ? [{ name: '整合包压缩包 (*.zip)', extensions: ['zip'] }]
+        : [{ name: 'Modrinth 整合包 (*.mrpack)', extensions: ['mrpack'] }],
+    });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    return lib('packexport').exportPack(payload.versionId, { ...payload, format, outputPath: r.filePath }, {
+      onProgress: (p) => send('pack:export-progress', { versionId: payload.versionId, ...p }),
+    });
+  });
+
+  // 一键开服：服务端概览 / 启动 / 停止 / 控制台指令
+  handle('server:overview', async (_e, payload = {}) => lib('server').overview(payload || {}));
+  handle('server:start', async (_e, payload = {}) => lib('server').startServer(payload || {}, {
+    onProgress: (p) => send('server:progress', p),
+    onEvent: (ev) => send('server:event', ev),
+  }));
+  handle('server:stop', async (_e, payload = {}) => lib('server').stopServer(payload || {}));
+  handle('server:command', async (_e, payload = {}) => lib('server').sendCommand(payload || {}));
+  handle('server:open-folder', async (_e, payload = {}) => {
+    const dir = path.resolve(String((payload && payload.dir) || ''));
+    P.ensureDir(dir);
+    return shell.openPath(dir);
+  });
+
   // 侧边栏拖入：整合包自动下载安装、模组 jar 自动安装到兼容版本（无兼容版本时自动下载）
   handle('versions:import-dropped', async (_e, payload) => {
     let raw = Array.isArray(payload) ? payload : (payload && payload.paths != null ? payload.paths : payload);
@@ -1452,6 +1487,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   quitting = true;
   // 关闭启动器时不再强制结束正在启动/运行的游戏，避免误以为启动失败
+  try { lib('server').stopAllSync(); } catch { /* 关闭启动器时一并结束由启动器托管的服务端，避免留下后台 Java 进程 */ }
 });
 
 process.on('uncaughtException', (err) => {

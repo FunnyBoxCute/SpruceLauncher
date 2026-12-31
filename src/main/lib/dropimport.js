@@ -8,6 +8,7 @@
  *   2. MultiMC / Prism：mmc-pack.json（+ instance.cfg），覆写目录 minecraft/ 或 .minecraft/
  *   3. Modrinth：modrinth.index.json（含 PCL CE 默认导出的 .mrpack / .zip）
  *   4. CurseForge：manifest.json（minecraft.version + modLoaders + files + overrides）
+ *   4.5 云杉导出包：spruce-pack.json（云杉启动器导出的通用 zip 整合包）
  *   5. HMCL：modpack.json（覆写目录 minecraft/）
  *   6. PCL 带启动器的压缩包：外层 zip 内嵌 modpack.zip / modpack.mrpack，自动解出内层包继续安装
  *   7. 普通 .minecraft / 实例压缩包（含 PCL 版本文件夹打包）：按 versions/<ver>/<ver>.json 识别版本与加载器
@@ -30,7 +31,7 @@ const Cancel = require('./cancel');
 
 const PACK_EXTS = new Set(['.zip', '.mrpack', '.rar', '.7z']);
 const ARCHIVE_EXTS = PACK_EXTS;
-const PACK_MARKERS = new Set(['mcbbs.packmeta', 'mmc-pack.json', 'modrinth.index.json', 'manifest.json', 'modpack.json', 'modpack.zip', 'modpack.mrpack']);
+const PACK_MARKERS = new Set(['mcbbs.packmeta', 'mmc-pack.json', 'modrinth.index.json', 'manifest.json', 'modpack.json', 'modpack.zip', 'modpack.mrpack', 'spruce-pack.json']);
 
 function loadZip() {
   // 延迟加载，便于纯逻辑测试在不支持 ZIP 的环境引用本模块
@@ -382,6 +383,7 @@ function findPackFormat(names, readText) {
     if (set.has(`${base}mcbbs.packmeta`)) return { format: 'mcbbs', base, manifest: 'mcbbs.packmeta' };
     if (set.has(`${base}mmc-pack.json`)) return { format: 'mmc', base, manifest: 'mmc-pack.json' };
     if (set.has(`${base}modrinth.index.json`)) return { format: 'modrinth', base, manifest: 'modrinth.index.json' };
+    if (set.has(`${base}spruce-pack.json`)) return { format: 'spruce-pack', base, manifest: 'spruce-pack.json' };
     if (set.has(`${base}manifest.json`)) {
       const j = safeReadJson(`${base}manifest.json`);
       if (j && j.addons) return { format: 'mcbbs', base, manifest: 'manifest.json' };
@@ -816,6 +818,17 @@ function parsePackSpec(found, list, fallbackName, context) {
     return { mode: 'prefix', prefix: `${base}${s.replace(/\/+$/, '')}/` };
   };
 
+  if (format === 'spruce-pack') {
+    const meta = readJsonAt(`${base}${found.manifest || 'spruce-pack.json'}`);
+    const loader = normalizeLoaderType(meta.loader || '');
+    return {
+      format, name: String(meta.name || '').trim() || fallbackName,
+      gameVersion: String(meta.gameVersion || '').trim(),
+      loader,
+      loaderVersion: String(meta.loaderVersion || '').trim(),
+      overrideSpecs: [{ prefix: base, mode: 'game-dirs' }],
+    };
+  }
   if (format === 'modrinth') {
     const meta = parseMrpackMeta(readJsonAt(`${base}modrinth.index.json`));
     return {

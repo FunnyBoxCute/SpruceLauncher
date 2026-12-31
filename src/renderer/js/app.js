@@ -911,6 +911,432 @@
     return /^(?:1\.(?:5\.2|6\.2|6\.4|7\.2|7\.10|8|8\.9|9|9\.4|10|10\.2|11|11\.2|12|12\.1|12\.2))$/.test(String(gv || ''));
   }
 
+  // ---------------- 导出整合包 ----------------
+
+  App.openExportPackDialog = async function openExportPackDialog(id) {
+    let info;
+    try { info = await api.pack.info(id); } catch (err) { showError(err, '读取版本信息失败'); return; }
+    let offProgress = null;
+    let busy = false;
+    const modal = window.Components.modal({
+      title: '导出整合包',
+      sub: `${id} · Minecraft ${info.gameVersion} · ${window.U.loaderName(info.loader)}${info.loaderVersion ? ' ' + info.loaderVersion : ''}`,
+      width: 'wide',
+      onClose: () => { if (offProgress) { try { offProgress(); } catch { /* ignore */ } offProgress = null; } },
+      body: `
+        <div class="form-row-2">
+          <div class="form-field"><label class="form-label">整合包名称</label><input class="input" id="expName" maxlength="60" value="${attr(info.name || id)}" placeholder="整合包名称"></div>
+          <div class="form-field"><label class="form-label">整合包版本号</label><input class="input" id="expVer" maxlength="24" value="1.0.0" placeholder="1.0.0"></div>
+        </div>
+        <div class="form-field">
+          <label class="form-label">导出格式</label>
+          <label class="up-check"><input type="radio" name="expFmt" value="mrpack" checked> Modrinth 整合包（.mrpack，推荐：Modrinth App / PCL2 / HMCL / Prism 与本启动器均可导入）</label>
+          <label class="up-check"><input type="radio" name="expFmt" value="zip"> 通用压缩包（.zip，含 spruce-pack.json，本启动器导入时可自动还原加载器与游戏版本）</label>
+        </div>
+        <div class="form-field">
+          <label class="form-label">包含的内容</label>
+          <label class="up-check"><input type="checkbox" id="expRes" checked> 资源包与光影包（当前 ${info.resourcePacksCount || 0} 个资源包 / ${info.shaderPacksCount || 0} 个光影）</label>
+          <label class="up-check"><input type="checkbox" id="expSaves"> 存档（当前 ${info.savesCount || 0} 个，体积可能较大）</label>
+          <div class="srv-note">始终包含：mods（当前 ${info.modsCount || 0} 项）、config、defaultconfigs、scripts、kubejs 与 options.txt 等配置；不包含 logs、crash-reports、natives 等运行时文件。</div>
+        </div>
+        <div class="srv-progress" id="expProgress" hidden>
+          <div class="progress-track"><div class="progress-fill" id="expProgressFill" style="width:0%"></div></div>
+          <div class="srv-progress-text" id="expProgressText"></div>
+        </div>
+        <div class="modal-actions vs-actions">
+          <span style="flex:1"></span>
+          <button type="button" class="btn btn-ghost" data-exp="cancel">取消</button>
+          <button type="button" class="btn btn-primary" data-exp="go">导出整合包</button>
+        </div>`,
+    });
+    const card = modal.card;
+    const $id = (s) => card.querySelector(s);
+
+    function setProgress(percent, text) {
+      const box = $id('#expProgress');
+      if (box) box.hidden = false;
+      const fill = $id('#expProgressFill');
+      if (fill) fill.style.width = `${Math.max(0, Math.min(100, Number(percent) || 0))}%`;
+      const tx = $id('#expProgressText');
+      if (tx) tx.textContent = text || '';
+    }
+
+    card.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-exp]');
+      if (!btn) return;
+      const act = btn.dataset.exp;
+      if (act === 'cancel') { modal.close(); return; }
+      if (act !== 'go' || busy) return;
+      const name = String(($id('#expName') || {}).value || '').trim() || id;
+      const version = String(($id('#expVer') || {}).value || '').trim() || '1.0.0';
+      if (!/^[0-9A-Za-z._+-]+$/.test(version)) {
+        window.Components.toast({ type: 'info', title: '版本号格式不合适', text: '建议使用 1.0.0 这样的数字版本号（可包含字母、点、横线）。' });
+        return;
+      }
+      const fmtEl = card.querySelector('input[name="expFmt"]:checked');
+      const format = fmtEl && fmtEl.value === 'zip' ? 'zip' : 'mrpack';
+      const includeSaves = Boolean(($id('#expSaves') || {}).checked);
+      const includeResourcepacks = Boolean(($id('#expRes') || {}).checked);
+      busy = true;
+      btn.disabled = true;
+      btn.textContent = '正在导出…';
+      setProgress(2, '准备导出…');
+      if (offProgress) { try { offProgress(); } catch { /* ignore */ } }
+      offProgress = api.pack.onProgress((p) => {
+        if (!p || p.versionId !== id) return;
+        setProgress(p.percent || 0, p.message || '正在导出…');
+      });
+      try {
+        const res = await api.pack.export({ versionId: id, name, version, format, includeSaves, includeResourcepacks });
+        if (!res || res.canceled) {
+          busy = false;
+          btn.disabled = false;
+          btn.textContent = '导出整合包';
+          const box = $id('#expProgress');
+          if (box) box.hidden = true;
+          return;
+        }
+        window.Components.toast({
+          type: 'success',
+          title: '整合包已导出',
+          text: `${res.path}（${res.files} 个文件，${window.U.formatBytes(res.bytes || 0)}）`,
+          duration: 6000,
+        });
+        modal.close();
+      } catch (err) {
+        busy = false;
+        btn.disabled = false;
+        btn.textContent = '导出整合包';
+        setProgress(100, '导出失败');
+        showError(err, '导出整合包失败');
+      }
+    });
+  };
+
+  // ---------------- 一键开服（服务端） ----------------
+
+  App.openServerDialog = async function openServerDialog(id) {
+    let ov;
+    try { ov = await api.server.overview({ versionId: id }); } catch (err) { showError(err, '读取服务端信息失败'); return; }
+    const normDir = (s) => String(s || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const stateLabel = (s) => ({ running: '运行中', starting: '启动中…', preparing: '准备中…', stopped: '未运行' })[s] || '未运行';
+    const meta = ov.meta || {};
+    const loaders = Array.isArray(ov.loaders) && ov.loaders.length ? ov.loaders : ['vanilla'];
+    const preferredLoader = loaders.includes(ov.version.loader) ? ov.version.loader : 'vanilla';
+    const loaderOptions = loaders.map((l) => `<option value="${attr(l)}" ${l === preferredLoader ? 'selected' : ''}>${esc(window.U.loaderName(l))}${l !== 'vanilla' && ov.version.loaderVersion ? ' ' + esc(ov.version.loaderVersion) : ''}</option>`).join('');
+    let currentDir = ov.dir;
+    let overlayState = ov.preparing ? 'preparing' : (ov.state || 'stopped');
+    let busy = false;
+    let stoppingByUser = false;
+    let logs = (Array.isArray(ov.logs) ? ov.logs : []).map((l) => (typeof l === 'string' ? { text: l } : { text: String((l && l.text) || '') }));
+    let offProgress = null;
+    let offEvent = null;
+
+    const modal = window.Components.modal({
+      title: '一键开服（服务端）',
+      sub: `${id} · Minecraft ${ov.version.gameVersion}`,
+      width: 'wide',
+      onClose: () => {
+        if (offProgress) { try { offProgress(); } catch { /* ignore */ } }
+        if (offEvent) { try { offEvent(); } catch { /* ignore */ } }
+      },
+      body: `
+        <div class="vs-info-grid">
+          <div><span>游戏版本</span><b>${esc(ov.version.gameVersion)}</b></div>
+          <div><span>客户端加载器</span><b>${esc(window.U.loaderName(ov.version.loader))}${ov.version.loaderVersion ? ' ' + esc(ov.version.loaderVersion) : ''}</b></div>
+          <div><span>服务端状态</span><b id="srvStateText">${stateLabel(overlayState)}</b></div>
+          <div><span>连接地址</span><b id="srvAddr">localhost:${Number(meta.port) || ov.port}</b></div>
+        </div>
+        <div class="form-field"><label class="form-label">服务端目录（默认放在游戏目录的 servers 文件夹）</label>
+          <div class="vs-java-row"><input class="input" id="srvDir" value="${attr(currentDir)}" spellcheck="false"><button type="button" class="btn btn-ghost btn-sm" data-srv="pick-dir">选择</button></div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-field"><label class="form-label">服务端类型</label><select class="input" id="srvLoader">${loaderOptions}</select></div>
+          <div class="form-field"><label class="form-label">端口</label><input class="input" id="srvPort" type="number" min="1" max="65535" value="${Number(meta.port) || ov.port}"></div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-field"><label class="form-label">服务端内存（MB）</label><input class="input" id="srvMem" type="number" min="512" max="65536" step="256" value="${Number(meta.memoryMb) || Number(State.settings.memoryMb) || 2048}"></div>
+          <div class="form-field"><label class="form-label">MOTD（服务器列表里显示的名字）</label><input class="input" id="srvMotd" maxlength="120" value="${attr(meta.motd || ('云杉启动器 · ' + id))}"></div>
+        </div>
+        <label class="up-check"><input type="checkbox" id="srvOnline" ${meta.onlineMode === false ? '' : 'checked'}> 正版验证（online-mode；离线客户端联机请取消勾选）</label>
+        <label class="up-check"><input type="checkbox" id="srvEula"> 我已阅读并同意 <a href="#" data-srv="eula-link" class="srv-link">Minecraft EULA</a>（首次开服必须同意）</label>
+        <label class="up-check"><input type="checkbox" id="srvReinstall"> 重新安装服务端文件（保留世界、模组与配置）</label>
+        <div class="srv-progress" id="srvProgress" hidden>
+          <div class="progress-track"><div class="progress-fill" id="srvProgressFill" style="width:0%"></div></div>
+          <div class="srv-progress-text" id="srvProgressText"></div>
+        </div>
+        <div class="srv-console-head"><span><span data-icon="terminal" data-icon-size="13"></span> 服务端控制台</span><span class="srv-console-info" id="srvConsoleInfo"></span></div>
+        <pre class="srv-console" id="srvConsole"></pre>
+        <div class="srv-cmd-row"><input class="input" id="srvCmd" placeholder="输入服务端指令，例如 list / op 玩家名 / stop" autocomplete="off"><button type="button" class="btn btn-ghost btn-sm" data-srv="send-cmd">发送</button></div>
+        <div class="modal-actions vs-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-srv="open-folder">打开服务端目录</button>
+          <span class="srv-note" style="margin:0">开服后把 <b id="srvAddrHint">localhost:${Number(meta.port) || ov.port}</b> 发给朋友即可加入（局域网 / 端口转发需自行配置）</span>
+          <span style="flex:1"></span>
+          <button type="button" class="btn btn-ghost" data-srv="close">关闭</button>
+          <button type="button" class="btn btn-primary" id="srvStartBtn" data-srv="toggle">一键开服</button>
+        </div>`,
+    });
+    const card = modal.card;
+    const $id = (s) => card.querySelector(s);
+
+    function renderConsole() {
+      const pre = $id('#srvConsole');
+      if (!pre) return;
+      const tail = logs.slice(-400);
+      pre.textContent = tail.map((l) => l.text).join('\n');
+      pre.scrollTop = pre.scrollHeight;
+    }
+    function appendLog(text) {
+      const t = String(text == null ? '' : text).replace(/\r/g, '');
+      for (const line of t.split('\n')) {
+        if (!line.trim()) continue;
+        logs.push({ text: line });
+      }
+      if (logs.length > 600) logs = logs.slice(-500);
+      renderConsole();
+    }
+    function setProgress(percent, text) {
+      const box = $id('#srvProgress');
+      if (box) box.hidden = false;
+      const fill = $id('#srvProgressFill');
+      if (fill) fill.style.width = `${Math.max(0, Math.min(100, Number(percent) || 0))}%`;
+      const tx = $id('#srvProgressText');
+      if (tx) tx.textContent = text || '';
+    }
+    function hideProgress() {
+      const box = $id('#srvProgress');
+      if (box) box.hidden = true;
+    }
+    function syncButtons() {
+      const btn = $id('#srvStartBtn');
+      const stEl = $id('#srvStateText');
+      const port = String(($id('#srvPort') || {}).value || '').trim() || String(ov.port);
+      const addr = $id('#srvAddr');
+      const hint = $id('#srvAddrHint');
+      if (stEl) stEl.textContent = stateLabel(overlayState);
+      if (addr) addr.textContent = `localhost:${port}`;
+      if (hint) hint.textContent = `localhost:${port}`;
+      if (!btn) return;
+      if (busy) {
+        btn.disabled = true;
+        btn.textContent = stoppingByUser ? '正在停止…' : '处理中…';
+        btn.className = 'btn btn-ghost';
+        return;
+      }
+      btn.disabled = overlayState === 'preparing';
+      if (overlayState === 'running' || overlayState === 'starting') {
+        btn.textContent = '停止服务端';
+        btn.className = 'btn btn-danger';
+      } else if (overlayState === 'preparing') {
+        btn.textContent = '正在准备服务端…';
+        btn.className = 'btn btn-ghost';
+      } else {
+        btn.textContent = '一键开服';
+        btn.className = 'btn btn-primary';
+      }
+    }
+
+    function applyOverview(res) {
+      if (!res) return;
+      currentDir = res.dir || currentDir;
+      const dirInput = $id('#srvDir');
+      if (dirInput) dirInput.value = currentDir;
+      const m = res.meta || {};
+      if (m.port) { const el = $id('#srvPort'); if (el) el.value = Number(m.port) || res.port; }
+      else if (res.port) { const el = $id('#srvPort'); if (el) el.value = res.port; }
+      if (m.memoryMb) { const el = $id('#srvMem'); if (el) el.value = Number(m.memoryMb); }
+      if (m.motd) { const el = $id('#srvMotd'); if (el) el.value = m.motd; }
+      const online = $id('#srvOnline');
+      if (online) online.checked = m.onlineMode !== false;
+      const sel = $id('#srvLoader');
+      if (sel && m.loader && [...sel.options].some((o) => o.value === m.loader)) sel.value = m.loader;
+      overlayState = res.preparing ? 'preparing' : (res.state || 'stopped');
+      logs = (Array.isArray(res.logs) ? res.logs : []).map((l) => (typeof l === 'string' ? { text: l } : { text: String((l && l.text) || '') }));
+      renderConsole();
+      syncButtons();
+    }
+
+    if (overlayState === 'running' || overlayState === 'starting') {
+      setProgress(100, overlayState === 'running' ? '服务端正在运行中…' : '服务端正在启动，等待加载完成…');
+    }
+
+    offProgress = api.server.onProgress((p) => {
+      if (!p || !sameDir(p.dir, currentDir)) return;
+      if (p.stage === 'java' || p.stage === 'download' || p.stage === 'prepare' || p.stage === 'ready' || p.stage === 'launch' || !p.stage) {
+        if (overlayState === 'starting' || overlayState === 'running') return;
+        setProgress(p.percent || 0, p.message || '正在准备服务端…');
+      }
+    });
+    offEvent = api.server.onEvent((ev) => {
+      if (!ev || !sameDir(ev.dir, currentDir)) return;
+      if (ev.type === 'log') {
+        appendLog(ev.text != null ? ev.text : ev.line);
+      } else if (ev.type === 'state') {
+        const prev = overlayState;
+        overlayState = ev.state || 'stopped';
+        if (overlayState === 'running') hideProgress();
+        if (overlayState === 'stopped' && prev !== 'stopped') hideProgress();
+        syncButtons();
+      } else if (ev.type === 'exit') {
+        overlayState = 'stopped';
+        hideProgress();
+        if (ev.stopped) appendLog('[服务端已停止]');
+        else appendLog(`[服务端已退出] 退出码 ${ev.code}`);
+        syncButtons();
+        if (!ev.stopped && ev.code !== 0 && !stoppingByUser) {
+          window.Components.toast({ type: 'error', title: '服务端异常退出', text: `退出码 ${ev.code}，请查看控制台日志（常见原因：端口被占用、内存不足或 EULA 未同意）。` });
+        }
+      }
+    });
+
+    async function startFlow() {
+      const dirInput = $id('#srvDir');
+      const dir = String((dirInput && dirInput.value) || '').trim();
+      if (!dir) { window.Components.toast({ type: 'info', title: '请填写服务端目录', text: '可以点击「选择」挑一个文件夹。' }); return; }
+      const eula = $id('#srvEula');
+      if (!eula || !eula.checked) {
+        window.Components.toast({ type: 'info', title: '需要先同意 EULA', text: '请勾选「我已阅读并同意 Minecraft EULA」后再开服。' });
+        return;
+      }
+      const port = Number(String(($id('#srvPort') || {}).value || '').trim());
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        window.Components.toast({ type: 'info', title: '端口无效', text: '请输入 1 到 65535 之间的整数端口。' });
+        return;
+      }
+      const memoryMb = Number(String(($id('#srvMem') || {}).value || '').trim());
+      if (!Number.isFinite(memoryMb) || memoryMb < 512 || memoryMb > 65536) {
+        window.Components.toast({ type: 'info', title: '内存数值无效', text: '请输入 512 到 65536 之间的整数 MB。' });
+        return;
+      }
+      const loaderSel = $id('#srvLoader');
+      const loader = loaderSel ? loaderSel.value : 'vanilla';
+      const motd = String(($id('#srvMotd') || {}).value || '').trim();
+      const onlineMode = Boolean(($id('#srvOnline') || {}).checked);
+      const forceReinstall = Boolean(($id('#srvReinstall') || {}).checked);
+      currentDir = dir;
+      busy = true;
+      stoppingByUser = false;
+      overlayState = 'preparing';
+      syncButtons();
+      setProgress(1, '正在准备服务端…');
+      appendLog(`[云杉启动器] 正在准备服务端（${window.U.loaderName(loader)}）…`);
+      try {
+        const res = await api.server.start({
+          versionId: id, dir, loader,
+          loaderVersion: loader === ov.version.loader ? ov.version.loaderVersion : '',
+          port, memoryMb, onlineMode, motd,
+          acceptEula: true,
+          forceReinstall,
+        });
+        busy = false;
+        if (res && res.ok) {
+          currentDir = res.dir || currentDir;
+          if (dirInput) dirInput.value = currentDir;
+          overlayState = res.state || 'starting';
+          const rEl = $id('#srvReinstall'); if (rEl) rEl.checked = false;
+          setProgress(100, '服务端进程已启动，等待加载完成…');
+          syncButtons();
+        } else {
+          overlayState = 'stopped';
+          hideProgress();
+          syncButtons();
+        }
+      } catch (err) {
+        busy = false;
+        overlayState = 'stopped';
+        hideProgress();
+        syncButtons();
+        appendLog(`[启动失败] ${window.U.errText(err)}`);
+        showError(err, '一键开服失败');
+      }
+    }
+
+    async function stopFlow() {
+      busy = true;
+      stoppingByUser = true;
+      syncButtons();
+      setProgress(100, '正在通知服务端保存并停止（最多等待约 12 秒）…');
+      try {
+        const res = await api.server.stop({ dir: currentDir });
+        if (res && res.running === false) {
+          overlayState = 'stopped';
+          hideProgress();
+        }
+        if (res && res.forced) {
+          window.Components.toast({ type: 'info', title: '已强制结束服务端', text: '若控制台仍显示运行中，请稍候片刻或查看日志。' });
+        }
+      } catch (err) {
+        showError(err, '停止服务端失败');
+      } finally {
+        busy = false;
+        stoppingByUser = false;
+        syncButtons();
+      }
+    }
+
+    async function sendCmdFlow() {
+      const input = $id('#srvCmd');
+      const command = String((input && input.value) || '').trim();
+      if (!command) return;
+      if (overlayState !== 'running' && overlayState !== 'starting') {
+        window.Components.toast({ type: 'info', title: '服务端未在运行', text: '请先点击「一键开服」。' });
+        return;
+      }
+      try {
+        await api.server.command({ dir: currentDir, command });
+        appendLog(`> ${command}`);
+        if (input) input.value = '';
+      } catch (err) { showError(err, '发送指令失败'); }
+    }
+
+    card.addEventListener('click', async (e) => {
+      const link = e.target.closest('[data-srv="eula-link"]');
+      if (link) {
+        e.preventDefault();
+        api.shell.external('https://aka.ms/MinecraftEULA');
+        return;
+      }
+      const btn = e.target.closest('[data-srv]');
+      if (!btn) return;
+      const act = btn.dataset.srv;
+      if (act === 'close') { modal.close(); return; }
+      if (act === 'toggle') {
+        if (busy) return;
+        if (overlayState === 'running' || overlayState === 'starting') await stopFlow();
+        else await startFlow();
+        return;
+      }
+      if (act === 'open-folder') {
+        const dir = String(($id('#srvDir') || {}).value || currentDir).trim() || currentDir;
+        try { await api.server.openFolder({ dir }); } catch (err) { showError(err, '打开服务端目录失败'); }
+        return;
+      }
+      if (act === 'send-cmd') { await sendCmdFlow(); return; }
+      if (act === 'pick-dir') {
+        try {
+          const dir = await api.dialog.directory(currentDir);
+          if (!dir) return;
+          const res = await api.server.overview({ versionId: id, dir });
+          applyOverview(res);
+        } catch (err) { showError(err, '切换服务端目录失败'); }
+      }
+    });
+    card.addEventListener('keydown', (e) => {
+      if (e.target && e.target.id === 'srvCmd' && e.key === 'Enter') {
+        e.preventDefault();
+        sendCmdFlow();
+      }
+    });
+    const portEl = $id('#srvPort');
+    if (portEl) portEl.addEventListener('input', () => syncButtons());
+    const dirEl = $id('#srvDir');
+    if (dirEl) dirEl.addEventListener('change', () => { currentDir = String(dirEl.value || '').trim() || currentDir; });
+
+    renderConsole();
+    syncButtons();
+    window.mountIcons(card);
+  };
+
   App.openVersionSettings = async function openVersionSettings(id, opts = {}) {
     const external = Boolean(opts.external);
     const root = opts.root || '';
@@ -961,7 +1387,7 @@
         <div class="modal-actions vs-actions">
           ${external
             ? `<button type="button" class="btn btn-primary btn-sm" data-vs="set-main">设为游戏目录</button>`
-            : `<button type="button" class="btn btn-ghost btn-sm" data-vs="open-folder">打开版本目录</button><button type="button" class="btn btn-ghost btn-sm" data-vs="verify">校验文件</button><button type="button" class="btn btn-ghost btn-sm" data-vs="reinstall">重装</button><button type="button" class="btn btn-ghost btn-sm" data-vs="upgrade">升级</button>`}
+            : `<button type="button" class="btn btn-ghost btn-sm" data-vs="open-folder">打开版本目录</button><button type="button" class="btn btn-ghost btn-sm" data-vs="verify">校验文件</button><button type="button" class="btn btn-ghost btn-sm" data-vs="reinstall">重装</button><button type="button" class="btn btn-ghost btn-sm" data-vs="upgrade">升级</button><button type="button" class="btn btn-ghost btn-sm" data-vs="export-pack">导出整合包</button><button type="button" class="btn btn-primary btn-sm" data-vs="open-server">一键开服</button>`}
           <span style="flex:1"></span>
           <button type="button" class="btn btn-ghost" data-vs="cancel">取消</button>
           <button type="button" class="btn btn-primary" data-vs="save">保存设置</button>
@@ -1021,6 +1447,8 @@
         <div class="modal-actions vs-actions">
           <button type="button" class="btn btn-ghost btn-sm" data-vs="reinstall">重装当前版本</button>
           <button type="button" class="btn btn-ghost btn-sm" data-vs="upgrade">升级到其他版本</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-vs="export-pack">导出整合包</button>
+          <button type="button" class="btn btn-primary btn-sm" data-vs="open-server">一键开服</button>
           <span style="flex:1"></span>
           <button type="button" class="btn btn-ghost" data-vs="cancel">关闭</button>
         </div>`;
@@ -1098,6 +1526,8 @@
       const act = btn.dataset.vs;
       if (act === 'cancel') { modal.close(); return; }
       if (act === 'upgrade') { modal.close(); await App.openUpgradeDialog(id); return; }
+      if (act === 'export-pack') { modal.close(); await App.openExportPackDialog(id); return; }
+      if (act === 'open-server') { modal.close(); await App.openServerDialog(id); return; }
       if (act === 'reinstall') { modal.close(); await App.runUpgradeFlow({ mode: 'reinstall', versionId: id }); return; }
       if (act === 'open-folder') { api.versions.openFolder(id); return; }
       if (act === 'set-main') { modal.close(); await App.setCurrentFolder(root); return; }
@@ -5064,6 +5494,14 @@
           external: el.dataset.external === '1',
           root: el.dataset.root || '',
         });
+        break;
+      }
+      case 'quick-export': {
+        await App.openExportPackDialog(el.dataset.id);
+        break;
+      }
+      case 'quick-server': {
+        await App.openServerDialog(el.dataset.id);
         break;
       }
       case 'upgrade-version': {

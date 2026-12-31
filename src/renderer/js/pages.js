@@ -280,6 +280,7 @@
         </div>
         <div class="vh-actions vhx-acts">
           <button type="button" class="vh-act ${fav ? 'active' : ''}" data-act="favorite-version" data-id="${attr(v.id)}" title="${fav ? '取消喜欢' : '喜欢这个版本'}" aria-label="喜欢这个版本"><span data-icon="heart" data-icon-size="15"></span></button>
+          ${external ? '' : `<button type="button" class="vh-act" data-act="quick-export" data-id="${attr(v.id)}" title="导出整合包" aria-label="导出整合包"><span data-icon="pack" data-icon-size="15"></span></button><button type="button" class="vh-act" data-act="quick-server" data-id="${attr(v.id)}" title="一键开服（服务端）" aria-label="一键开服"><span data-icon="server" data-icon-size="15"></span></button>`}
           ${external ? '' : `<button type="button" class="vh-act" data-act="upgrade-version" data-id="${attr(v.id)}" title="升级 / 重装" aria-label="升级或重装"><span data-icon="upgrade" data-icon-size="16"></span></button>`}
           ${external ? '' : `<button type="button" class="vh-act danger" data-act="delete-version" data-id="${attr(v.id)}" title="删除版本" aria-label="删除版本"><span data-icon="trash" data-icon-size="15"></span></button>`}
           <button type="button" class="vh-act" data-act="version-settings" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" data-root="${attr(folder ? folder.path : '')}" title="版本设置" aria-label="版本设置"><span data-icon="settings" data-icon-size="15"></span></button>
@@ -1721,7 +1722,7 @@
         </div>
 
         <div class="settings-card">
-          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.1.5'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.1.6'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
           <div class="setting-row">
             <div class="setting-label">自动检查更新</div>
             <div class="setting-control" style="justify-content:flex-end">

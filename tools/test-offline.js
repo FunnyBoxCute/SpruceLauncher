@@ -62,9 +62,12 @@ const fakeElectron = {
 };
 
 const originalLoad = Module._load;
+const RealAdmZip = originalLoad.call(Module, 'adm-zip', module, false);
+let allowAdmZip = false;
 Module._load = function patchedLoad(request, parent, isMain) {
   if (request === 'electron') return fakeElectron;
   if (request === 'adm-zip') {
+    if (allowAdmZip) return RealAdmZip;
     return class NoZipInOfflineTest {
       constructor() {
         throw new Error('离线测试不涉及 ZIP 读写');
@@ -85,6 +88,8 @@ const upgradeInternal = U._internal;
 const Platform = require(path.join(ROOT, 'src/main/lib/platform'));
 const Archive = require(path.join(ROOT, 'src/main/lib/archive'));
 const EA = require(path.join(ROOT, 'src/main/lib/erroranalyze'));
+const PackExport = require(path.join(ROOT, 'src/main/lib/packexport'));
+const Srv = require(path.join(ROOT, 'src/main/lib/server'));
 
 // ---------------- 迷你测试框架 ----------------
 const results = [];
@@ -1296,6 +1301,207 @@ group('整合包 .rar / .7z 解压（7z-wasm）', () => {
 });
 
 // ---------------- 启动器自动更新（GitHub Releases） ----------------
+group('导出整合包（PackExport）', () => {
+  test('mrpack / zip 元数据字段与加载器依赖正确', () => {
+    const idx = PackExport.buildMrpackIndex({ name: '测试包', versionId: '1.2.0', gameVersion: '1.21.11', loader: 'fabric', loaderVersion: '0.20.1' });
+    assert.equal(idx.formatVersion, 1);
+    assert.equal(idx.game, 'minecraft');
+    assert.equal(idx.versionId, '1.2.0');
+    assert.equal(idx.name, '测试包');
+    assert.deepEqual(idx.files, []);
+    assert.deepEqual(idx.dependencies, { minecraft: '1.21.11', 'fabric-loader': '0.20.1' });
+    assert.deepEqual(PackExport.loaderDependencies('forge', '1.20.1', '1.20.1-47.4.22'), { minecraft: '1.20.1', forge: '47.4.22' });
+    assert.deepEqual(PackExport.loaderDependencies('neoforge', '1.21.1', '21.1.72'), { minecraft: '1.21.1', neoforge: '21.1.72' });
+    assert.deepEqual(PackExport.loaderDependencies('quilt', '1.21.1', '0.27.1'), { minecraft: '1.21.1', 'quilt-loader': '0.27.1' });
+    assert.deepEqual(PackExport.loaderDependencies('vanilla', '1.21.11', ''), { minecraft: '1.21.11' });
+    const meta = PackExport.buildSprucePackMeta({ name: '通用包', versionId: '1.0.0', gameVersion: '1.20.1', loader: 'forge', loaderVersion: '1.20.1-47.4.22' });
+    assert.equal(meta.format, 'spruce-pack');
+    assert.equal(meta.loader, 'forge');
+    assert.equal(meta.loaderVersion, '47.4.22');
+    assert.equal(meta.gameVersion, '1.20.1');
+  });
+
+  test('文件名清洗与版本号兜底', () => {
+    assert.equal(PackExport.sanitizeFileName('  a<b>c:d/e\\f?  '), 'a-b-c-d-e-f-');
+    assert.equal(PackExport.sanitizeFileName('...'), '整合包');
+    assert.equal(PackExport.sanitizeFileName('   '), '整合包');
+    assert.equal(PackExport.normalizePackVersion(''), '1.0.0');
+    assert.equal(PackExport.normalizePackVersion(' 2.0.1 '), '2.0.1');
+  });
+
+  test('导出 .mrpack / .zip 的文件内容、体积与格式识别', async () => {
+    const root = fs.mkdtempSync(path.join(tmpRoot, 'packexp-'));
+    const cfgRef = Store.getConfig();
+    const prevGameDir = cfgRef.gameDir;
+    const prevIso = cfgRef.versionIsolation;
+    allowAdmZip = true;
+    try {
+      cfgRef.gameDir = root;
+      cfgRef.versionIsolation = true;
+      const id = '1.20.1-Fabric 0.15.11';
+      const vdir = path.join(root, 'versions', id);
+      fs.mkdirSync(path.join(vdir, 'mods'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'config'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'defaultconfigs'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'scripts'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'kubejs'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'resourcepacks'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'shaderpacks'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'saves', 'world1'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'logs'), { recursive: true });
+      fs.mkdirSync(path.join(vdir, 'crash-reports'), { recursive: true });
+      fs.writeFileSync(path.join(vdir, id + '.json'), JSON.stringify({ id, inheritsFrom: '1.20.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' }));
+      fs.writeFileSync(path.join(vdir, id + '.jar'), 'fake-jar');
+      fs.writeFileSync(path.join(vdir, 'mods', 'a.jar'), 'mod-a');
+      fs.writeFileSync(path.join(vdir, 'mods', 'b.jar'), 'mod-b');
+      fs.writeFileSync(path.join(vdir, 'config', 'app.toml'), 'k=v');
+      fs.writeFileSync(path.join(vdir, 'defaultconfigs', 'd.toml'), 'd=1');
+      fs.writeFileSync(path.join(vdir, 'scripts', 's.zs'), 'print(1)');
+      fs.writeFileSync(path.join(vdir, 'kubejs', 'x.js'), '//k');
+      fs.writeFileSync(path.join(vdir, 'options.txt'), 'lang:zh_cn');
+      fs.writeFileSync(path.join(vdir, 'resourcepacks', 'pack.zip'), 'rp');
+      fs.writeFileSync(path.join(vdir, 'shaderpacks', 's.zip'), 'sp');
+      fs.writeFileSync(path.join(vdir, 'saves', 'world1', 'level.dat'), 'nbt');
+      fs.writeFileSync(path.join(vdir, 'logs', 'latest.log'), 'secret-log');
+      fs.writeFileSync(path.join(vdir, 'crash-reports', 'crash.txt'), 'crash');
+      const info = PackExport.info(id);
+      assert.equal(info.gameVersion, '1.20.1');
+      assert.equal(info.loader, 'fabric');
+      assert.equal(info.loaderVersion, '0.15.11');
+      assert.equal(info.modsCount, 2);
+      assert.equal(info.savesCount, 1);
+      assert.equal(info.resourcePacksCount, 1);
+
+      const out1 = path.join(root, 'out', 'my-pack-1.0.0.mrpack');
+      const r1 = await PackExport.exportPack(id, { name: '我的整合包', version: '1.0.0', outputPath: out1, includeSaves: true, includeResourcepacks: true }, {});
+      assert.ok(fs.existsSync(r1.path));
+      assert.equal(r1.format, 'mrpack');
+      assert.equal(r1.files, 10);
+      assert.ok(r1.bytes > 0);
+      const zip1 = new RealAdmZip(r1.path);
+      const names1 = zip1.getEntries().map((e) => e.entryName);
+      assert.ok(names1.includes('modrinth.index.json'));
+      assert.ok(names1.includes('overrides/mods/a.jar'));
+      assert.ok(names1.includes('overrides/config/app.toml'));
+      assert.ok(names1.includes('overrides/defaultconfigs/d.toml'));
+      assert.ok(names1.includes('overrides/scripts/s.zs'));
+      assert.ok(names1.includes('overrides/kubejs/x.js'));
+      assert.ok(names1.includes('overrides/options.txt'));
+      assert.ok(names1.includes('overrides/resourcepacks/pack.zip'));
+      assert.ok(names1.includes('overrides/shaderpacks/s.zip'));
+      assert.ok(names1.includes('overrides/saves/world1/level.dat'));
+      assert.ok(!names1.some((n) => n.includes('logs/') || n.includes('crash-reports/')));
+      const idx = JSON.parse(zip1.readAsText('modrinth.index.json'));
+      assert.equal(idx.name, '我的整合包');
+      assert.equal(idx.versionId, '1.0.0');
+      assert.deepEqual(idx.dependencies, { minecraft: '1.20.1', 'fabric-loader': '0.15.11' });
+
+      const out2 = path.join(root, 'out', 'no-saves.mrpack');
+      const r2 = await PackExport.exportPack(id, { outputPath: out2, includeResourcepacks: false }, {});
+      const names2 = new RealAdmZip(r2.path).getEntries().map((e) => e.entryName);
+      assert.ok(!names2.some((n) => n.startsWith('overrides/saves/') || n.startsWith('overrides/resourcepacks/') || n.startsWith('overrides/shaderpacks/')));
+      assert.ok(names2.includes('overrides/mods/a.jar'));
+      assert.equal(r2.name, id);
+
+      const out3 = path.join(root, 'out', 'spruce.zip');
+      const r3 = await PackExport.exportPack(id, { name: '通用包', version: '2.0.0', format: 'zip', outputPath: out3 }, {});
+      assert.equal(r3.format, 'zip');
+      const zip3 = new RealAdmZip(r3.path);
+      const names3 = zip3.getEntries().map((e) => e.entryName);
+      assert.ok(names3.includes('spruce-pack.json'));
+      assert.ok(names3.includes('mods/a.jar'));
+      assert.ok(!names3.some((n) => n.startsWith('overrides/')));
+      const pm = JSON.parse(zip3.readAsText('spruce-pack.json'));
+      assert.equal(pm.gameVersion, '1.20.1');
+      assert.equal(pm.loader, 'fabric');
+      assert.equal(pm.loaderVersion, '0.15.11');
+      const Drop = require(path.join(ROOT, 'src/main/lib/dropimport'));
+      const found = Drop.findPackFormat(names3, (rel) => (rel === 'spruce-pack.json' ? zip3.readAsText(rel) : ''));
+      assert.equal(found.format, 'spruce-pack');
+    } finally {
+      cfgRef.gameDir = prevGameDir;
+      cfgRef.versionIsolation = prevIso;
+      allowAdmZip = false;
+    }
+  });
+});
+
+group('一键开服（server 纯函数与启动文件识别）', () => {
+  test('支持的加载器与配置校验', () => {
+    assert.equal(Srv.isSupportedLoader('vanilla'), true);
+    assert.equal(Srv.isSupportedLoader('fabric'), true);
+    assert.equal(Srv.isSupportedLoader('quilt'), true);
+    assert.equal(Srv.isSupportedLoader('forge'), true);
+    assert.equal(Srv.isSupportedLoader('neoforge'), true);
+    assert.equal(Srv.isSupportedLoader('optifine'), false);
+    assert.equal(Srv.isSupportedLoader('liteloader'), false);
+    assert.equal(Srv.isSupportedLoader('cleanroom'), false);
+    const conf = Srv.validateConfig({ port: '25565', memoryMb: 2048, onlineMode: false, motd: ' 我的服务器 ', acceptEula: true });
+    assert.deepEqual(conf, { port: 25565, memoryMb: 2048, onlineMode: false, motd: '我的服务器' });
+    assert.throws(() => Srv.validateConfig({ port: 0, memoryMb: 2048, acceptEula: true }), /端口/);
+    assert.throws(() => Srv.validateConfig({ port: 25565, memoryMb: 128, acceptEula: true }), /内存/);
+    assert.throws(() => Srv.validateConfig({ port: 25565, memoryMb: 2048 }), /EULA/);
+    assert.equal(Srv.validateConfig({ port: 25565, memoryMb: 1024, acceptEula: true }).onlineMode, true);
+  });
+
+  test('server.properties 合并：更新指定键且保留其他配置', () => {
+    const base = '#Minecraft server properties\nlevel-name=myworld\nserver-port=25565\nmotd=old\nonline-mode=true\nview-distance=10\n';
+    const out = Srv.buildServerProperties(base, { port: 25566, onlineMode: false, motd: '新名字' });
+    assert.match(out, /level-name=myworld/);
+    assert.match(out, /view-distance=10/);
+    assert.match(out, /server-port=25566/);
+    assert.match(out, /motd=新名字/);
+    assert.match(out, /online-mode=false/);
+    assert.equal((out.match(/server-port=/g) || []).length, 1);
+    assert.equal((out.match(/motd=/g) || []).length, 1);
+    const fresh = Srv.buildServerProperties('', { port: 25570, onlineMode: true, motd: 'A\nB' });
+    assert.match(fresh, /server-port=25570/);
+    assert.match(fresh, /online-mode=true/);
+    assert.match(fresh, /motd=A B/);
+    assert.equal(Srv.safeDirName('1.20.1-Fabric 0.15.11'), '1.20.1-Fabric 0.15.11');
+    assert.equal(Srv.safeDirName('a/b:c'), 'a-b-c');
+  });
+
+  test('resolveLaunchSpec：原版 / Fabric / Quilt / Forge / NeoForge 启动文件识别', () => {
+    const root = fs.mkdtempSync(path.join(tmpRoot, 'srv-'));
+    const mk = (rel, content = 'x') => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); };
+    assert.equal(Srv.resolveLaunchSpec(path.join(root, 'empty'), 'vanilla'), null);
+    mk('v/server.jar');
+    assert.deepEqual(Srv.resolveLaunchSpec(path.join(root, 'v'), 'vanilla'), { type: 'jar', jar: 'server.jar' });
+    mk('f/fabric-server-launch.jar');
+    assert.deepEqual(Srv.resolveLaunchSpec(path.join(root, 'f'), 'fabric'), { type: 'jar', jar: 'fabric-server-launch.jar' });
+    mk('q/quilt-server-launch.jar');
+    assert.deepEqual(Srv.resolveLaunchSpec(path.join(root, 'q'), 'quilt'), { type: 'jar', jar: 'quilt-server-launch.jar' });
+    mk('forge/libraries/net/minecraftforge/forge/1.20.1-47.4.22/win_args.txt');
+    mk('forge/libraries/net/minecraftforge/forge/1.20.1-47.4.22/unix_args.txt');
+    const sf = Srv.resolveLaunchSpec(path.join(root, 'forge'), 'forge');
+    assert.equal(sf.type, 'args');
+    assert.match(sf.file, /libraries\/net\/minecraftforge\/forge\/1\.20\.1-47\.4\.22\/(win|unix)_args\.txt$/);
+    mk('neo/libraries/net/neoforged/neoforge/21.1.72/win_args.txt');
+    mk('neo/libraries/net/neoforged/neoforge/21.1.72/unix_args.txt');
+    const sn = Srv.resolveLaunchSpec(path.join(root, 'neo'), 'neoforge');
+    assert.equal(sn.type, 'args');
+    assert.match(sn.file, /libraries\/net\/neoforged\/neoforge\/21\.1\.72\/(win|unix)_args\.txt$/);
+    mk('old/forge-1.12.2-14.23.5.2847.jar');
+    mk('old/forge-1.12.2-14.23.5.2847-installer.jar');
+    assert.deepEqual(Srv.resolveLaunchSpec(path.join(root, 'old'), 'forge'), { type: 'jar', jar: 'forge-1.12.2-14.23.5.2847.jar' });
+    const args = Srv.launchArgsFor({ type: 'jar', jar: 'server.jar' }, 2048);
+    assert.ok(args.includes('-Xmx2048M'));
+    assert.ok(args.includes('-jar') && args.includes('server.jar') && args.includes('nogui'));
+    const args2 = Srv.launchArgsFor({ type: 'args', file: 'libraries/x/win_args.txt' }, 4096);
+    assert.ok(args2.includes('-Xmx4096M'));
+    assert.ok(args2.includes('@libraries/x/win_args.txt') && args2.includes('nogui'));
+  });
+
+  test('未运行的服务端停止 / 发送指令给出正确结果', async () => {
+    const root = fs.mkdtempSync(path.join(tmpRoot, 'srv-stop-'));
+    const r = await Srv.stopServer({ dir: root });
+    assert.equal(r.ok, true);
+    assert.equal(r.running, false);
+    assert.throws(() => Srv.sendCommand({ dir: root, command: 'list' }), /未在运行/);
+  });
+});
+
 group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
   const SU = require(path.join(ROOT, 'src', 'main', 'lib', 'selfupdate'));
   test('BETA 版本号比较支持跨位数与 v 前缀', () => {
