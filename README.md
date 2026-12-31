@@ -1,6 +1,6 @@
 # 云杉启动器 · Spruce Launcher
 
-Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.1.5**（正式版）。
+Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，以及 **基岩版** 检测、启动、历史版本下载与内容导入。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.1.6**（正式版）。
 
 ## 功能一览
 
@@ -22,6 +22,8 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 | 世界管理 | ✅ | 按版本浏览存档、打开 / 删除目录；点击版本标签即启用该版本并切换到它的存档，多行弹幕式版本标签（行数可在设置中调整） |
 | 多人联机 | ✅ | 服务器列表管理与一键加入、陶瓦联机（Terracotta）内置下载与一键启动；实时显示房间人数/人数上限，玩家列表中房主始终置顶 |
 | 拖入自动安装 | ✅ | 把整合包（.zip / .mrpack / .rar / .7z）或模组（.jar）拖到左侧侧边栏即可自动下载安装；兼容 PCL 整合包（详见下文），模组自动匹配并安装到兼容的游戏版本 |
+| 导出整合包 | ✅ | 把任意已安装版本一键导出为 Modrinth 标准 `.mrpack` 或云杉通用 `.zip`（含 mods / config / 可选资源包光影与存档），可分享给朋友或在本启动器 / PCL2 / HMCL / Prism / Modrinth App 中导入 |
+| 一键开服（服务端） | ✅ | 原版 / Fabric / Quilt / Forge / NeoForge 版本可在版本设置里直接开服：自动下载服务端并安装加载器、同意 EULA、写入端口 / 正版验证 / MOTD 等配置，内置控制台查看日志、发送指令与安全停服 |
 | 下载报错分析 | ✅ | 下载或安装失败时，自动把超时、域名解析失败、连接被重置、404 / 429 / 503、安装器堆栈等原始错误翻译成「原因 + 建议」（例如 NeoForge 镜像连不上会直接说明网络问题），不再只甩一串错误码；安装器完整日志另存到 `logs/` 目录 |
 | 主题系统 | ✅ | `.lanchtheme` 主题包导入与切换，规范见 [docs/主题制作说明.md](docs/主题制作说明.md) |
 
@@ -38,13 +40,30 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 - **模组（.jar）**：读取模组内置元数据（`fabric.mod.json` / `quilt.mod.json` / `META-INF/mods.toml` / `META-INF/neoforge.mods.toml` / `mcmod.info`）识别加载器与兼容 MC 版本区间。本地已有兼容版本时优先安装到该版本（优先当前启用版本）；本地没有兼容版本时自动下载兼容的 Minecraft 与对应加载器后安装；Fabric 模组缺少 Fabric API 时按设置自动补装。非 `.zip` / `.mrpack` / `.rar` / `.7z` / `.jar` 文件或未识别的压缩结构会给出明确错误提示，不会写入游戏根目录。
 - 菜单导入（版本列表「导入整合包」）与侧边栏拖入共用同一套解析与安装逻辑。
 
+### 导出整合包
+
+- **入口**：版本列表每行的「导出整合包」图标、版本设置里的「导出整合包」，或版本组件页底部。
+- **格式**：
+  - **Modrinth 整合包（.mrpack，推荐）**：标准 `modrinth.index.json` + `overrides/`，写入 Minecraft 版本与 Fabric / Quilt / Forge / NeoForge 加载器版本；本启动器导入时会自动安装对应版本与加载器，PCL2 / HMCL / Prism / Modrinth App 等也都能识别。
+  - **通用压缩包（.zip）**：根目录带 `spruce-pack.json` 与 `mods/ config/ ...`，本启动器导入时可自动还原加载器与游戏版本；其他启动器至少可当普通 mods 压缩包导入。
+- **打包内容**：始终包含 `mods`、`config`、`defaultconfigs`、`scripts`、`kubejs` 与 `options.txt` 等配置；资源包与光影包默认勾选，存档默认不勾选（可按需勾选）。`logs`、`crash-reports`、`natives`、`libraries` 等运行时文件不会打进包里。
+- **保存位置**：点击导出后弹出保存对话框，默认文件名为 `<整合包名>-<版本号>.mrpack`（可改成 `.zip` 或任意位置）。
+
+### 一键开服（服务端）
+
+- **入口**：版本列表每行的「一键开服」图标、版本设置里的「一键开服」，或版本组件页底部。
+- **支持的服务端**：原版、Fabric、Quilt、Forge、NeoForge（OptiFine / LiteLoader / Cleanroom 为客户端专用加载器，可在弹窗里改选「原版」开服）。
+- **一键流程**：选择服务端目录（默认 `<游戏目录>/servers/<版本名>`）、端口、内存、MOTD 与是否开启正版验证 → 勾选同意 Minecraft EULA → 点击「一键开服」。启动器会自动检查 / 按需下载 Java、下载官方服务端或运行对应加载器安装器、写入 `eula.txt` 与 `server.properties`，并在目录里生成可独立运行的 `start-server.bat` / `start-server.sh`。
+- **内置控制台**：实时显示服务端日志，加载完成后状态变为「运行中」，可输入 `list`、`op 玩家名`、`stop` 等指令；点击「停止服务端」会先发送 `stop` 等待存档保存退出，超过约 12 秒未退出才强制结束进程树。关闭弹窗不会停止服务端，可从版本列表再次打开查看状态与最近日志；退出启动器时会自动结束由启动器托管的服务端，避免留下后台 Java 进程。
+- **目录与配置**：服务端配置保存在目录里的 `spruce-server.json`，世界、模组与配置升级 / 重装时保留；更换服务端类型或勾选「重新安装服务端文件」只会重装服务端本体与依赖库。局域网或公网联机需自行完成端口转发 / 内网穿透。
+
 ### 启动器自动更新（GitHub Releases）
 
 - 默认更新源：`FunnyBoxCute/SpruceLauncher` 的 GitHub Releases（无需任何第三方依赖或服务器）。
 - **发版流程（浏览器即可）**：
   1. 用 `tools/release-assets.py`（或打包产物）准备 3 个文件：Windows `云杉启动器-<版本>-安装程序.exe`、macOS `spruce-launcher-<版本>-macos-<arch>.tar.gz`、`SHA256SUMS.txt`。
-  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.1.5` 或 `v1.1.5`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
-- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.1.5` / `v1.1.5` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
+  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.1.6` 或 `v1.1.6`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
+- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.1.6` / `v1.1.6` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
   - 下载支持断点文件缓存复用（同大小与 SHA-256 匹配则跳过重下），若 Release 带 `SHA256SUMS.txt` 或 `.sha256` 会自动校验 SHA-256。
   - Windows 安装版（含 `installed.flag`）：由独立的更新助手（纯 cmd 批处理，不依赖 PowerShell / VBScript）等待旧进程退出后调用安装包并弹出 UAC，安装完成会校验安装目录里的版本号再重新打开启动器，游戏与配置数据（`%APPDATA%\.spruce`）不受影响；若更新助手没能启动，界面会直接说明原因而不是悄悄退出，上次更新未完成时下次启动也会提示。Windows 便携版打开安装界面由用户确认目录。
   - macOS：自动解压 `.tar.gz` 并在后台脚本等待进程退出后替换 `.app`、去除隔离属性并重新打开；GitHub API 限流或网络不佳时可在 `config.json` 的 `updateProxy` 配置加速前缀。
@@ -100,11 +119,11 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ## 安装与便携使用
 
-> 当前版本 `1.1.5` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
+> 当前版本 `1.1.6` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
 
 ### 安装程序（推荐分享给别人）
 
-文件：`云杉启动器-1.1.5-安装程序.exe`
+文件：`云杉启动器-1.1.6-安装程序.exe`
 
 - 默认强制以管理员身份运行（`requireAdministrator` 清单 + `PrivilegesRequired=admin`），弹出 UAC 提权。
 - 默认安装到 `C:\Program Files\Spruce Launcher`，可在向导中自定义目录；安装向导右侧显示松树林与太阳图，内置自动卸载。
@@ -113,13 +132,13 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ### 便携包（干净版 zip）
 
-解压 `云杉启动器-1.1.5-干净版.zip` 后得到文件夹 `Spruce Launcher 1.1.5\`：
+解压 `云杉启动器-1.1.6-干净版.zip` 后得到文件夹 `Spruce Launcher 1.1.6\`：
 
-- `Spruce Launcher 1.1.5.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
+- `Spruce Launcher 1.1.6.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
 - `runtime\`：Electron 运行库与应用代码，其中 `SpruceLauncher.exe` 已替换为松树与太阳图标。
 - 便携模式下数据默认存放在程序目录旁的 `.spruce\`（配置、账号等），不会污染 `%APPDATA%`。
 - 未签名程序首次运行可能触发 Windows SmartScreen，选择「更多信息 → 仍要运行」。
-- 源码包：`云杉启动器-1.1.5-干净源码.zip`，解压后为 `spruce-launcher-1.1.5\`。
+- 源码包：`云杉启动器-1.1.6-干净源码.zip`，解压后为 `spruce-launcher-1.1.6\`。
 
 ## 平台支持
 
@@ -138,7 +157,7 @@ npm install                  # 安装依赖（含 adm-zip、7z-wasm 与 Electron
 npm run package:mac          # 默认当前架构（Apple Silicon 为 arm64），可加 -- --arch x64 生成 Intel 版
 ```
 
-- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.1.5-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
+- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.1.6-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
 - 首次打包会从 npmmirror 镜像下载官方 Electron macOS 发行包（约 100 MB，缓存在 `tools/build/.cache/`），也可用 `-- --electron-zip <本地 zip>` 指定离线包。
 - 脚本会自动重命名主程序与 `SpruceLauncher Helper*.app`、生成 `Info.plist` 与 `icon.icns`、写入 Bundle ID `top.fuhua0209.spruce-launcher`；在 macOS 主机上还会自动做 ad-hoc 签名。
 - 分发给其他 Mac 用户前需要 Apple Developer ID 签名与公证（否则 Gatekeeper 会拦截）；临时本机运行可执行 `xattr -dr com.apple.quarantine "云杉启动器.app"`。完整命令见 `tools/README.md`。
@@ -241,6 +260,8 @@ tools/
 6. **模组升级识别**：升级模组依赖 Modrinth 文件哈希识别；无法识别（非 Modrinth 来源）或没有兼容目标版本的模组会作为冲突处理，由你决定是否删除或放弃升级。
 7. **macOS**：当前打包产物未做 Developer ID 签名与公证，首次打开需右键「打开」或执行 `xattr -dr com.apple.quarantine`（否则会被 Gatekeeper 拦截）；基岩版相关功能仅 Windows 可用，其他平台已隐藏入口。
 8. **Linux**：仅完成基础跨平台适配与打包脚本支持，尚未完整实测。
+9. **导出整合包**：导出的是当前已下载 / 已放入的本地文件（全部写进 overrides / 压缩包内），不会自动识别 Modrinth 项目并改写为在线下载清单；因此整合包体积等于实际内容大小，存档较大时请耐心等待。
+10. **一键开服**：Forge / NeoForge 安装器运行时会从其官方 Maven 下载依赖库，网络不稳定时可能较慢或超时；OptiFine / LiteLoader / Cleanroom 版本需要先在弹窗中改为原版服务端。NeoForge 安装器在这台测试机上因网络访问超时而未跑通完整启动，但启动文件识别逻辑已做单元测试覆盖。
 
 ## 技术栈
 

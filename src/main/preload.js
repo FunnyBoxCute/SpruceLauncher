@@ -91,6 +91,20 @@ contextBridge.exposeInMainWorld('api', {
   install: {
     cancel: () => invoke('install:cancel'),
   },
+  pack: {
+    info: (versionId) => invoke('pack:export-info', versionId),
+    export: (payload) => invoke('pack:export', payload),
+    onProgress: (cb) => on('pack:export-progress', cb),
+  },
+  server: {
+    overview: (payload) => invoke('server:overview', payload || {}),
+    start: (payload) => invoke('server:start', payload || {}),
+    stop: (payload) => invoke('server:stop', payload || {}),
+    command: (payload) => invoke('server:command', payload || {}),
+    openFolder: (payload) => invoke('server:open-folder', payload || {}),
+    onProgress: (cb) => on('server:progress', cb),
+    onEvent: (cb) => on('server:event', cb),
+  },
   loaders: {
     versions: (gameVersion, loader) => invoke('loaders:versions', { gameVersion, loader }),
     install: (payload) => invoke('loaders:install', payload),
