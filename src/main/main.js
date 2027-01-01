@@ -830,7 +830,11 @@ function registerIpc() {
     return { ...result, taskId };
   }));
   handle('versions:delete', async (_e, versionId) => {
-    if (/^bedrock-/i.test(String(versionId || ''))) throw new Error('基岩版由系统安装管理，不能在启动器里删除');
+    if (/^bedrock(?:pre)?(?:[-_ ]|$)/i.test(String(versionId || ''))) throw new Error('基岩版由系统安装管理，不能在启动器里删除');
+    const cfgDel = S.getConfig();
+    if (/^Horizon-/i.test(String(versionId || '')) && !fs.existsSync(path.join(lib('M').versionDir(versionId)))) {
+      throw new Error('这个 Horizon 版本不在当前游戏目录里，无法在这里删除（可在 Horizon 官方启动器里管理该实例）');
+    }
     if (lib('L').isRunning(versionId)) throw new Error('该版本正在运行，无法删除');
     const cfg = S.getConfig();
     const meta = { ...(cfg.versionMeta || {}) };
@@ -838,6 +842,7 @@ function registerIpc() {
     delete meta[versionId];
     const fav = (cfg.favoriteVersions || []).filter((x) => x !== versionId);
     const result = lib('M').deleteVersion(versionId);
+    try { lib('HZ').registryRemove(versionId); } catch { /* ignore */ }
     if (hadMeta || fav.length !== (cfg.favoriteVersions || []).length) {
       S.setConfig({ versionMeta: meta, favoriteVersions: fav });
     }
@@ -1129,8 +1134,14 @@ function registerIpc() {
 
   // 基岩版
   handle('bedrock:detect', async () => lib('Bedrock').detect());
-  // 实验性开了「基岩版并入版本列表」时，启动后刷新一次基岩版状态缓存（列表需要同步读取）
-  if (S.getConfig().bedrockAsVersion) setTimeout(() => { lib('Bedrock').detect().catch(() => {}); }, 1500);
+  // 实验性开了「基岩版并入版本列表」时，启动后刷新一次基岩版状态缓存（列表需要同步读取），完成后通知界面刷新
+  if (S.getConfig().bedrockAsVersion) {
+    setTimeout(() => {
+      lib('Bedrock').detect().then(() => {
+        try { if (typeof send === 'function') send('bedrock:status', {}); } catch { /* ignore */ }
+      }).catch(() => {});
+    }, 1500);
+  }
   handle('bedrock:latest', async () => lib('Bedrock').latest());
   handle('bedrock:open-folder', async (_e, p) => shell.openPath(p || ''));
   handle('bedrock:import-content', async () => {
@@ -1153,9 +1164,9 @@ function registerIpc() {
     }
     return { canceled: false, opened, failed };
   });
-  handle('bedrock:launch', async () => {
+  handle('bedrock:launch', async (_e, opts = {}) => {
     const info = await lib('Bedrock').detect();
-    return lib('Bedrock').launch(info);
+    return lib('Bedrock').launch(info, opts && opts.edition);
   });
   handle('bedrock:download', async () => {
     const file = await lib('Bedrock').downloadInstaller((p) => send('bedrock:progress', p));
@@ -1179,7 +1190,13 @@ function registerIpc() {
   handle('game:launch', async (_e, { versionId, memoryMb, javaPath, server } = {}) => {
     if (!versionId) throw new Error('请选择要启动的版本');
     if (lib('L').isRunning(versionId)) throw new Error('该版本已在运行');
-    const hzRootJson = lib('M').readVersionJson(versionId);
+    let hzRootJson = lib('M').readVersionJson(versionId);
+    if (!hzRootJson || !hzRootJson.horizon) {
+      try {
+        const hzMarker = lib('HZ').markerFor(versionId);
+        if (hzMarker && hzMarker.horizon) hzRootJson = hzMarker;
+      } catch { /* ignore */ }
+    }
     if (hzRootJson && hzRootJson.horizon) {
       // Rust版MC（Horizon）：账号由 Horizon 自己管理，不走 Java / 微软登录流程
       const hzResult = await lib('L').launch(versionId, null, { memoryMb, javaPath, server }, (ev) => send('game:event', ev));
@@ -1298,6 +1315,27 @@ function registerIpc() {
     } else {
       const shared = readWorldsIn(rootSaves).map((w) => ({ ...w, versionId: '__shared__', versionLabel: '共享目录' }));
       groups.push({ id: '__shared__', label: '共享目录', dir: rootSaves, worlds: shared });
+    }
+    // 基岩版 / Horizon 与游戏目录无关，始终出现在版本栏（基岩版存档由系统应用管理，仅列出版本；Horizon 读取实例目录的 saves）
+    const vGroups = [];
+    if (process.platform === 'win32' && cfg.bedrockAsVersion) {
+      try {
+        const b = lib('Bedrock').cachedStatus();
+        if (b && b.installed) vGroups.push({ id: 'Bedrock', label: 'Bedrock', dir: '', virtual: true, worlds: [] });
+        if (b && b.preview && b.preview.installed) vGroups.push({ id: 'BedrockPre', label: 'BedrockPre', dir: '', virtual: true, worlds: [] });
+      } catch { /* ignore */ }
+    }
+    try {
+      const hzTargets = lib('HZ').targets();
+      for (const t of hzTargets) {
+        const hzSaves = lib('HZ').instanceSavesDir(t.instance);
+        const hzWorlds = hzSaves ? readWorldsIn(hzSaves).map((w) => ({ ...w, versionId: t.versionId, versionLabel: t.versionId })) : [];
+        vGroups.push({ id: t.versionId, label: t.versionId, dir: hzSaves || '', horizon: true, worlds: hzWorlds });
+      }
+    } catch { /* ignore */ }
+    for (const vg of vGroups.reverse()) {
+      if (groups.some((g) => g.id === vg.id)) continue;
+      groups.unshift(vg);
     }
     const worlds = groups.flatMap((g) => g.worlds).sort((a, b) => b.mtime - a.mtime);
     return { dir: rootSaves, worlds, versions: groups };
@@ -1436,6 +1474,8 @@ function setupApplicationMenu() {
 app.whenReady().then(() => {
   if (!gotLock) return;
   P.ensureBaseDirs();
+  // 1.2.2：旧版本命名（Rust-日期 / 1.21.11-Fabric 0.19.3 / Bedrock-版本号 等）在启动时迁移一次，配置里的引用同步更新
+  try { lib('M').migrateConfigIds(); } catch { /* 迁移失败不影响启动 */ }
   if (IS_WIN) app.setAppUserModelId('com.spruce.launcher');
   setupApplicationMenu();
 

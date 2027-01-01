@@ -24,7 +24,7 @@ const REPO = 'horizon-rust/horizon';
 const RELEASES_BASE = `https://api.github.com/repos/${REPO}/releases`;
 const INDEX_URL = 'https://horizon-rust.github.io/horizon-mods/index.json';
 const GAME_BASE = '26.4.1';
-const VERSION_PREFIX = 'Rust-';
+const VERSION_PREFIX = 'Horizon-';
 
 // GitHub 加速镜像：与自动更新（selfupdate.js）共用同一组默认前缀；设置项 updateProxy 非空时优先自定义前缀。
 const MIRROR_PREFIXES = [
@@ -504,12 +504,89 @@ async function listVersions({ force = false } = {}) {
 
 // ---------------- 版本安装（创建 Spruce 版本 + Horizon 实例） ----------------
 
-function horizonVersionId(date) {
-  return `${VERSION_PREFIX}${String(date || '').trim()}`;
+/** 版本 ID：加载器-游戏版本号（Horizon-26.4.1） */
+function horizonVersionId(gameVersion) {
+  return `${VERSION_PREFIX}${String(gameVersion || GAME_BASE).trim()}`;
+}
+
+// ---------------- 全局版本登记（Horizon 数据与游戏目录无关，换游戏目录也能看到与启动） ----------------
+
+function registryFile() {
+  return path.join(P.dataRoot(), 'horizon', 'versions.json');
+}
+
+function registryList() {
+  try {
+    const arr = JSON.parse(fs.readFileSync(registryFile(), 'utf8'));
+    return Array.isArray(arr) ? arr.filter((e) => e && e.id) : [];
+  } catch { return []; }
+}
+
+function registrySave(list) {
+  try {
+    P.ensureDir(path.dirname(registryFile()));
+    fs.writeFileSync(registryFile(), JSON.stringify(Array.isArray(list) ? list : [], null, 2));
+  } catch { /* ignore */ }
+}
+
+function registryUpsert(entry) {
+  if (!entry || !entry.id) return;
+  const list = registryList().filter((e) => e.id !== entry.id);
+  list.push({ ...entry });
+  registrySave(list);
+}
+
+function registryRemove(id) {
+  const list = registryList();
+  const next = list.filter((e) => e.id !== id);
+  if (next.length !== list.length) registrySave(next);
+}
+
+function markerFromEntry(e) {
+  return {
+    id: e.id, type: 'release',
+    horizon: {
+      tag: e.tag || '', date: e.date || '', label: e.label || '', game: e.game || GAME_BASE,
+      instance: e.instance || '', instanceName: e.instanceName || '', runtime: e.runtime || '',
+    },
+  };
+}
+
+/** 读取某个 Horizon 版本的 marker（优先当前游戏目录里的版本 json，其次全局登记） */
+function markerFor(versionId) {
+  const id = String(versionId || '');
+  if (!id) return null;
+  try {
+    const j = require('./mojang').readVersionJson(id);
+    if (j && j.horizon) return j;
+  } catch { /* ignore */ }
+  const e = registryList().find((x) => x.id === id);
+  return e ? markerFromEntry(e) : null;
+}
+
+function isHorizonVersion(versionId) {
+  const id = String(versionId || '');
+  if (!id) return false;
+  if (registryList().some((e) => e.id === id)) return true;
+  try {
+    const j = require('./mojang').readVersionJson(id);
+    return Boolean(j && j.horizon);
+  } catch { return false; }
+}
+
+/** Horizon 实例的存档目录：默认实例在数据根目录 saves，自有实例在实例目录 saves */
+function instanceSavesDir(instanceId) {
+  const base = process.env.APPDATA ? path.join(process.env.APPDATA, 'horizon') : '';
+  if (!base) return '';
+  const id = String(instanceId || '').trim();
+  if (id) {
+    const own = path.join(base, 'instances', id);
+    if (fs.existsSync(own)) return path.join(own, 'saves');
+  }
+  return path.join(base, 'saves');
 }
 
 function targetOf(versionId) {
-  const M = require('./mojang');
   try {
     const list = targets();
     return list.find((t) => t.versionId === versionId) || null;
@@ -523,7 +600,7 @@ function targets() {
   try { installed = M.listInstalled(); } catch { installed = []; }
   for (const v of installed) {
     if (v.loader !== 'horizon') continue;
-    const j = M.readVersionJson(v.id) || {};
+    const j = markerFor(v.id) || {};
     const h = j.horizon || {};
     if (!h.instance) continue;
     out.push({ versionId: v.id, instance: h.instance, tag: h.tag || '', date: h.date || v.loaderVersion || '', label: h.label || '' });
@@ -560,7 +637,7 @@ async function installVersion(loaderVersion, { onProgress, instanceName } = {}) 
   const wanted = String(loaderVersion || '').trim();
   const isDate = /^\d{4}-\d{2}-\d{2}$/.test(wanted);
 
-  report({ stage: 'runtime', percent: 2, message: '准备 Horizon（Rust版MC）运行时…' });
+  report({ stage: 'runtime', percent: 2, message: '准备 Horizon 运行时…' });
   await ensureRuntime((p) => {
     const frac = p.total ? Math.min(1, (p.received || 0) / p.total) : 0;
     report({ stage: 'runtime', percent: 2 + Math.round(frac * 12), message: p.message || '下载 Horizon 运行时…' });
@@ -579,8 +656,26 @@ async function installVersion(loaderVersion, { onProgress, instanceName } = {}) 
   if (!entry) throw new Error('没有可用的 Horizon 版本，请稍后再试');
 
   const date = entry.date || wanted;
-  const vid = horizonVersionId(date);
   const root = P.versionsDir(getConfig().gameDir);
+  const reg = registryList();
+  // 命名「Horizon-游戏版本号」；同一天已装过（全局登记/版本目录）则复用其版本 ID，被其它日期占用则追加序号
+  let vid = (reg.find((e) => e.date === date) || {}).id || '';
+  if (!vid) {
+    const base = horizonVersionId();
+    let candidate = base;
+    let n = 2;
+    for (let guard = 0; guard < 50; guard += 1) {
+      let m = null;
+      try { m = JSON.parse(fs.readFileSync(path.join(root, candidate, `${candidate}.json`), 'utf8')); } catch { m = null; }
+      if (m && m.horizon) {
+        if (String(m.horizon.date || '') === date) { vid = candidate; break; }
+        candidate = `${base} (${n})`; n += 1; continue;
+      }
+      if (!m && !reg.some((e) => e.id === candidate)) { vid = candidate; break; }
+      candidate = `${base} (${n})`; n += 1;
+    }
+    if (!vid) vid = base;
+  }
   const dir = path.join(root, vid);
   const jsonFile = path.join(dir, `${vid}.json`);
 
@@ -591,7 +686,7 @@ async function installVersion(loaderVersion, { onProgress, instanceName } = {}) 
   }
   if (!marker) {
     if (!entry.installed) {
-      report({ stage: 'loader', percent: 18, message: `下载 Rust版MC 游戏构建 ${entry.name || date}（约 100MB，首次较慢）…` });
+      report({ stage: 'loader', percent: 18, message: `下载 Horizon 游戏构建 ${entry.name || date}（约 100MB，首次较慢）…` });
       const r = await runCli(['install', entry.tag, '--download-only', '--json'], { timeout: 3600000 });
       if (r.code !== 0) throw new Error('Horizon 游戏构建下载失败：' + (cleanCliError(r.stderr, r.stdout) || `退出码 ${r.code}`));
       report({ stage: 'loader', percent: 72, message: '校验已安装的构建…' });
@@ -626,7 +721,18 @@ async function installVersion(loaderVersion, { onProgress, instanceName } = {}) 
     marker.horizon = { ...(marker.horizon || {}), tag: entry.tag, date, game: GAME_BASE, instance: inst.id, instanceName: inst.name || '' };
     fs.writeFileSync(jsonFile, JSON.stringify(marker, null, 2));
   }
-  report({ stage: 'done', percent: 100, message: `Rust版MC ${date} 安装完成` });
+  registryUpsert({
+    id: vid,
+    date: (marker.horizon && marker.horizon.date) || date,
+    tag: (marker.horizon && marker.horizon.tag) || entry.tag || '',
+    label: (marker.horizon && marker.horizon.label) || entry.name || `Nightly ${date}`,
+    game: (marker.horizon && marker.horizon.game) || GAME_BASE,
+    instance: (marker.horizon && marker.horizon.instance) || '',
+    instanceName: (marker.horizon && marker.horizon.instanceName) || '',
+    runtime: (marker.horizon && marker.horizon.runtime) || '',
+    modifiedAt: Date.now(),
+  });
+  report({ stage: 'done', percent: 100, message: `Horizon ${date} 安装完成` });
   return {
     id: vid,
     loader: 'horizon',
@@ -859,7 +965,7 @@ async function installPackViaMirror(proj, target, report) {
 async function installMod({ projectId, versionId } = {}, { onProgress } = {}) {
   const report = (p) => { if (onProgress) onProgress(p); };
   const target = targetOf(versionId);
-  if (!target) throw new Error('请先安装并选择一个 Rust版MC（Horizon）版本，再把模组装进去');
+  if (!target) throw new Error('请先安装并选择一个 Horizon 版本，再把模组装进去');
   if (!projectId) throw new Error('缺少要安装的项目');
   await ensureRuntime();
   let proj = null;
@@ -918,6 +1024,7 @@ module.exports = {
   GAME_BASE, VERSION_PREFIX, INDEX_URL, MIRROR_PREFIXES, mirrorPrefix, mirrorCandidates,
   platformAsset, runtimeRoot, runtimeExePath, runtimeInfo, ensureRuntime,
   listVersions, installVersion, horizonVersionId, targets, targetOf, ensureInstance,
+  registryList, registryUpsert, registryRemove, markerFor, isHorizonVersion, instanceSavesDir,
   accountStatus, buildLaunchSpec, runCli, cliJson,
   loadIndex, searchIndex, getProject, kindGroup, cardOf, installMod, installed,
   cleanCliError, parseJsonLoose, kindLabels: KIND_LABELS,

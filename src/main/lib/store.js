@@ -47,7 +47,7 @@ const DEFAULT_CONFIG = {
   liteMode: false,        // 低配模式：关闭全部背景模糊与玻璃半透明，统一纯色实心界面（低端 GPU / 集显更流畅）
   fireworkDanmaku: false, // 实验性：世界管理页滚动弹幕使用烟花配色（红/橙/黄系，不受深浅色模式影响）
   betaMode: false,
-  bedrockAsVersion: true, // 实验性：把系统已安装的基岩版作为 Bedrock-版本号 并入版本列表，可与 Java 版本一起选中启动        // Beta模式（实验性）：对 1.7 之前版本提供旧版兼容（图标/声音资源补齐、镜像下载 Java 8）
+  bedrockAsVersion: true, // 实验性：把系统已安装的基岩版（正式版 Bedrock / 预览版 BedrockPre）并入版本列表，可与 Java 版本一起选中启动
   seedmapAnyLocal: false, // 种子地图（实验性）：开启后本地版本可选任意本地版本；默认只列可启动的版本
   seedmap3d: false, // 种子地图 3D 地形预览（实验性）：默认隐藏，开启后种子地图页才出现 3D 切换；默认仍为 2D 区块地图
   favoriteVersions: [],   // 喜欢 / 收藏的版本 ID

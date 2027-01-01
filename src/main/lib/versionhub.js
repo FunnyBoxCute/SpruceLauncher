@@ -63,6 +63,7 @@ function countFiles(dir, ext) {
 }
 
 function readExternalVersions(root) {
+  try { M.migrateLoaderNames(root); } catch { /* 迁移失败时保持原样 */ }
   const versionsRoot = path.join(root, 'versions');
   if (!fs.existsSync(versionsRoot)) return [];
   const out = [];
@@ -77,13 +78,14 @@ function readExternalVersions(root) {
     let json;
     try { json = JSON.parse(fs.readFileSync(jsonFile, 'utf8')); } catch { continue; }
     const loader = M.detectLoader(json, id);
+    const gv = M.inferGameVersionFast(id, json) || json.inheritsFrom || id;
     let modifiedAt = 0;
     try { modifiedAt = fs.statSync(jsonFile).mtimeMs; } catch { /* ignore */ }
     out.push({
       id,
-      gameVersion: M.inferGameVersionFast(id, json) || json.inheritsFrom || id,
+      gameVersion: gv,
       loader,
-      loaderVersion: M.parseLoaderVersion(id, loader),
+      loaderVersion: M.parseLoaderVersion(id, loader) || M.loaderVersionFromJson(json, loader, gv),
       type: json.type || 'release',
       javaMajor: Legacy.effectiveJavaMajor(id, json, null),
       installed: true,
@@ -158,25 +160,44 @@ function listFolders() {
       versions: exists ? enrichVersions(readExternalVersions(root), root, false, cfg) : [],
     });
   }
-  // 实验性：基岩版虚拟版本不依附某个游戏目录，切换任何版本列表都显示
+  // 实验性：基岩版虚拟版本（正式版 Bedrock / 预览版 BedrockPre）不依附某个游戏目录，切换任何版本列表都显示
   if (process.platform === 'win32' && cfg.bedrockAsVersion) {
     let b = null;
     try { b = require('./bedrock').cachedStatus(); } catch { b = null; }
-    if (b && b.installed) {
-      const ver = String(b.version || '').trim() || 'Installed';
-      const id = `Bedrock-${ver}`;
-      for (const f of folders) {
-        if (f.kind === 'main') continue; // 主目录由 M.listInstalled() 提供，避免重复
-        if (f.versions.some((v) => v.id === id)) continue;
+    const cat = Number(b && b.cachedAt) || 0;
+    const virtuals = [];
+    if (b && b.installed) virtuals.push({ id: 'Bedrock', version: String(b.version || '') });
+    if (b && b.preview && b.preview.installed) virtuals.push({ id: 'BedrockPre', version: String(b.preview.version || '') });
+    for (const f of folders) {
+      if (f.kind === 'main') continue; // 主目录由 M.listInstalled() 提供，避免重复
+      for (const vi of virtuals) {
+        if (f.versions.some((v) => v.id === vi.id)) continue;
         f.versions = [{
-          id, gameVersion: ver, loader: 'bedrock', loaderVersion: ver, type: 'release',
-          javaMajor: null, installed: true, modifiedAt: Number(b.cachedAt) || 0,
+          id: vi.id, gameVersion: vi.version, loader: 'bedrock', loaderVersion: '', type: 'release',
+          javaMajor: null, installed: true, modifiedAt: cat,
           path: '', virtual: 'bedrock', external: false, root: mainRoot,
           icon: '', savesCount: 0, modsCount: 0, size: 0,
         }].concat(f.versions);
       }
     }
   }
+  // Horizon 版本登记在全局，切换任何版本文件夹都显示
+  try {
+    const HZ = require('./horizon');
+    const hzList = HZ.registryList();
+    for (const f of folders) {
+      if (f.kind === 'main') continue;
+      for (const h of hzList) {
+        if (f.versions.some((v) => v.id === h.id)) continue;
+        f.versions = [{
+          id: h.id, gameVersion: String(h.game || '26.4.1'), loader: 'horizon', loaderVersion: String(h.date || ''),
+          type: 'release', javaMajor: null, installed: true, modifiedAt: Number(h.modifiedAt) || 0,
+          path: '', virtual: 'horizon', external: false, root: mainRoot,
+          icon: '', savesCount: 0, modsCount: 0, size: 0,
+        }].concat(f.versions);
+      }
+    }
+  } catch { /* ignore */ }
   return { main: mainRoot, official, folders };
 }
 

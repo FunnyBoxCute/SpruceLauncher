@@ -424,13 +424,13 @@ group('存档降级不兼容提示 saveIncompatible', () => {
 group('预测目标版本 ID 并回解析（predictTargetId ↔ parseLoaderVersion）', () => {
   const cases = [
     ['vanilla', '1.21.4', '', '1.21.4'],
-    ['fabric', '1.21.4', '0.16.9', '1.21.4-Fabric 0.16.9'],
-    ['quilt', '1.21.1', '0.27.1', '1.21.1-Quilt 0.27.1'],
-    ['forge', '1.20.1', '47.3.0', '1.20.1-Forge_47.3.0'],
-    ['neoforge', '1.21.1', '21.1.72', '1.21.1-NeoForge_21.1.72'],
-    ['optifine', '1.20.1', 'HD U I6', '1.20.1-OptiFine_HD_U_I6'],
-    ['liteloader', '1.12.2', '1.12.2-SNAPSHOT', '1.12.2-LiteLoader_1.12.2-SNAPSHOT'],
-    ['cleanroom', '1.12.2', '0.4.0-alpha', '1.12.2-Cleanroom_0.4.0-alpha'],
+    ['fabric', '1.21.4', '0.16.9', 'Fabric-1.21.4'],
+    ['quilt', '1.21.1', '0.27.1', 'Quilt-1.21.1'],
+    ['forge', '1.20.1', '47.3.0', 'Forge-1.20.1'],
+    ['neoforge', '1.21.1', '21.1.72', 'NeoForge-1.21.1'],
+    ['optifine', '1.20.1', 'HD U I6', 'OptiFine-1.20.1'],
+    ['liteloader', '1.12.2', '1.12.2-SNAPSHOT', 'LiteLoader-1.12.2'],
+    ['cleanroom', '1.12.2', '0.4.0-alpha', 'Cleanroom-1.12.2'],
     ['xyz', '1.21.4', '1.0', '1.21.4-xyz-1.0'],
   ];
   for (const [loader, gv, lv, expectedId] of cases) {
@@ -439,26 +439,31 @@ group('预测目标版本 ID 并回解析（predictTargetId ↔ parseLoaderVersi
       assert.equal(id, expectedId);
     });
   }
-  test('非 OptiFine 加载器的版本号可被 parseLoaderVersion 原样还原', () => {
+  test('新命名「加载器-游戏版本号」不带加载器版本号：parseLoaderVersion 返回空串，loaderVersionFromJson 从依赖还原', () => {
     for (const [loader, gv, lv] of cases) {
-      if (loader === 'vanilla' || loader === 'optifine' || loader === 'xyz') continue;
+      if (loader === 'vanilla' || loader === 'xyz') continue;
       const id = upgradeInternal.predictTargetId(gv, loader, lv);
-      assert.equal(M.parseLoaderVersion(id, loader), lv, `${loader}: ${id}`);
+      assert.equal(M.parseLoaderVersion(id, loader), '', `${loader}: ${id}`);
     }
+    assert.equal(M.loaderVersionFromJson({ libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.9' }] }, 'fabric', '1.21.4'), '0.16.9');
+    assert.equal(M.loaderVersionFromJson({ libraries: [{ name: 'org.quiltmc:quilt-loader:0.27.1' }] }, 'quilt', '1.21.1'), '0.27.1');
+    assert.equal(M.loaderVersionFromJson({ libraries: [{ name: 'net.minecraftforge:fmlloader:1.20.1-47.3.0' }] }, 'forge', '1.20.1'), '47.3.0');
+    assert.equal(M.loaderVersionFromJson({ libraries: [{ name: 'net.neoforged:neoforge:21.1.72' }] }, 'neoforge', '1.21.1'), '21.1.72');
   });
 });
 
 group('安装加载器后的整齐命名（prettyLoaderVersionId / renameVersion）', () => {
   test('各加载器的整齐命名格式', () => {
-    assert.equal(M.prettyLoaderVersionId('fabric', '1.21.11', '0.20.1'), '1.21.11-Fabric 0.20.1');
-    assert.equal(M.prettyLoaderVersionId('quilt', '1.21.11', '0.27.1'), '1.21.11-Quilt 0.27.1');
-    assert.equal(M.prettyLoaderVersionId('forge', '1.20.1', '47.4.22'), '1.20.1-Forge_47.4.22');
-    assert.equal(M.prettyLoaderVersionId('neoforge', '26.1.2', '26.1.2.130'), '26.1.2-NeoForge_26.1.2.130');
-    assert.equal(M.prettyLoaderVersionId('optifine', '1.20.1', 'HD U I7'), '1.20.1-OptiFine_HD_U_I7');
-    assert.equal(M.prettyLoaderVersionId('liteloader', '1.12.2', '1.12.2-SNAPSHOT'), '1.12.2-LiteLoader_1.12.2-SNAPSHOT');
-    assert.equal(M.prettyLoaderVersionId('cleanroom', '1.12.2', '0.4.0-alpha'), '1.12.2-Cleanroom_0.4.0-alpha');
+    assert.equal(M.prettyLoaderVersionId('fabric', '1.21.11', '0.20.1'), 'Fabric-1.21.11');
+    assert.equal(M.prettyLoaderVersionId('quilt', '1.21.11', '0.27.1'), 'Quilt-1.21.11');
+    assert.equal(M.prettyLoaderVersionId('forge', '1.20.1', '47.4.22'), 'Forge-1.20.1');
+    assert.equal(M.prettyLoaderVersionId('neoforge', '26.1.2', '26.1.2.130'), 'NeoForge-26.1.2');
+    assert.equal(M.prettyLoaderVersionId('optifine', '1.20.1', 'HD U I7'), 'OptiFine-1.20.1');
+    assert.equal(M.prettyLoaderVersionId('liteloader', '1.12.2', '1.12.2-SNAPSHOT'), 'LiteLoader-1.12.2');
+    assert.equal(M.prettyLoaderVersionId('cleanroom', '1.12.2', '0.4.0-alpha'), 'Cleanroom-1.12.2');
+    assert.equal(M.prettyLoaderVersionId('horizon', '26.4.1', '2026-12-31'), 'Horizon-26.4.1');
     assert.equal(M.prettyLoaderVersionId('fabric', '', '0.20.1'), '');
-    assert.equal(M.prettyLoaderVersionId('fabric', '1.21.11', '0.20/1'), '1.21.11-Fabric 0.20_1');
+    assert.equal(M.prettyLoaderVersionId('fabric', '1.21.11', '0.20/1'), 'Fabric-1.21.11');
   });
   test('renameVersion 同步改目录 / JSON / jar，并保留加载器识别', () => {
     const root = path.join(tmpRoot, 'rename-version');
@@ -471,11 +476,11 @@ group('安装加载器后的整齐命名（prettyLoaderVersionId / renameVersion
       const oldId = 'fabric-loader-0.20.1-1.21.11';
       const oldDir = path.join(root, 'versions', oldId);
       fs.mkdirSync(oldDir, { recursive: true });
-      const json = { id: oldId, inheritsFrom: '1.21.11', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [] };
+      const json = { id: oldId, inheritsFrom: '1.21.11', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [{ name: 'net.fabricmc:fabric-loader:0.20.1' }] };
       fs.writeFileSync(path.join(oldDir, `${oldId}.json`), JSON.stringify(json));
       fs.writeFileSync(path.join(oldDir, `${oldId}.jar`), 'jar');
       const newId = M.renameVersion(oldId, M.prettyLoaderVersionId('fabric', '1.21.11', '0.20.1'));
-      assert.equal(newId, '1.21.11-Fabric 0.20.1');
+      assert.equal(newId, 'Fabric-1.21.11');
       assert.equal(fs.existsSync(oldDir), false);
       const newDir = path.join(root, 'versions', newId);
       assert.equal(fs.existsSync(path.join(newDir, `${newId}.json`)), true);
@@ -494,8 +499,8 @@ group('安装加载器后的整齐命名（prettyLoaderVersionId / renameVersion
       const dupDir = path.join(root, 'versions', dupOldId);
       fs.mkdirSync(dupDir, { recursive: true });
       fs.writeFileSync(path.join(dupDir, `${dupOldId}.json`), JSON.stringify({ ...json }));
-      const again = M.renameVersion(dupOldId, '1.21.11-Fabric 0.20.1');
-      assert.equal(again, '1.21.11-Fabric 0.20.1');
+      const again = M.renameVersion(dupOldId, 'Fabric-1.21.11');
+      assert.equal(again, 'Fabric-1.21.11');
       assert.equal(fs.existsSync(dupDir), false, '重复目录应被清掉');
       assert.equal(fs.existsSync(newDir), true);
 
@@ -504,10 +509,10 @@ group('安装加载器后的整齐命名（prettyLoaderVersionId / renameVersion
       const otherDir = path.join(root, 'versions', otherOld);
       fs.mkdirSync(otherDir, { recursive: true });
       fs.writeFileSync(path.join(otherDir, `${otherOld}.json`), JSON.stringify({ id: otherOld, mainClass: 'x.NeoForgeMain' }));
-      fs.mkdirSync(path.join(root, 'versions', '26.1.2-NeoForge_26.1.2.130'), { recursive: true });
-      fs.writeFileSync(path.join(root, 'versions', '26.1.2-NeoForge_26.1.2.130', '26.1.2-NeoForge_26.1.2.130.json'), JSON.stringify({ id: '26.1.2-handmade', mainClass: 'net.minecraft.client.main.Main' }));
-      const moved = M.renameVersion(otherOld, '26.1.2-NeoForge_26.1.2.130');
-      assert.equal(moved, '26.1.2-NeoForge_26.1.2.130 (2)');
+      fs.mkdirSync(path.join(root, 'versions', 'NeoForge-26.1.2'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'versions', 'NeoForge-26.1.2', 'NeoForge-26.1.2.json'), JSON.stringify({ id: 'NeoForge-26.1.2', mainClass: 'net.minecraft.client.main.Main' }));
+      const moved = M.renameVersion(otherOld, 'NeoForge-26.1.2');
+      assert.equal(moved, 'NeoForge-26.1.2 (2)');
       assert.equal(fs.existsSync(path.join(root, 'versions', moved, `${moved}.json`)), true);
     } finally {
       cfgRef.gameDir = prevGameDir;
@@ -1339,7 +1344,7 @@ group('导出整合包（PackExport）', () => {
     try {
       cfgRef.gameDir = root;
       cfgRef.versionIsolation = true;
-      const id = '1.20.1-Fabric 0.15.11';
+      const id = 'Fabric-1.20.1';
       const vdir = path.join(root, 'versions', id);
       fs.mkdirSync(path.join(vdir, 'mods'), { recursive: true });
       fs.mkdirSync(path.join(vdir, 'config'), { recursive: true });
@@ -1351,7 +1356,7 @@ group('导出整合包（PackExport）', () => {
       fs.mkdirSync(path.join(vdir, 'saves', 'world1'), { recursive: true });
       fs.mkdirSync(path.join(vdir, 'logs'), { recursive: true });
       fs.mkdirSync(path.join(vdir, 'crash-reports'), { recursive: true });
-      fs.writeFileSync(path.join(vdir, id + '.json'), JSON.stringify({ id, inheritsFrom: '1.20.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' }));
+      fs.writeFileSync(path.join(vdir, id + '.json'), JSON.stringify({ id, inheritsFrom: '1.20.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [{ name: 'net.fabricmc:fabric-loader:0.15.11' }] }));
       fs.writeFileSync(path.join(vdir, id + '.jar'), 'fake-jar');
       fs.writeFileSync(path.join(vdir, 'mods', 'a.jar'), 'mod-a');
       fs.writeFileSync(path.join(vdir, 'mods', 'b.jar'), 'mod-b');
@@ -2751,10 +2756,15 @@ group('Horizon（Rust版MC）接入', () => {
     assert.equal(M.parseLoaderVersion('1.21.11-Fabric 0.20.1', 'fabric'), '0.20.1');
   });
 
-  test('游戏版本推断：优先使用 marker 里的 horizon.game，版本命名 Rust-日期', () => {
+  test('游戏版本推断：优先使用 marker 里的 horizon.game，版本命名 Horizon-游戏版本号', () => {
     assert.equal(M.inferGameVersionFast('Rust-2026-12-31', { horizon: { game: '26.4.1' } }), '26.4.1');
+    assert.equal(M.inferGameVersionFast('Horizon-26.4.1', { horizon: { game: '26.4.1' } }), '26.4.1');
     assert.equal(HZ.GAME_BASE, '26.4.1');
-    assert.equal(HZ.horizonVersionId('2026-12-31'), 'Rust-2026-12-31');
+    assert.equal(HZ.horizonVersionId(), 'Horizon-26.4.1');
+    assert.equal(M.detectLoader({ horizon: {} }, 'Horizon-26.4.1'), 'horizon');
+    assert.equal(M.detectLoader({}, 'Bedrock'), 'bedrock');
+    assert.equal(M.detectLoader({}, 'BedrockPre'), 'bedrock');
+    assert.equal(M.inferGameVersionFast('Fabric-26.4.1', { libraries: [] }), '26.4.1');
   });
 
   test('模组分类映射：kindGroup 把界面分类映射到目录 kind', () => {
@@ -2865,25 +2875,38 @@ group('Horizon（Rust版MC）接入', () => {
     }
   });
 
-  test('实验性：基岩版并入版本列表后以 Bedrock-版本号 出现，并在其它版本文件夹也显示', () => {
+  test('实验性：基岩版并入版本列表后以 Bedrock / BedrockPre 出现，并在其它版本文件夹也显示', () => {
     const Bedrock = require(path.join(ROOT, 'src/main/lib/bedrock'));
     const VH = require(path.join(ROOT, 'src/main/lib/versionhub'));
     const prev = Store.getConfig().bedrockAsVersion;
     try {
       Store.setConfig({ bedrockAsVersion: false });
-      assert.ok(!M.listInstalled().some((v) => /^Bedrock-/.test(v.id)), '关闭时不应出现 Bedrock 版本');
+      assert.ok(!M.listInstalled().some((v) => v.loader === 'bedrock'), '关闭时不应出现基岩版');
       Store.setConfig({ bedrockAsVersion: true });
-      Bedrock.writeStatusCache({ installed: true, version: '1.26.7101.0', name: 'Microsoft.MinecraftUWP', path: 'C:/x' });
+      Bedrock.writeStatusCache({
+        installed: true, version: '1.26.7101.0', name: 'Microsoft.MinecraftUWP', path: 'C:/x',
+        editions: [
+          { kind: 'release', name: 'Microsoft.MinecraftUWP', version: '1.26.7101.0', path: 'C:/x', packageFamilyName: 'Microsoft.MinecraftUWP_8wekyb3d8bbwe', appId: 'Game' },
+          { kind: 'beta', name: 'Microsoft.MinecraftWindowsBeta', version: '1.27.22.0', path: 'C:/y', packageFamilyName: 'Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe', appId: 'Game' },
+        ],
+      });
       const list = M.listInstalled();
-      const bd = list.find((v) => v.id === 'Bedrock-1.26.7101.0');
-      assert.ok(bd, '开启后应出现 Bedrock-1.26.7101.0');
+      const bd = list.find((v) => v.id === 'Bedrock');
+      const pre = list.find((v) => v.id === 'BedrockPre');
+      assert.ok(bd, '开启后应出现 Bedrock');
+      assert.ok(pre, '开启后应出现 BedrockPre');
       assert.equal(bd.loader, 'bedrock');
       assert.equal(bd.virtual, 'bedrock');
-      assert.equal(bd.loaderVersion, '1.26.7101.0');
-      assert.equal(M.isInstalled('Bedrock-1.26.7101.0'), true);
+      assert.equal(bd.gameVersion, '1.26.7101.0');
+      assert.equal(pre.loader, 'bedrock');
+      assert.equal(pre.virtual, 'bedrock');
+      assert.equal(pre.gameVersion, '1.27.22.0');
+      assert.equal(M.isInstalled('Bedrock'), true);
+      assert.equal(M.isInstalled('BedrockPre'), true);
       const folders = VH.listFolders().folders;
       for (const fo of folders) {
-        assert.ok(fo.versions.some((v) => v.id === 'Bedrock-1.26.7101.0'), '文件夹 ' + fo.label + ' 应显示基岩版');
+        assert.ok(fo.versions.some((v) => v.id === 'Bedrock'), '文件夹 ' + fo.label + ' 应显示 Bedrock');
+        assert.ok(fo.versions.some((v) => v.id === 'BedrockPre'), '文件夹 ' + fo.label + ' 应显示 BedrockPre');
       }
     } finally {
       Store.setConfig({ bedrockAsVersion: prev });
