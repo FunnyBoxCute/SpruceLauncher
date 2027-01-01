@@ -1021,7 +1021,7 @@ async function installed(versionId) {
 }
 
 module.exports = {
-  GAME_BASE, VERSION_PREFIX, INDEX_URL, MIRROR_PREFIXES, mirrorPrefix, mirrorCandidates,
+  GAME_BASE, VERSION_PREFIX, INDEX_URL, MIRROR_PREFIXES, mirrorPrefix, mirrorCandidates, downloadWithMirrors,
   platformAsset, runtimeRoot, runtimeExePath, runtimeInfo, ensureRuntime,
   listVersions, installVersion, horizonVersionId, targets, targetOf, ensureInstance,
   registryList, registryUpsert, registryRemove, markerFor, isHorizonVersion, instanceSavesDir,

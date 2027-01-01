@@ -4548,3 +4548,38 @@ body.file-dragging .sidebar-drop-overlay.show { opacity: 1; }
 .rust-acts { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 html.acrylic-on .rust-row { background: rgba(255, 255, 255, 0.16); }
 html.ui-solid .rust-row { background: var(--cream-bright); }
+
+/* 基岩版多版本实例引擎（实验性：设置 → 更多 开启） */
+.bde-wrap { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+.bde-card { padding: 14px 16px; }
+.bde-controls { margin-top: 9px; }
+.bde-controls .input { flex: 1 1 200px; min-width: 150px; max-width: 320px; }
+.bde-check { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 11px; cursor: pointer; white-space: nowrap; }
+.bde-check input { accent-color: var(--green-dark); }
+.bde-list { display: flex; flex-direction: column; gap: 6px; margin-top: 9px; }
+.bde-list:empty { display: none; }
+.bde-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 12px; background: var(--cream-bright, rgba(255, 255, 255, 0.55)); border: 1px solid var(--line); }
+html.acrylic-on .bde-item { background: rgba(255, 255, 255, 0.16); }
+html.ui-solid .bde-item { background: var(--cream-bright); }
+.bde-item-main { flex: 1 1 auto; min-width: 0; }
+.bde-item-title { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; color: var(--ink); font-size: 12.5px; font-weight: 700; }
+.bde-item-sub { margin-top: 3px; color: var(--ink-3); font-size: 10.5px; line-height: 1.5; word-break: break-all; }
+.bde-item-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; }
+.bde-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--ink-3) 12%, transparent); color: var(--ink-2); font-size: 9.5px; font-weight: 600; white-space: nowrap; }
+.bde-tag.ok { background: color-mix(in srgb, var(--green) 24%, transparent); color: var(--green-dark); }
+.bde-tag.warn { background: rgba(190, 140, 60, 0.18); color: #a06a1c; }
+.bde-empty { padding: 10px 2px; color: var(--ink-3); font-size: 11px; }
+.bde-error { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(190, 80, 60, 0.1); color: #a04232; font-size: 11px; word-break: break-all; }
+.bde-progress { margin-top: 10px; }
+.bde-progress-text { margin-bottom: 5px; color: var(--ink-2); font-size: 10.5px; word-break: break-all; }
+.bde-bar { height: 7px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--ink-3) 14%, transparent); }
+.bde-bar > i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--green), var(--green-dark)); transition: width 0.25s ease; }
+.bde-subtitle { margin: 12px 0 2px; color: var(--ink-2); font-size: 10.5px; font-weight: 700; letter-spacing: 0.3px; }
+.bde-more { display: flex; justify-content: center; padding: 4px 0 2px; }
+.bde-account-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.bde-acc-status { color: var(--ink-2); font-size: 11px; line-height: 1.55; }
+.bde-install-opts { margin-top: 7px; }
+@media (max-width: 760px) {
+  .bde-item { flex-direction: column; align-items: stretch; }
+  .bde-item-acts { justify-content: flex-start; }
+}
