@@ -267,6 +267,9 @@ function resolveMerged(versionId) {
 function detectLoader(json, id) {
   const main = String(json.mainClass || '').toLowerCase();
   const low = String(id || '').toLowerCase();
+  if (json && json.horizon) return 'horizon';
+  if (/^rust[-_ ]|^horizon|rust版mc/i.test(low)) return 'horizon';
+  if (/^bedrock[-_ ]/i.test(low)) return 'bedrock';
   if (low.includes('neoforge') || main.includes('neoforge')) return 'neoforge';
   if (low.includes('cleanroom') || main.includes('cleanroom')) return 'cleanroom';
   if (low.includes('quilt') || main.includes('quilt')) return 'quilt';
@@ -358,6 +361,14 @@ function renameVersion(oldId, newId) {
 
 function parseLoaderVersion(id, loader) {
   const s = String(id);
+  if (loader === 'horizon') {
+    const m = /Rust版MC[ _](.+)$/i.exec(s) || /^Rust[-_ ](.+)$/i.exec(s) || /^Horizon[-_ ](.+)$/i.exec(s);
+    return m ? m[1].trim() : '';
+  }
+  if (loader === 'bedrock') {
+    const m = /^Bedrock[-_ ](.+)$/i.exec(s);
+    return m ? m[1].trim() : '';
+  }
   if (loader === 'fabric') {
     let m = /fabric-loader-([^-]+(?:-[^-]+)*)-[^-]+$/.exec(s);
     if (m) return m[1];
@@ -414,6 +425,7 @@ function isPlausibleGameVersion(v, manifestIds = null) {
 // 同步快速推断基础 MC 版本（不联网）：处理 inheritsFrom 链、库坐标、文件夹名前缀
 function inferGameVersionFast(id, json, manifestIds = null, readParent = null) {
   if (!json) return '';
+  if (json.horizon) return String(json.horizon.game || '26.4.1');
   if (json._spruceBaseVersion) return String(json._spruceBaseVersion);
   if (json.type === 'old_beta' || json.type === 'old_alpha') return id;
   const valid = (v) => isPlausibleGameVersion(v, manifestIds);
@@ -571,7 +583,7 @@ function listInstalled() {
     const inheritedJar = json.inheritsFrom
       ? path.join(root, json.inheritsFrom, `${json.jar || json.inheritsFrom}.jar`)
       : null;
-    const installed = hasJar || Boolean(inheritedJar && fs.existsSync(inheritedJar));
+    const installed = loader === 'horizon' ? true : (hasJar || Boolean(inheritedJar && fs.existsSync(inheritedJar)));
     let modifiedAt = 0;
     try { modifiedAt = fs.statSync(path.join(root, id, `${id}.json`)).mtimeMs; } catch { /* ignore */ }
     const clientSha = json.downloads && json.downloads.client && json.downloads.client.sha1;
@@ -586,19 +598,45 @@ function listInstalled() {
       loaderVersion: parseLoaderVersion(id, loader),
       type: json.type || 'release',
       mainClass: json.mainClass || '',
-      javaMajor: Legacy.effectiveJavaMajor(id, json, null),
+      javaMajor: loader === 'horizon' ? null : Legacy.effectiveJavaMajor(id, json, null),
       installed,
       modifiedAt,
       path: path.join(root, id),
     });
+  }
+  // 实验性：把系统已安装的基岩版作为虚拟版本并入列表（Bedrock-版本号），与 Java 版本一起显示
+  if (process.platform === 'win32' && getConfig().bedrockAsVersion) {
+    try {
+      const b = require('./bedrock').cachedStatus();
+      if (b && b.installed) {
+        const ver = String(b.version || '').trim() || 'Installed';
+        out.push({
+          id: `Bedrock-${ver}`,
+          gameVersion: ver,
+          loader: 'bedrock',
+          loaderVersion: ver,
+          type: 'release',
+          mainClass: '',
+          javaMajor: null,
+          installed: true,
+          modifiedAt: Number(b.cachedAt) || 0,
+          path: '',
+          virtual: 'bedrock',
+        });
+      }
+    } catch { /* 基岩版状态读取失败不影响 Java 版本列表 */ }
   }
   out.sort((a, b) => b.modifiedAt - a.modifiedAt);
   return out;
 }
 
 function isInstalled(versionId) {
+  if (/^Bedrock-/i.test(String(versionId || ''))) {
+    try { return Boolean(require('./bedrock').cachedStatus().installed); } catch { return false; }
+  }
   const json = readVersionJson(versionId);
   if (!json) return false;
+  if (json.horizon) return true;
   const dir = versionDir(versionId);
   if (fs.existsSync(path.join(dir, `${versionId}.jar`))) return true;
   if (json.inheritsFrom) {

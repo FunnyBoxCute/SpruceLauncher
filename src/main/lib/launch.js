@@ -86,6 +86,8 @@ function findLoggingFile(chain) {
 }
 
 async function launch(versionId, account, options = {}, onEvent = () => {}) {
+  const hzRoot = M.readVersionJson(versionId);
+  if (hzRoot && hzRoot.horizon) return launchHorizon(versionId, hzRoot, options, onEvent);
   if (!account) throw new Error('请先登录账号');
   const cfg = getConfig();
   const rootDir = cfg.gameDir;
@@ -318,6 +320,58 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
   });
 
   return { pid: child.pid, logFile, pidMapKey: versionId, java: javaInfo };
+}
+
+// Rust版MC（Horizon）：不经过 Java，交给官方 horizon-launcher CLI 启动对应实例
+async function launchHorizon(versionId, rootJson, options = {}, onEvent = () => {}) {
+  const HZ = require('./horizon');
+  const rt = await HZ.ensureRuntime();
+  const hz = rootJson.horizon || {};
+  const target = { versionId, instance: hz.instance || '', tag: hz.tag || '', date: hz.date || '' };
+  if (!target.instance) throw new Error('该 Rust版MC 版本缺少 Horizon 实例信息，请重新安装');
+  const spec = await HZ.buildLaunchSpec(target);
+  const args = spec.args;
+  const logDir = P.ensureDir(P.logsDir());
+  const logFile = path.join(logDir, `launch-${versionId.replace(/[^\w.-]/g, '_')}-${Date.now()}.log`);
+  const logStream = fs.createWriteStream(logFile, { flags: 'a' });
+  logStream.write(`# ${new Date().toISOString()}\n# Horizon 运行时: ${rt.exe} (${rt.version || ''})\n# Version: ${versionId} → 实例 ${target.instance}${target.tag ? ` @ ${target.tag}` : ''}\n# Args: ${args.join(' ')}\n\n`);
+  if (spec.note) logStream.write(`${spec.note}\n`);
+  onEvent({ type: 'spawn', command: rt.exe, args, logFile, versionId, horizon: true, mode: spec.mode });
+  if (options.dryRun) {
+    logStream.write('# DRY RUN - not spawning\n');
+    logStream.end();
+    return { pid: null, logFile, versionId, args, horizon: true, dryRun: true, mode: spec.mode };
+  }
+  const env = { ...process.env };
+  const child = spawn(rt.exe, args, { cwd: P.dataRoot(), env, windowsHide: true, detached: true });
+  running.set(versionId, child);
+  const forward = (kind) => (buf) => {
+    const text = buf.toString();
+    logStream.write(text);
+    onEvent({ type: 'log', kind, text, versionId });
+  };
+  child.stdout.on('data', forward('out'));
+  child.stderr.on('data', forward('err'));
+  child.on('error', (err) => {
+    if (child.spruceStopping) {
+      logStream.write('\n[已由启动器结束]\n');
+      logStream.end();
+      onEvent({ type: 'exit', code: 0, stopped: true, versionId, logFile });
+      running.delete(versionId);
+      return;
+    }
+    logStream.write(`\n[启动失败] ${err.stack || err.message}\n`);
+    onEvent({ type: 'exit', code: -1, error: err.message, versionId, logFile });
+    running.delete(versionId);
+  });
+  child.on('close', (code, signal) => {
+    const stopped = Boolean(child.spruceStopping);
+    logStream.write(`\n[进程结束] code=${code} signal=${signal}${stopped ? ' stopped-by-launcher' : ''}\n`);
+    logStream.end();
+    onEvent({ type: 'exit', code: stopped ? 0 : (code === null ? -1 : code), signal, stopped, versionId, logFile });
+    running.delete(versionId);
+  });
+  return { pid: child.pid, logFile, pidMapKey: versionId, horizon: true, mode: spec.mode, runtime: rt.version };
 }
 
 function stop(versionId) {

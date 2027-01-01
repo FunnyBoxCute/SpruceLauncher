@@ -41,6 +41,10 @@
     selfUpdate: null,
     mods: { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' },
     cfMods: { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' },
+    hzMods: { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' },
+    hzTargets: [],
+    hzTarget: '',
+    hzRust: { loading: false, error: '', list: [], runtime: {}, account: {} },
     cfEditing: false,
     installedMods: [],
     bedrock: null,
@@ -298,6 +302,7 @@
       if (State.downloadTab === 'loaders') ensureLoaderVersions();
       if (State.downloadTab === 'mods') ensureModInit();
       if (State.downloadTab === 'bedrock' && !State.bedrock) loadBedrock();
+      if (State.downloadTab === 'rust') App.loadRustPanel();
     }
     if (page === 'worlds') loadWorlds();
     if (page === 'settings') refreshJava(false);
@@ -491,6 +496,8 @@
       if (ml) ml.addEventListener('change', () => { State.modFilters.loader = ml.value; State.modLoaderManual = true; });
       const ms = $('#modSortSelect');
       if (ms) ms.addEventListener('change', () => { State.modFilters.sort = ms.value; App.searchMods(true); });
+      const hzT = $('#hzTargetSelect');
+      if (hzT) hzT.addEventListener('change', () => { State.hzTarget = hzT.value; });
     }
 
     if (State.page === 'downloads' && State.downloadTab === 'bedrock') {
@@ -732,6 +739,12 @@
   };
 
   function defaultGameVersion() {
+    const selL = State.selectedVersionInfo && State.selectedVersionInfo.loader;
+    if (selL === 'bedrock' || selL === 'horizon') {
+      if (State.latest && State.latest.release) return State.latest.release;
+      const rel = State.versions.find((v) => v.type === 'release');
+      return rel ? rel.id : '';
+    }
     const looksMc = (v) => Boolean(v) && (/^\d+\.\d+/.test(v) || /^(?:b\d|a\d|rd-|Infdev|Indev)/.test(v) || State.versions.some((x) => x.id === v));
     if (State.selectedVersionInfo && looksMc(State.selectedVersionInfo.gameVersion)) return State.selectedVersionInfo.gameVersion;
     if (looksMc(State.selectedVersion)) return State.selectedVersion;
@@ -1988,7 +2001,7 @@
         title: opts.title || (kind === 'launch' ? '正在启动' : '正在安装'),
         kicker: opts.kicker || meta.kicker,
         sub: '',
-        returnPage: opts.returnPage || 'home',
+        returnPage: opts.returnPage || ((kind === 'mod' || kind === 'pack') ? 'downloads' : 'home'),
         launchId: opts.launchId || '',
         steps: (opts.steps || meta.steps).slice(),
         step: 0,
@@ -2601,6 +2614,7 @@
   }
 
   function activeModState() {
+    if (State.modProvider === 'horizon') return State.hzMods;
     return State.modProvider === 'curseforge' ? State.cfMods : State.mods;
   }
 
@@ -2610,7 +2624,9 @@
   }
 
   App.searchMods = async function (reset = true, targetPage) {
-    const isCf = State.modProvider === 'curseforge';
+    const provider = State.modProvider || 'modrinth';
+    const isCf = provider === 'curseforge';
+    const isHz = provider === 'horizon';
     if (isCf && !cfConfigured()) return;
     const m = activeModState();
     if (m.loading) return;
@@ -2640,7 +2656,9 @@
         limit,
         sort: State.modFilters.sort,
       };
-      const data = isCf ? await api.curseforge.search(opts) : await api.modrinth.search(opts);
+      const data = isHz
+        ? await api.horizon.search({ query: State.modFilters.query, kind: State.modProjectType || 'mod', offset: m.offset, limit, sort: State.modFilters.sort || 'default' })
+        : (isCf ? await api.curseforge.search(opts) : await api.modrinth.search(opts));
       m.items = data.hits || [];
       m.total = data.total || 0;
       m.page = page;
@@ -2663,7 +2681,26 @@
     return App.searchMods(false, Number(page));
   };
 
+  async function refreshHorizonTargets() {
+    try {
+      const list = await api.horizon.targets();
+      State.hzTargets = Array.isArray(list) ? list : [];
+    } catch { State.hzTargets = []; }
+    if (!State.hzTarget || !State.hzTargets.some((t) => t.versionId === State.hzTarget)) {
+      const pref = State.hzTargets.find((t) => t.versionId === State.selectedVersion) || State.hzTargets[0];
+      State.hzTarget = pref ? pref.versionId : '';
+    }
+  }
+
+  async function ensureHorizonInit() {
+    await refreshHorizonTargets();
+    if (State.page === 'downloads' && State.downloadTab === 'mods' && State.modProvider === 'horizon') renderDownloadPanel();
+    const ms = State.hzMods;
+    if (!ms.items.length && !ms.loading && !ms.error) App.searchMods(true);
+  }
+
   function ensureModInit() {
+    if (State.modProvider === 'horizon') { ensureHorizonInit(); return; }
     if (!State.modGameVersionManual && defaultGameVersion()) State.modFilters.gameVersion = defaultGameVersion();
     if (!State.modLoaderManual) State.modFilters.loader = defaultLoader();
     const ms = activeModState();
@@ -2731,11 +2768,113 @@
     })();
   }
 
+  App.loadRustPanel = async function (force = false) {
+    const st = State.hzRust;
+    if (!st) return;
+    if (st.loading) return;
+    if (!force && Array.isArray(st.list) && st.list.length) return;
+    st.loading = true;
+    st.error = '';
+    if (State.page === 'downloads' && State.downloadTab === 'rust') renderDownloadPanel();
+    try {
+      const [list, runtime, account] = await Promise.all([
+        api.loaders.versions('26.4.1', 'horizon'),
+        api.horizon && api.horizon.runtime ? api.horizon.runtime().catch(() => ({})) : Promise.resolve({}),
+        api.horizon && api.horizon.account ? api.horizon.account().catch(() => ({ signedIn: false, name: '' })) : Promise.resolve({ signedIn: false, name: '' }),
+      ]);
+      st.list = Array.isArray(list) ? list : [];
+      st.runtime = runtime || {};
+      st.account = account || {};
+      st.error = '';
+    } catch (err) {
+      st.error = window.U.errText ? window.U.errText(err) : String((err && err.message) || err);
+    } finally {
+      st.loading = false;
+      if (State.page === 'downloads' && State.downloadTab === 'rust') renderDownloadPanel();
+    }
+    try { await refreshHorizonTargets(); } catch { /* ignore */ }
+    if (State.page === 'downloads' && State.downloadTab === 'rust') renderDownloadPanel();
+  };
+
+  App.installRust = async function (date) {
+    const day = String(date || '').trim();
+    if (!day) return;
+    if (State.install.active) {
+      window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
+      return;
+    }
+    State.install = { active: true, versionId: `Rust版MC ${day}`, loader: 'horizon', percent: 0, stage: 'runtime', message: '准备安装', modApi: false };
+    InstallUI.begin('loader', {
+      title: `正在安装 Rust-${day}`,
+      kicker: '正在安装',
+      stageText: '准备 Horizon 运行时',
+      message: '首次安装会先下载官方 Horizon 运行时（约 30MB），随后下载 Rust 客户端构建（约 100MB）并创建独立实例。',
+      returnPage: 'downloads',
+    });
+    try {
+      const result = await api.loaders.install({ gameVersion: '26.4.1', loader: 'horizon', loaderVersion: day });
+      await App.loadVersions(false);
+      try { await App.selectVersion(result.id); } catch { /* ignore */ }
+      State.hzRust.list = [];
+      State.hzMods = { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' };
+      await App.loadRustPanel(true);
+      InstallUI.done({ text: `已安装 ${result.id}，并已自动选择该版本，可在「版本选择」里启动；模组与光影请到「模组 → Horizon（RUST MC）」下载。` });
+    } catch (err) {
+      InstallUI.fail(err);
+    } finally {
+      State.install.active = false;
+      State.install.modApi = false;
+      State.installToast = null;
+      if (State.page === 'downloads' && State.downloadTab === 'rust') renderDownloadPanel();
+    }
+  };
+
+  App.installHorizonMod = async function (projectId, title, opts = {}) {
+    if (State.install.active) {
+      window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
+      return false;
+    }
+    const projectType = opts.projectType || State.modProjectType || 'mod';
+    const typeLabels = { mod: '模组', modpack: '整合包', resourcepack: '资源包', shader: '光影', datapack: '数据包' };
+    const typeLabel = typeLabels[projectType] || '模组';
+    if (!State.hzTargets.length) await refreshHorizonTargets();
+    const target = State.hzTarget || (State.hzTargets[0] && State.hzTargets[0].versionId) || '';
+    if (!target) {
+      window.Components.toast({ type: 'error', title: '还没有 Rust版MC 版本', text: '请先到「下载 → 模组加载器」里安装 Horizon（Rust版MC）。' });
+      return false;
+    }
+    State.install = { active: true, versionId: title, loader: '', percent: 0, stage: 'mod', message: '向 Horizon 官方目录请求下载', modApi: false };
+    InstallUI.begin('mod', {
+      title: `正在安装 ${title}`,
+      sub: `Horizon（RUST MC）· ${typeLabel} · ${target}`,
+      stageText: '向 Horizon 官方目录请求下载',
+      message: '正在向 Horizon 官方目录请求下载并校验 SHA-256…',
+    });
+    try {
+      const result = await api.horizon.install({ projectId, versionId: target, projectType });
+      const items = Array.isArray(result.items) ? result.items : [];
+      const first = items[0] || {};
+      const file = first.file || title;
+      const enabledNotes = (result.enabled || []).map((e) => `${e.kind === 'shader' ? '光影' : '资源包'}已自动启用${e.ok ? '' : '（自动启用失败，可在 Horizon 启动器里手动开启）'}`);
+      const depCount = items.filter((i) => i.dependency).length;
+      InstallUI.done({ text: `${file}${depCount ? ` + ${depCount} 个依赖` : ''} 已安装到 ${target}${enabledNotes.length ? `，${enabledNotes.join('、')}` : ''}。` });
+      return true;
+    } catch (err) {
+      InstallUI.fail(err);
+      return false;
+    } finally {
+      State.install.active = false;
+      State.installToast = null;
+      State.modToast = null;
+    }
+  };
+
   App.installMod = async function (projectId, title, versionId = null, opts = {}) {
     if (State.install.active) {
       window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
       return false;
     }
+    if (State.modProvider === 'horizon') return App.installHorizonMod(projectId, title, opts);
     const isCf = State.modProvider === 'curseforge';
     const projectType = isCf ? 'mod' : (opts.projectType || State.modProjectType || 'mod');
     let worldDir = '';
@@ -3534,6 +3673,10 @@
   App.launchVersion = async function (id) {
     if (!id) {
       App.navigate('downloads');
+      return;
+    }
+    if (/^Bedrock-/i.test(String(id))) {
+      await App.launchBedrock();
       return;
     }
     if (State.runningId === id) {
@@ -4487,6 +4630,15 @@
         return;
       }
       const r = await api.bedrock.launch();
+      const bdId = State.selectedVersion && /^Bedrock-/i.test(State.selectedVersion) ? State.selectedVersion : '';
+      if (bdId) {
+        const nextMeta = { ...(State.settings.versionMeta || {}) };
+        nextMeta[bdId] = { ...(nextMeta[bdId] || {}), lastLaunched: Date.now() };
+        State.settings.versionMeta = nextMeta;
+        State.settings.hasLaunched = true;
+        try { await api.settings.set({ versionMeta: nextMeta, hasLaunched: true }); } catch { /* ignore */ }
+        App.renderShell();
+      }
       window.Components.toast({ type: 'success', title: '基岩版已启动', text: r.method === 'AppsFolder' ? '已通过系统应用入口启动。' : `启动方式：${r.method}` });
     } catch (err) {
       showError(err, '启动基岩版失败');
@@ -5376,7 +5528,58 @@
 
   // ---------------- Mod detail ----------------
 
+  App.openHorizonModDetail = async function (projectId) {
+    const modal = window.Components.modal({
+      title: '项目详情',
+      sub: '正在从 Horizon（RUST MC）目录获取项目信息…',
+      width: 'wide',
+      body: window.Components.loading('正在获取项目信息…'),
+    });
+    try {
+      const project = await api.horizon.project(projectId);
+      modal.card.querySelector('.modal-title').textContent = project.title || '模组详情';
+      modal.setSub(`${window.U.formatNumber(project.downloads || 0)} 次下载 · ${project.horizonKindLabel || '模组'} · ${project.author || ''} · Horizon（RUST MC）`);
+      const iconHtml = project.iconUrl
+        ? `<img src="${window.U.attr(project.iconUrl)}" alt="" style="width:100%;height:100%;object-fit:cover">`
+        : `<span class="fallback">${esc((project.title || '?')[0])}</span>`;
+      const cats = (project.categories || []).slice(0, 6).map((c) => `<span class="mod-cat">${esc(c)}</span>`).join('');
+      const versions = project.versions || [];
+      const versionRows = versions.slice(0, 12).map((v) => `<div class="mod-version-row">
+        <div class="mod-version-main">
+          <div class="mod-version-name">${esc(v.versionNumber)}${v.versionNumber === project.latestVersion ? ' <span class="badge badge-release">最新</span>' : ''}</div>
+          <div class="mod-version-meta">${esc((v.gameVersions || []).join(' · '))} · ${esc((v.loaders || []).join(' · '))}${v.file && v.file.size ? ` · ${window.U.formatBytes(v.file.size)}` : ''}${v.datePublished ? ` · ${esc(v.datePublished)}` : ''}</div>
+        </div>
+      </div>`).join('');
+      modal.setBody(`
+        <div style="display:flex;gap:14px;align-items:flex-start;margin-bottom:12px">
+          <span class="mod-icon" style="width:52px;height:52px;flex:0 0 52px;border-radius:15px">${iconHtml}</span>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:17px;font-weight:800">${esc(project.title)}</div>
+            <div class="muted" style="font-size:10.5px;margin-top:2px">by ${esc(project.author || '未知作者')}</div>
+            <div class="mod-cats" style="margin-top:7px">${cats}</div>
+          </div>
+        </div>
+        <p style="color:var(--ink-2);font-size:11px;line-height:1.7;margin:0 0 12px;white-space:pre-wrap">${esc(String(project.description || '').slice(0, 1800))}</p>
+        <div class="status-line" style="margin-bottom:12px">分类：${esc(project.horizonKindLabel || '模组')} · 安装时由 Horizon 官方启动器自动挑选兼容版本并校验 SHA-256${State.hzTarget ? ` · 将安装到 ${esc(State.hzTarget)}` : ''}。</div>
+        <div class="modal-section-title" style="margin-top:0">可用版本 <span class="muted" style="font-weight:400">（${versions.length}）</span></div>
+        ${versions.length ? `<div class="mod-version-list">${versionRows}</div>` : `<div class="panel">${window.Components.empty('box', '暂无版本', '')}</div>`}
+        <div class="modal-actions" style="margin-top:12px">
+          <button class="btn btn-primary btn-sm" data-mact="install">安装到 ${esc(State.hzTarget || 'Rust版MC')}</button>
+          <button class="btn btn-ghost btn-sm" data-mact="source">项目主页</button>
+        </div>`);
+      window.mountIcons(modal.card);
+      const instBtn = modal.card.querySelector('[data-mact="install"]');
+      if (instBtn) instBtn.addEventListener('click', () => { modal.close(); App.installMod(projectId, project.title, null, { projectType: State.modProjectType || 'mod' }); });
+      const src = modal.card.querySelector('[data-mact="source"]');
+      if (src) src.addEventListener('click', () => api.shell.external(project.source_url));
+    } catch (err) {
+      modal.setSub('');
+      modal.setBody(window.Components.empty('alert', '获取模组详情失败', window.U.errText(err)));
+    }
+  };
+
   App.openModDetail = async function (projectId) {
+    if (State.modProvider === 'horizon') return App.openHorizonModDetail(projectId);
     const isCf = State.modProvider === 'curseforge';
     const providerApi = isCf ? api.curseforge : api.modrinth;
     const providerName = isCf ? 'CurseForge' : 'Modrinth';
@@ -5460,6 +5663,7 @@
         if (State.downloadTab === 'loaders') ensureLoaderVersions();
         if (State.downloadTab === 'mods') ensureModInit();
         if (State.downloadTab === 'bedrock' && !State.bedrock) loadBedrock();
+        if (State.downloadTab === 'rust') App.loadRustPanel();
         break;
       case 'news-dot':
         State.newsIndex = Number(el.dataset.index) || 0;
@@ -5621,8 +5825,9 @@
         State.versionHub.activeId = id;
         $$('.vh-row').forEach((row) => row.classList.toggle('active', row === el));
         if (!external) {
+          if (!State.installed.some((v) => v.id === id)) { try { await App.loadVersions(false); } catch { /* ignore */ } }
           await App.selectVersion(id);
-          $$('.vh-row').forEach((row) => row.classList.toggle('selected', row.dataset.id === id && row.dataset.external === '0'));
+          $('.vh-row').forEach((row) => row.classList.toggle('selected', row.dataset.id === id && row.dataset.external === '0'));
         }
         break;
       }
@@ -5675,6 +5880,13 @@
       case 'loader-install':
         await App.installLoader(el.dataset.loader);
         break;
+      case 'rust-refresh':
+        State.hzRust.list = [];
+        await App.loadRustPanel(true);
+        break;
+      case 'rust-install':
+        await App.installRust(el.dataset.date || '');
+        break;
       case 'loader-retry': {
         const key = el.dataset.loader;
         if (key) {
@@ -5701,9 +5913,10 @@
       case 'mod-provider': {
         State.modProvider = el.dataset.provider;
         State.cfEditing = false;
+        if (State.modProvider === 'horizon' && !['mod', 'shader', 'resourcepack', 'modpack'].includes(State.modProjectType)) State.modProjectType = 'mod';
         activeModState().error = '';
         renderDownloadPanel();
-        if (State.modProvider === 'modrinth') ensureModInit();
+        if (State.modProvider === 'modrinth' || State.modProvider === 'horizon') ensureModInit();
         else if (cfConfigured()) App.searchMods(true);
         break;
       }
@@ -5843,6 +6056,26 @@
       case 'music-next': if (window.Sfx) window.Sfx.nextTrack(); break;
       case 'music-toggle': if (window.Sfx) window.Sfx.toggleMusic(); break;
       case 'music-play': if (window.Sfx) window.Sfx.playTrack(Number(el.dataset.index) || 0); break;
+      case 'toggle-bedrock-version': {
+        const next = !(State.settings && State.settings.bedrockAsVersion);
+        try {
+          if (next) { try { await api.bedrock.detect(); } catch { /* 检测失败时按未安装处理 */ } }
+          const patch = { bedrockAsVersion: next };
+          if (!next && /^Bedrock-/i.test(String(State.selectedVersion || ''))) patch.selectedVersion = '';
+          State.settings = await api.settings.set(patch);
+          if (patch.selectedVersion === '') { State.selectedVersion = ''; State.selectedVersionInfo = null; }
+          await App.loadVersions(true);
+          State.versionHub.loaded = false;
+          if (State.page === 'versionhub') { await loadVersionFolders(); renderPage(); }
+          else if (State.page === 'settings' || State.page === 'more') renderPage();
+          window.Components.toast({
+            type: 'success',
+            title: next ? '基岩版已并入版本列表' : '已从版本列表移除基岩版',
+            text: next ? '版本列表中会显示 Bedrock-版本号，选中后点「启动游戏」即可启动基岩版。' : '',
+          });
+        } catch (err) { showError(err, '保存设置失败'); }
+        break;
+      }
       case 'toggle-beta': {
         const next = !(State.settings && State.settings.betaMode);
         try {
@@ -6157,6 +6390,7 @@
         if (State.modProjectType !== nextType) {
           State.modProjectType = nextType;
           State.mods = { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' };
+          State.hzMods = { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' };
           State.modFilters.query = '';
           State.modFilters.sort = 'default';
         }
@@ -6173,6 +6407,7 @@
         State.modFilters.gameVersion = '';
         State.modFilters.loader = '';
         State.modFilters.sort = 'default';
+        State.hzMods = { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' };
         // 保持重置后的「全部游戏版本 / 全部加载器」，不被版本列表刷新自动填回默认值
         State.modGameVersionManual = true;
         State.modLoaderManual = true;

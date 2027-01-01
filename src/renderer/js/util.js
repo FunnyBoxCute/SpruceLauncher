@@ -90,7 +90,7 @@
   };
 
   U.loaderName = function (loader) {
-    return ({ vanilla: '原版', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt', optifine: 'OptiFine', liteloader: 'LiteLoader', cleanroom: 'Cleanroom' })[loader] || loader || '原版';
+    return ({ vanilla: '原版', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt', optifine: 'OptiFine', liteloader: 'LiteLoader', cleanroom: 'Cleanroom', horizon: 'Horizon', bedrock: '基岩版' })[loader] || loader || '原版';
   };
 
   U.typeName = function (type) {

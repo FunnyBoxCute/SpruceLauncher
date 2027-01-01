@@ -95,6 +95,27 @@ async function detectWindows() {
   };
 }
 
+function statusCacheFile() {
+  return path.join(P.cacheDir(), 'bedrock-status.json');
+}
+
+function writeStatusCache(info) {
+  try {
+    P.ensureDir(P.cacheDir());
+    fs.writeFileSync(statusCacheFile(), JSON.stringify({
+      installed: Boolean(info && info.installed),
+      version: String((info && info.version) || ''),
+      name: String((info && info.name) || ''),
+      path: String((info && info.path) || ''),
+      cachedAt: Date.now(),
+    }));
+  } catch { /* ignore */ }
+}
+
+function cachedStatus() {
+  try { return JSON.parse(fs.readFileSync(statusCacheFile(), 'utf8')); } catch { return { installed: false }; }
+}
+
 async function detect() {
   if (process.platform !== 'win32') {
     return {
@@ -104,9 +125,13 @@ async function detect() {
     };
   }
   try {
-    return await detectWindows();
+    const info = await detectWindows();
+    writeStatusCache(info);
+    return info;
   } catch (err) {
-    return { platform: 'windows', installed: false, editions: [], error: err.message };
+    const info = { platform: 'windows', installed: false, editions: [], error: err.message };
+    writeStatusCache(info);
+    return info;
   }
 }
 
@@ -317,5 +342,5 @@ async function downloadVersion({ version, arch = 'x64', mirror = 'cn', onProgres
 
 module.exports = {
   detect, launch, downloadInstaller, runInstaller, latest, installerPath, INSTALLER_URL, STORE_URL,
-  listVersions, downloadVersion, CDN_MIRRORS,
+  listVersions, downloadVersion, CDN_MIRRORS, cachedStatus, writeStatusCache,
 };

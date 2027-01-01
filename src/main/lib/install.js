@@ -446,6 +446,9 @@ async function fetchCleanroomVersions() {
 }
 
 async function fetchLoaderVersions(gameVersion, loader) {
+  if (loader === 'horizon') {
+    return require('./horizon').listVersions();
+  }
   if (loader === 'fabric') {
     const data = await H.json(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}`, { errorContext: { action: '获取版本列表' } });
     return data.map((it) => ({
@@ -664,6 +667,9 @@ async function runOptiFineInstaller(installerJar, gameDir, javaPath, onProgress,
 
 async function installLoader(gameVersion, loader, loaderVersion, { onProgress, javaPath } = {}) {
   Cancel.check();
+  if (loader === 'horizon') {
+    return require('./horizon').installVersion(loaderVersion, { onProgress });
+  }
   const cfg = getConfig();
   const root = cfg.gameDir;
   if (!M.isInstalled(gameVersion)) {

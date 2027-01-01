@@ -156,6 +156,15 @@ contextBridge.exposeInMainWorld('api', {
     versions: (id, opts) => invoke('curseforge:versions', id, opts),
     install: (payload) => invoke('curseforge:install', payload),
   },
+  horizon: {
+    targets: () => invoke('horizon:targets'),
+    search: (opts) => invoke('horizon:search', opts),
+    project: (id) => invoke('horizon:project', id),
+    install: (payload) => invoke('horizon:install', payload),
+    installed: (versionId) => invoke('horizon:installed', versionId),
+    account: () => invoke('horizon:account'),
+    runtime: () => invoke('horizon:runtime'),
+  },
   bedrock: {
     detect: () => invoke('bedrock:detect'),
     latest: () => invoke('bedrock:latest'),

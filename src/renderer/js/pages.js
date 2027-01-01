@@ -14,6 +14,7 @@
     { key: 'optifine', name: 'OptiFine', icon: 'assets/loaders/optifine.svg', desc: '高清修复与光影支持，为原版客户端打补丁' },
     { key: 'liteloader', name: 'LiteLoader', icon: 'assets/loaders/liteloader.svg', desc: '轻量级老版本模组加载器，支持 1.5.2 – 1.12.2' },
     { key: 'cleanroom', name: 'Cleanroom', icon: 'assets/loaders/cleanroom.svg', desc: 'Forge 1.12.2 的现代化分支，运行于 Java 25' },
+    { key: 'horizon', name: 'Horizon（Rust版MC）', icon: 'assets/loaders/horizon.svg', desc: 'Rust 从零重写的 Minecraft 客户端，自带模组 / 光影 / 资源包体系' },
   ];
 
   P.LOADERS = LOADERS;
@@ -85,11 +86,12 @@
       ['mods', '模组'],
     ];
     if (window.U.isWindows()) tabs.push(['bedrock', '基岩版']);
+    tabs.push(['rust', 'Rust版MC']);
     return `<section class="page downloads">
       <div class="page-head">
         <div>
           <h1 class="page-title">下载</h1>
-          <p class="page-sub">Java 原版（含快照 / 预发布 / 远古版本）、Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom、Modrinth / CurseForge 模组${window.U.isWindows() ? '与基岩版' : ''}。</p>
+          <p class="page-sub">Java 原版（含快照 / 预发布 / 远古版本）、Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom、Modrinth / CurseForge 模组、Rust版MC（Horizon）${window.U.isWindows() ? '与基岩版' : ''}。</p>
         </div>
         <div class="page-head-actions">
           <button class="btn btn-ghost btn-sm" data-act="open-game-dir">打开目录</button>
@@ -107,6 +109,7 @@
     if (tab === 'versions') return P.versionPanel(app);
     if (tab === 'loaders') return P.loaderPanel(app);
     if (tab === 'mods') return P.modPanel(app);
+    if (tab === 'rust') return P.rustPanel(app);
     if (tab === 'bedrock' && window.U.isWindows()) return P.bedrockPanel(app);
     return P.versionPanel(app);
   };
@@ -246,27 +249,31 @@
     const rows = list.map((v) => {
       const meta = metaOf(v.id);
       const fav = favSet.has(v.id);
-      const selected = !external && v.id === s.selectedVersion;
+      const vExt = external && !v.virtual;
+      const isBd = v.virtual === 'bedrock';
+      const selected = !vExt && v.id === s.selectedVersion;
       const active = v.id === vh.activeId;
-      const loaderExt = ['quilt', 'optifine', 'liteloader', 'cleanroom'].includes(v.loader) ? 'svg' : 'png';
+      const loaderExt = ['quilt', 'optifine', 'liteloader', 'cleanroom', 'horizon', 'bedrock'].includes(v.loader) ? 'svg' : 'png';
       const loaderIcon = v.loader && v.loader !== 'vanilla' ? `assets/loaders/${v.loader}.${loaderExt}` : '';
       const iconHtml = v.icon
         ? `<img src="${attr(v.icon)}" alt="">`
         : loaderIcon
           ? `<img src="${attr(loaderIcon)}" alt="" onerror="this.style.display='none'">`
           : `<span class="vh-icon-fallback" data-icon="box" data-icon-size="18"></span>`;
-      const info = [
-        window.U.typeName(v.type),
-        v.gameVersion && v.gameVersion !== v.id ? v.gameVersion : v.id,
-        `${window.U.loaderName(v.loader)}${v.loaderVersion && !String(v.id).includes(v.loaderVersion) ? ` ${v.loaderVersion}` : ''}`,
-        v.javaMajor ? `Java ${v.javaMajor}` : '',
-        v.savesCount ? `${v.savesCount} 存档` : '无存档',
-        v.modsCount ? `${v.modsCount} 模组` : '无模组',
-        window.U.formatBytes(v.size || 0),
-        meta.lastLaunched ? `上次启动 ${window.U.timeAgo(meta.lastLaunched)}` : '',
-      ].filter(Boolean);
-      const tip = `单击选择${external ? '' : ' · 双击启动'}${meta.note ? `\n${meta.note}` : ''}\n${info.join(' · ')}`;
-      return `<div class="vh-row vhx-row ${selected ? 'selected' : ''} ${active ? 'active' : ''} ${fav ? 'is-fav' : ''}" data-act="vh-select" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" title="${attr(tip)}">
+      const info = isBd
+        ? ['基岩版（系统已安装）', v.gameVersion || v.id]
+        : [
+          window.U.typeName(v.type),
+          v.gameVersion && v.gameVersion !== v.id ? v.gameVersion : v.id,
+          `${window.U.loaderName(v.loader)}${v.loaderVersion && !String(v.id).includes(v.loaderVersion) ? ` ${v.loaderVersion}` : ''}`,
+          v.javaMajor ? `Java ${v.javaMajor}` : '',
+          v.savesCount ? `${v.savesCount} 存档` : '无存档',
+          v.modsCount ? `${v.modsCount} 模组` : '无模组',
+          window.U.formatBytes(v.size || 0),
+          meta.lastLaunched ? `上次启动 ${window.U.timeAgo(meta.lastLaunched)}` : '',
+        ].filter(Boolean);
+      const tip = `单击选择${vExt ? '' : ' · 双击启动'}${meta.note ? `\n${meta.note}` : ''}\n${info.join(' · ')}${isBd ? '\n双击或点「启动游戏」即可启动基岩版' : ''}`;
+      return `<div class="vh-row vhx-row ${selected ? 'selected' : ''} ${active ? 'active' : ''} ${fav ? 'is-fav' : ''}" data-act="vh-select" data-id="${attr(v.id)}" data-external="${vExt ? '1' : '0'}" data-virtual="${v.virtual ? '1' : '0'}" title="${attr(tip)}">
         <span class="vh-icon vhx-ico">${iconHtml}</span>
         <div class="vhx-main">
           <div class="vhx-line">
@@ -280,10 +287,10 @@
         </div>
         <div class="vh-actions vhx-acts">
           <button type="button" class="vh-act ${fav ? 'active' : ''}" data-act="favorite-version" data-id="${attr(v.id)}" title="${fav ? '取消喜欢' : '喜欢这个版本'}" aria-label="喜欢这个版本"><span data-icon="heart" data-icon-size="15"></span></button>
-          ${external ? '' : `<button type="button" class="vh-act" data-act="quick-export" data-id="${attr(v.id)}" title="导出整合包" aria-label="导出整合包"><span data-icon="pack" data-icon-size="15"></span></button><button type="button" class="vh-act" data-act="quick-server" data-id="${attr(v.id)}" title="一键开服（服务端）" aria-label="一键开服"><span data-icon="server" data-icon-size="15"></span></button>`}
-          ${external ? '' : `<button type="button" class="vh-act" data-act="upgrade-version" data-id="${attr(v.id)}" title="升级 / 重装" aria-label="升级或重装"><span data-icon="upgrade" data-icon-size="16"></span></button>`}
-          ${external ? '' : `<button type="button" class="vh-act danger" data-act="delete-version" data-id="${attr(v.id)}" title="删除版本" aria-label="删除版本"><span data-icon="trash" data-icon-size="15"></span></button>`}
-          <button type="button" class="vh-act" data-act="version-settings" data-id="${attr(v.id)}" data-external="${external ? '1' : '0'}" data-root="${attr(folder ? folder.path : '')}" title="版本设置" aria-label="版本设置"><span data-icon="settings" data-icon-size="15"></span></button>
+          ${vExt || isBd ? '' : `<button type="button" class="vh-act" data-act="quick-export" data-id="${attr(v.id)}" title="导出整合包" aria-label="导出整合包"><span data-icon="pack" data-icon-size="15"></span></button><button type="button" class="vh-act" data-act="quick-server" data-id="${attr(v.id)}" title="一键开服（服务端）" aria-label="一键开服"><span data-icon="server" data-icon-size="15"></span></button>`}
+          ${vExt || isBd ? '' : `<button type="button" class="vh-act" data-act="upgrade-version" data-id="${attr(v.id)}" title="升级 / 重装" aria-label="升级或重装"><span data-icon="upgrade" data-icon-size="16"></span></button>`}
+          ${vExt || isBd ? '' : `<button type="button" class="vh-act danger" data-act="delete-version" data-id="${attr(v.id)}" title="删除版本" aria-label="删除版本"><span data-icon="trash" data-icon-size="15"></span></button>`}
+          ${isBd ? '' : `<button type="button" class="vh-act" data-act="version-settings" data-id="${attr(v.id)}" data-external="${vExt ? '1' : '0'}" data-root="${attr(folder ? folder.path : '')}" title="版本设置" aria-label="版本设置"><span data-icon="settings" data-icon-size="15"></span></button>`}
         </div>
       </div>`;
     }).join('');
@@ -370,7 +377,7 @@
         ${LOADERS.map((l) => P.loaderCard(app, l)).join('')}
       </div>
       <div class="panel" style="margin-top:13px;padding:12px 15px">
-        <div class="status-line" style="margin:0"><span>Forge / NeoForge / OptiFine / Cleanroom 会调用官方安装器（OptiFine 为原版客户端打补丁），首次安装可能需要几十秒到几分钟；Cleanroom 仅支持 1.12.2 并自动准备 Java 25。Fabric / Quilt / LiteLoader 为直接下载并合成配置，速度更快。</span></div>
+        <div class="status-line" style="margin:0"><span>Forge / NeoForge / OptiFine / Cleanroom 会调用官方安装器（OptiFine 为原版客户端打补丁），首次安装可能需要几十秒到几分钟；Cleanroom 仅支持 1.12.2 并自动准备 Java 25。Fabric / Quilt / LiteLoader 为直接下载并合成配置，速度更快。Horizon（Rust版MC）会下载官方 Horizon 运行时，再由官方启动器下载 Rust 客户端（约 100MB）并创建独立实例，不需要 Java。</span></div>
       </div>
     `;
   };
@@ -386,7 +393,7 @@
     if (loading) note = '正在获取版本列表…';
     else if (errMsg) note = `获取版本列表失败：${errMsg}`;
     else if (Array.isArray(data)) {
-      if (!data.length) note = `没有适用于 ${s.baseVersion} 的 ${l.name} 版本`;
+      if (!data.length) note = l.key === 'horizon' ? `暂时没有可用的 ${l.name} 版本` : `没有适用于 ${s.baseVersion} 的 ${l.name} 版本`;
       else {
         const stable = data.find((v) => v.stable);
         note = `最新 ${data[0].version}${stable ? ` · 稳定版 ${stable.version}` : ' · 暂无稳定版'} · 共 ${data.length} 个`;
@@ -420,6 +427,12 @@
     ['shader', '光影'],
     ['datapack', '数据包'],
   ];
+  const HZ_SEARCH_PLACEHOLDERS = {
+    mod: '搜索 Horizon 模组，例如 Jade、AutoPickup',
+    shader: '搜索 Horizon 光影，例如 Montarc、Aurora Glow',
+    resourcepack: '搜索 Horizon 资源包',
+    modpack: '搜索 Horizon 整合包',
+  };
   const MOD_SEARCH_PLACEHOLDERS = {
     mod: '搜索模组，例如 Sodium、JEI',
     modpack: '搜索整合包，例如 Fabulously Optimized',
@@ -432,13 +445,14 @@
     const s = app.state;
     const provider = s.modProvider || 'modrinth';
     const isModrinth = provider === 'modrinth';
+    const isHorizon = provider === 'horizon';
     const modType = s.modProjectType || 'mod';
-    const filterLoader = !isModrinth || modType === 'mod' || modType === 'modpack';
+    const filterLoader = !isHorizon && (!isModrinth || modType === 'mod' || modType === 'modpack');
     const f = s.modFilters;
     const cfg = s.settings || {};
     const cfReady = Boolean(String(cfg.curseforgeApiKey || '').trim() || String(cfg.curseforgeApiBase || '').trim());
     const cfShow = cfReady && !s.cfEditing;
-    const showToolbar = isModrinth || (provider === 'curseforge' && cfShow);
+    const showToolbar = isModrinth || isHorizon || (provider === 'curseforge' && cfShow);
     const sortActions = `
           <div class="mod-sort-actions">
             <select class="input" id="modSortSelect" style="height:38px;font-size:11px">
@@ -453,22 +467,29 @@
             ${MOD_TYPE_MENUS.map(([k, n]) => `<button data-act="mod-type" data-type="${k}" class="${modType === k ? 'active' : ''}">${n}</button>`).join('')}
           </div>
           ${sortActions}
-        </div>` : '';
+        </div>` : (isHorizon ? `
+        <div class="toolbar mod-type-row" style="margin-bottom:10px">
+          <div class="segmented" id="modTypeSegmented">
+            ${[['mod', '模组'], ['shader', '光影'], ['resourcepack', '资源包'], ['modpack', '整合包']].map(([k, n]) => `<button data-act="mod-type" data-type="${k}" class="${modType === k ? 'active' : ''}">${n}</button>`).join('')}
+          </div>
+          ${sortActions}
+        </div>` : '');
     const toolbar = `
         <div class="toolbar">
           <div class="search-box" style="max-width:280px">
-            <input class="input" id="modSearchInput" placeholder="${attr(isModrinth ? (MOD_SEARCH_PLACEHOLDERS[modType] || MOD_SEARCH_PLACEHOLDERS.mod) : MOD_SEARCH_PLACEHOLDERS.mod)}" value="${attr(f.query || '')}">
+            <input class="input" id="modSearchInput" placeholder="${attr(isHorizon ? (HZ_SEARCH_PLACEHOLDERS[modType] || HZ_SEARCH_PLACEHOLDERS.mod) : (isModrinth ? (MOD_SEARCH_PLACEHOLDERS[modType] || MOD_SEARCH_PLACEHOLDERS.mod) : MOD_SEARCH_PLACEHOLDERS.mod))}" value="${attr(f.query || '')}">
           </div>
-          <select class="input" id="modGameVersionSelect" style="height:38px;font-size:11px">
+          ${isHorizon ? '' : `<select class="input" id="modGameVersionSelect" style="height:38px;font-size:11px">
             <option value="" ${!f.gameVersion ? 'selected' : ''}>全部游戏版本</option>
             ${app.modGameVersionOptions().map((v) => `<option value="${attr(v)}" ${v === f.gameVersion ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-          </select>
+          </select>`}
           ${filterLoader ? `<select class="input" id="modLoaderSelect" style="height:38px;font-size:11px">
             <option value="" ${!f.loader ? 'selected' : ''}>全部加载器</option>
             ${[['fabric', 'Fabric'], ['forge', 'Forge'], ['neoforge', 'NeoForge'], ['quilt', 'Quilt']].map(([k, n]) => `<option value="${k}" ${k === f.loader ? 'selected' : ''}>${n}</option>`).join('')}
           </select>` : ''}
           ${typeMenu ? '' : sortActions}
         </div>
+        ${isHorizon ? P.horizonTargetBar(app) : ''}
         <div id="modResults">${P.modResults(app)}</div>`;
     const cfSetup = `
         <div class="provider-note">
@@ -490,6 +511,7 @@
         <div class="segmented" id="modProvider">
           <button data-act="mod-provider" data-provider="modrinth" class="${provider === 'modrinth' ? 'active' : ''}">Modrinth</button>
           <button data-act="mod-provider" data-provider="curseforge" class="${provider === 'curseforge' ? 'active' : ''}">CurseForge</button>
+          <button data-act="mod-provider" data-provider="horizon" class="${provider === 'horizon' ? 'active' : ''}">Horizon（RUST MC）</button>
         </div>
       </div>
       ${typeMenu}
@@ -500,17 +522,95 @@
             <button class="btn btn-ghost btn-sm" data-act="cf-edit" style="margin-left:8px">修改配置</button>
           </div>
         </div>` : ''}
+      ${provider === 'horizon' ? `
+        <div class="provider-note" style="margin-top:12px">
+          <div>HORIZON（RUST MC）目录 · 模组 / 光影 / 资源包由 Horizon 官方启动器校验 SHA-256 后装进所选的 Rust版MC 版本；光影与资源包下载后自动启用。</div>
+        </div>` : ''}
     `;
+  };
+
+  // ---------------- Rust版MC（Horizon） ----------------
+
+  P.rustPanel = function (app) {
+    const s = app.state;
+    const st = s.hzRust || {};
+    const list = Array.isArray(st.list) ? st.list : [];
+    const targets = Array.isArray(s.hzTargets) ? s.hzTargets : [];
+    const installedDates = new Set(targets.map((t) => t.date));
+    const installing = s.install && s.install.active && s.install.loader === 'horizon';
+    const rt = st.runtime || {};
+    const acc = st.account || {};
+    const runtimeText = rt.ready
+      ? `运行时已就绪${rt.version ? ` · horizon-launcher ${esc(rt.version)}` : ''}`
+      : (rt.loading ? '正在准备运行时…' : '安装版本时会自动下载官方 Horizon 运行时（约 30MB，校验 SHA-256）');
+    const accountText = acc.signedIn
+      ? `已登录正版账号：${esc(acc.name || '')}`
+      : '尚未登录正版账号：首次启动时会在启动日志里给出登录链接与验证码，按提示在浏览器完成登录后再点一次启动即可。';
+    let body = '';
+    if (st.loading && !list.length) body = window.Components.loading('正在获取 Horizon 版本列表…');
+    else if (st.error && !list.length) {
+      body = `<div class="panel">${window.Components.empty('alert', '获取版本列表失败', st.error)}<div style="display:flex;justify-content:center;padding:0 0 10px"><button class="btn btn-soft btn-sm" data-act="rust-refresh">重试</button></div></div>`;
+    } else if (!list.length) {
+      body = `<div class="panel">${window.Components.empty('box', '暂时没有可用的 Horizon 版本', '稍后点「刷新列表」再试。')}</div>`;
+    } else {
+      body = `<div class="rust-list">${list.map((v) => {
+        const has = installedDates.has(v.date);
+        return `<div class="rust-row">
+          <div class="rust-main">
+            <div class="rust-title">${esc(v.label || `Nightly ${v.date}`)}${has ? '<span class="rust-tag">已安装</span>' : ''}${v.prerelease ? '<span class="rust-tag pre">Beta</span>' : ''}</div>
+            <div class="rust-sub">版本日期 ${esc(v.date)}${v.build ? ` · 构建 ${esc(v.build)}` : ''}${v.publishedAt ? ` · 发布于 ${esc(String(v.publishedAt).slice(0, 10))}` : ''}</div>
+          </div>
+          <div class="rust-acts">
+            <button class="btn ${has ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="rust-install" data-date="${attr(v.date)}" ${installing ? 'disabled' : ''}>${installing ? '安装中…' : (has ? '重新安装' : '安装')}</button>
+          </div>
+        </div>`;
+      }).join('')}</div>`;
+    }
+    return `<div class="feature-card rust-hero">
+        <div class="rust-hero-head">
+          <span class="loader-icon"><img src="assets/loaders/horizon.svg" alt="Horizon"></span>
+          <div>
+            <h2 class="rust-hero-title">Rust版MC（Horizon）</h2>
+            <p class="rust-hero-desc">用 Rust 从零重写的 Minecraft 客户端：自带模组 / 光影 / 资源包体系，不需要 Java。在这里安装后即可像普通版本一样在「版本选择」里启动；模组与光影在「下载 → 模组 → Horizon（RUST MC）」里下载。</p>
+          </div>
+        </div>
+        <div class="rust-status">
+          <span class="rust-status-item"><b>运行时</b>${runtimeText}</span>
+          <span class="rust-status-item"><b>账号</b>${accountText}</span>
+        </div>
+      </div>
+      <div class="panel rust-bar">
+        <span class="status-line" style="margin:0"><span>版本来自 Horizon 官方 GitHub Releases 的 Nightly 构建；安装会下载构建（首次约 100MB）并在 Horizon 数据目录创建一个独立实例。</span></span>
+        <button class="btn btn-ghost btn-sm" data-act="rust-refresh" ${st.loading ? 'disabled' : ''}>${st.loading ? '刷新中…' : '刷新列表'}</button>
+      </div>
+      <div id="rustList" style="margin-top:12px">${body}</div>`;
+  };
+
+  P.horizonTargetBar = function (app) {
+    const s = app.state;
+    const targets = Array.isArray(s.hzTargets) ? s.hzTargets : [];
+    if (!targets.length) {
+      return `<div class="status-line" style="margin:0 0 10px"><span>还没有 Rust版MC（Horizon）版本：先到「下载 → Rust版MC」里安装一个 Horizon 版本，再回来下载模组和光影。</span></div>`;
+    }
+    return `<div class="toolbar" style="margin-bottom:10px">
+        <span class="muted" style="font-size:11px">安装到</span>
+        <select class="input" id="hzTargetSelect" style="height:34px;font-size:11px;max-width:320px">
+          ${targets.map((t) => `<option value="${attr(t.versionId)}" ${t.versionId === (s.hzTarget || '') ? 'selected' : ''}>${esc(t.versionId)}</option>`).join('')}
+        </select>
+        <span class="muted" style="font-size:10px">模组 / 光影 / 资源包会装进该版本对应的 Horizon 实例</span>
+      </div>`;
   };
 
   P.modResults = function (app) {
     const s = app.state;
     const isCf = s.modProvider === 'curseforge';
-    const m = (isCf ? (s.cfMods || {}) : s.mods) || {};
+    const isHz = s.modProvider === 'horizon';
+    const m = (isHz ? (s.hzMods || {}) : isCf ? (s.cfMods || {}) : (s.mods || {})) || {};
     const items = m.items || [];
-    if (m.loading && !items.length) return window.Components.loading(`正在从 ${isCf ? 'CurseForge' : 'Modrinth'} 获取模组…`);
+    const sourceName = isHz ? 'Horizon（RUST MC）' : (isCf ? 'CurseForge' : 'Modrinth');
+    if (m.loading && !items.length) return window.Components.loading(`正在从 ${sourceName} 获取${isHz ? '内容' : '模组'}…`);
     if (m.error) return `<div class="panel">${window.Components.empty('alert', '搜索失败', m.error)}</div>`;
-    if (!items.length) return `<div class="panel">${window.Components.empty('box', isCf ? '没有找到模组' : '没有找到匹配的内容', '尝试更换关键词、游戏版本或分类。')}</div>`;
+    if (!items.length) return `<div class="panel">${window.Components.empty('box', isCf ? '没有找到模组' : '没有找到匹配的内容', isHz ? '换个关键词或类型试试；目录来自 Horizon 官方模组仓库。' : '尝试更换关键词、游戏版本或分类。')}</div>`;
     const limit = m.limit || 20;
     const totalPages = Math.ceil((m.total || 0) / limit);
     let pagination = '';
@@ -1349,6 +1449,7 @@
     const fwOn = Boolean(s.settings && s.settings.fireworkDanmaku);
     const liteOn = Boolean(s.settings && s.settings.liteMode);
     const betaOn = Boolean(s.settings && s.settings.betaMode);
+    const bdVerOn = Boolean(s.settings && s.settings.bedrockAsVersion);
     const anyLocalOn = Boolean(s.settings && s.settings.seedmapAnyLocal);
     const sm3dOn = Boolean(s.settings && s.settings.seedmap3d);
     const vinylSize = Number.isFinite(Number(s.settings && s.settings.vinylSize)) ? Math.max(40, Math.min(160, Math.round(Number(s.settings.vinylSize)))) : 68;
@@ -1366,6 +1467,13 @@
           <button type="button" class="toggle ${betaOn ? 'on' : ''}" data-act="toggle-beta" aria-label="Beta模式"></button>
         </div>
       </div>
+      ${window.U.isWindows() ? `<div class="setting-row">
+        <div class="setting-label">基岩版并入版本列表</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${bdVerOn ? '开启 · 显示为 Bedrock-版本号' : '关闭（默认）'}</span>
+          <button type="button" class="toggle ${bdVerOn ? 'on' : ''}" data-act="toggle-bedrock-version" aria-label="基岩版并入版本列表"></button>
+        </div>
+      </div>` : ''}
       <div class="setting-row">
         <div class="setting-label">低配模式</div>
         <div class="setting-control" style="justify-content:flex-end">
@@ -1722,7 +1830,7 @@
         </div>
 
         <div class="settings-card">
-          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.1.7'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.2.0'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
           <div class="setting-row">
             <div class="setting-label">自动检查更新</div>
             <div class="setting-control" style="justify-content:flex-end">
