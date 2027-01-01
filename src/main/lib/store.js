@@ -48,6 +48,7 @@ const DEFAULT_CONFIG = {
   fireworkDanmaku: false, // 实验性：世界管理页滚动弹幕使用烟花配色（红/橙/黄系，不受深浅色模式影响）
   betaMode: false,
   bedrockAsVersion: true, // 实验性：把系统已安装的基岩版（正式版 Bedrock / 预览版 BedrockPre）并入版本列表，可与 Java 版本一起选中启动
+  bedrockEngine: false,   // 实验性（默认关闭）：基岩版多版本隔离实例 + LeviLamina 加载器与模组（首次使用自动下载 LeviLauncher 引擎）
   seedmapAnyLocal: false, // 种子地图（实验性）：开启后本地版本可选任意本地版本；默认只列可启动的版本
   seedmap3d: false, // 种子地图 3D 地形预览（实验性）：默认隐藏，开启后种子地图页才出现 3D 切换；默认仍为 2D 区块地图
   favoriteVersions: [],   // 喜欢 / 收藏的版本 ID

@@ -339,44 +339,68 @@ async function launchHorizon(versionId, rootJson, options = {}, onEvent = () => 
   const args = spec.args;
   const logDir = P.ensureDir(P.logsDir());
   const logFile = path.join(logDir, `launch-${versionId.replace(/[^\w.-]/g, '_')}-${Date.now()}.log`);
-  const logStream = fs.createWriteStream(logFile, { flags: 'a' });
-  logStream.write(`# ${new Date().toISOString()}\n# Horizon 运行时: ${rt.exe} (${rt.version || ''})\n# Version: ${versionId} → 实例 ${target.instance}${target.tag ? ` @ ${target.tag}` : ''}\n# Args: ${args.join(' ')}\n\n`);
-  if (spec.note) logStream.write(`${spec.note}\n`);
+  let logFd = fs.openSync(logFile, 'a');
+  const writeLog = (text) => { if (logFd === null) return; try { fs.writeSync(logFd, text); } catch { /* ignore */ } };
+  writeLog(`# ${new Date().toISOString()}\n# Horizon 运行时: ${rt.exe} (${rt.version || ''})\n# Version: ${versionId} → 实例 ${target.instance}${target.tag ? ` @ ${target.tag}` : ''}\n# Args: ${args.join(' ')}\n\n`);
+  if (spec.note) writeLog(`${spec.note}\n`);
   onEvent({ type: 'spawn', command: rt.exe, args, logFile, versionId, horizon: true, mode: spec.mode });
   if (options.dryRun) {
-    logStream.write('# DRY RUN - not spawning\n');
-    logStream.end();
+    writeLog('# DRY RUN - not spawning\n');
+    try { fs.closeSync(logFd); } catch { /* ignore */ }
+    logFd = null;
     return { pid: null, logFile, versionId, args, horizon: true, dryRun: true, mode: spec.mode };
   }
   const env = { ...process.env };
-  const child = spawn(rt.exe, args, { cwd: P.dataRoot(), env, windowsHide: true, detached: true });
-  running.set(versionId, child);
-  const forward = (kind) => (buf) => {
-    const text = buf.toString();
-    logStream.write(text);
-    onEvent({ type: 'log', kind, text, versionId });
+  // 不使用 detached：Windows 下 DETACHED_PROCESS 会让 windowsHide 失效，horizon-launcher 的黑色控制台窗口会显示出来（误关窗口会连带结束游戏）。
+  // 也不使用管道：启动器退出后管道读端关闭，Rust 写的 horizon-launcher 或游戏再向 stdout / stderr 打印会因 EPIPE 出错；
+  // 改为把子进程 stdout / stderr 直接接到日志文件描述符（子进程及其游戏子进程都写入该文件），
+  // 启动器这一侧再增量读取日志文件转发给界面显示，关闭启动器不影响正在运行的游戏。
+  let readOffset = 0;
+  try { readOffset = fs.statSync(logFile).size; } catch { readOffset = 0; }
+  const pump = () => {
+    try {
+      const size = fs.statSync(logFile).size;
+      if (size <= readOffset) return;
+      const len = size - readOffset;
+      const buf = Buffer.alloc(len);
+      const rfd = fs.openSync(logFile, 'r');
+      try { fs.readSync(rfd, buf, 0, len, readOffset); } finally { try { fs.closeSync(rfd); } catch { /* ignore */ } }
+      readOffset = size;
+      onEvent({ type: 'log', kind: 'out', text: buf.toString(), versionId });
+    } catch { /* 日志读取失败不影响游戏 */ }
   };
-  child.stdout.on('data', forward('out'));
-  child.stderr.on('data', forward('err'));
-  child.on('error', (err) => {
-    if (child.spruceStopping) {
-      logStream.write('\n[已由启动器结束]\n');
-      logStream.end();
-      onEvent({ type: 'exit', code: 0, stopped: true, versionId, logFile });
-      running.delete(versionId);
-      return;
-    }
-    logStream.write(`\n[启动失败] ${err.stack || err.message}\n`);
-    onEvent({ type: 'exit', code: -1, error: err.message, versionId, logFile });
-    running.delete(versionId);
-  });
-  child.on('close', (code, signal) => {
+  let child;
+  try {
+    child = spawn(rt.exe, args, { cwd: P.dataRoot(), env, windowsHide: true, detached: false, stdio: ['ignore', logFd, logFd] });
+  } catch (err) {
+    writeLog(`\n[启动失败] ${err.stack || err.message}\n`);
+    try { fs.closeSync(logFd); } catch { /* ignore */ }
+    logFd = null;
+    throw err;
+  }
+  running.set(versionId, child);
+  const tailTimer = setInterval(pump, 350);
+  let finalized = false;
+  const finalize = (code, signal, errInfo) => {
+    if (finalized) return;
+    finalized = true;
+    clearInterval(tailTimer);
+    pump();
     const stopped = Boolean(child.spruceStopping);
-    logStream.write(`\n[进程结束] code=${code} signal=${signal}${stopped ? ' stopped-by-launcher' : ''}\n`);
-    logStream.end();
-    onEvent({ type: 'exit', code: stopped ? 0 : (code === null ? -1 : code), signal, stopped, versionId, logFile });
+    if (errInfo) {
+      if (stopped) writeLog('\n[已由启动器结束]\n');
+      else writeLog(`\n[启动失败] ${errInfo.stack || errInfo.message}\n`);
+    } else {
+      writeLog(`\n[进程结束] code=${code} signal=${signal}${stopped ? ' stopped-by-launcher' : ''}\n`);
+    }
+    try { if (logFd !== null) fs.closeSync(logFd); } catch { /* ignore */ }
+    logFd = null;
+    if (errInfo && !stopped) onEvent({ type: 'exit', code: -1, error: errInfo.message, versionId, logFile });
+    else onEvent({ type: 'exit', code: stopped ? 0 : (code === null ? -1 : code), signal, stopped, versionId, logFile });
     running.delete(versionId);
-  });
+  };
+  child.on('error', (err) => finalize(null, null, err));
+  child.on('close', (code, signal) => finalize(code, signal, null));
   return { pid: child.pid, logFile, pidMapKey: versionId, horizon: true, mode: spec.mode, runtime: rt.version };
 }
 

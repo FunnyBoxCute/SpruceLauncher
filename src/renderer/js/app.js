@@ -502,6 +502,10 @@
 
     if (State.page === 'downloads' && State.downloadTab === 'bedrock') {
       bindBedrockVersionControls();
+      if (State.settings && State.settings.bedrockEngine && window.U.isWindows()) {
+        bindBedrockEngineControls();
+        ensureBedrockEngineLoaded();
+      }
     }
 
     if (State.page === 'settings') {
@@ -3150,6 +3154,361 @@
       if (State.page === 'downloads' && State.downloadTab === 'bedrock') renderDownloadPanel();
     }
   };
+
+  // ---------------- 基岩版多版本实例引擎（实验性：设置 → 更多 开启） ----------------
+
+  function bdeState() {
+    if (!State.bedrockEngine) {
+      State.bedrockEngine = {
+        loaded: false, loading: false, error: '',
+        status: null, engine: null, account: null, instances: [],
+        engineDownloading: false, engineProgress: null, engineError: '',
+        builds: [], buildsLoading: false, buildsError: '', buildsLoaded: false,
+        buildQuery: '', buildOnlyLoader: false, buildLimit: 40,
+        installForm: { name: '', loader: true, isolation: true },
+        installing: null, op: null, loggingIn: false, busyLaunch: '',
+        activeInstance: '', mods: [], modsLoading: false, modsError: '',
+        modQuery: '', modSearching: false, modSearched: false, modResults: [], modSearchError: '',
+      };
+    }
+    return State.bedrockEngine;
+  }
+  function bdeOnBedrockTab() { return State.page === 'downloads' && State.downloadTab === 'bedrock'; }
+  function bdeRerender() { if (bdeOnBedrockTab()) renderDownloadPanel(); }
+
+  App.loadBedrockEngine = async function (force = false) {
+    const es = bdeState();
+    if (!(State.settings && State.settings.bedrockEngine)) return;
+    if (es.loading) return;
+    es.loading = true;
+    es.error = '';
+    bdeRerender();
+    try {
+      const stt = await api.bedrockEngine.status();
+      es.status = stt || null;
+      es.engine = (stt && stt.engine) || { installed: false };
+      es.account = (stt && stt.account) || null;
+      es.instances = Array.isArray(stt && stt.instances) ? stt.instances : [];
+      es.loaded = true;
+      if (es.engine && es.engine.installed) {
+        if (!es.buildsLoaded || force) await App.loadBedrockEngineBuilds(force);
+        if (es.activeInstance && !es.instances.some((x) => x.name === es.activeInstance)) {
+          es.activeInstance = '';
+          es.mods = [];
+          es.modResults = [];
+          es.modSearched = false;
+        }
+        if (es.activeInstance) await App.loadBedrockEngineMods(es.activeInstance, true);
+      }
+    } catch (err) {
+      es.error = window.U.errText(err);
+    } finally {
+      es.loading = false;
+      bdeRerender();
+    }
+  };
+
+  App.loadBedrockEngineBuilds = async function (force = false) {
+    const es = bdeState();
+    if (es.buildsLoading) return;
+    es.buildsLoading = true;
+    es.buildsError = '';
+    bdeRerender();
+    try {
+      const list = await api.bedrockEngine.builds({ force });
+      es.builds = Array.isArray(list) ? list : [];
+      es.buildsLoaded = true;
+    } catch (err) {
+      es.buildsError = window.U.errText(err);
+    } finally {
+      es.buildsLoading = false;
+      bdeRerender();
+    }
+  };
+
+  App.installBedrockEngine = async function () {
+    const es = bdeState();
+    if (es.engineDownloading) return;
+    es.engineDownloading = true;
+    es.engineError = '';
+    es.engineProgress = { message: '正在准备下载引擎…', received: 0, total: 0 };
+    bdeRerender();
+    try {
+      await api.bedrockEngine.install();
+      window.Components.toast({ type: 'success', title: '引擎已就绪', text: 'LeviLauncher 引擎已下载并通过 SHA-256 校验。' });
+      es.engineDownloading = false;
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      es.engineError = window.U.errText(err);
+      window.Components.toast({ type: 'error', title: '下载引擎失败', text: window.U.errText(err) });
+      showError(err, '下载 LeviLauncher 引擎失败');
+    } finally {
+      es.engineDownloading = false;
+      es.engineProgress = null;
+      bdeRerender();
+    }
+  };
+
+  App.bedrockEngineLogin = async function () {
+    const es = bdeState();
+    if (es.loggingIn) return;
+    es.loggingIn = true;
+    bdeRerender();
+    try {
+      const a = await api.bedrockEngine.login();
+      if (a && a.signedIn) window.Components.toast({ type: 'success', title: '登录成功', text: `已登录微软账号 ${a.gamertag || ''}` });
+      else window.Components.toast({ type: 'info', title: '登录未完成', text: '未检测到已登录的微软账号，可再次点击登录重试。' });
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, '微软账号登录失败');
+    } finally {
+      es.loggingIn = false;
+      bdeRerender();
+    }
+  };
+
+  App.installBedrockBuild = async function (version) {
+    const es = bdeState();
+    if (!version) return;
+    if (es.installing) {
+      window.Components.toast({ type: 'info', title: '正在安装', text: `请等待基岩版 ${es.installing.version} 安装完成。` });
+      return;
+    }
+    if (es.account && !es.account.signedIn) {
+      window.Components.toast({ type: 'info', title: '请先登录微软账号', text: '安装基岩版 GDK 版本需要登录拥有基岩版的正版微软账号。' });
+      return;
+    }
+    const b = (es.builds || []).find((x) => x.version === version);
+    const hasLoader = Boolean(b && Array.isArray(b.loaderVersions) && b.loaderVersions.length);
+    const wantLoader = es.installForm.loader !== false && hasLoader;
+    if (es.installForm.loader !== false && b && !hasLoader) {
+      window.Components.toast({ type: 'info', title: '该版本不支持 LeviLamina', text: '将只安装基岩版本身；启动后可在「模组 / 加载器」里更换到受支持的版本来使用原生模组。' });
+    }
+    es.installing = { version };
+    es.op = { label: `正在安装基岩版 ${version}…` };
+    bdeRerender();
+    try {
+      const r = await api.bedrockEngine.installBuild({
+        version,
+        name: es.installForm.name,
+        loader: wantLoader,
+        isolation: es.installForm.isolation !== false,
+      });
+      const nm = (r && r.name) || (es.installForm.name || '').trim() || version;
+      window.Components.toast({ type: 'success', title: '安装完成', text: `基岩版 ${version} 已安装为实例「${nm}」${wantLoader ? '，并已安装 LeviLamina' : ''}。` });
+      es.installForm.name = '';
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, '安装基岩版失败');
+    } finally {
+      es.installing = null;
+      es.op = null;
+      bdeRerender();
+    }
+  };
+
+  App.launchBedrockInstance = async function (name) {
+    const es = bdeState();
+    if (!name || es.busyLaunch) return;
+    es.busyLaunch = name;
+    try {
+      await api.bedrockEngine.launch(name);
+      window.Components.toast({ type: 'success', title: '已启动基岩版实例', text: name });
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, '启动基岩版实例失败');
+    } finally {
+      es.busyLaunch = '';
+    }
+  };
+
+  App.removeBedrockInstance = async function (name) {
+    const es = bdeState();
+    if (!name) return;
+    const ok = await window.Components.confirm({ title: '删除基岩版实例', text: `确定永久删除实例「${name}」及其文件夹里的所有内容吗？此操作不可恢复。`, okText: '删除', danger: true });
+    if (!ok) return;
+    es.op = { label: `正在删除实例「${name}」…` };
+    bdeRerender();
+    try {
+      await api.bedrockEngine.remove(name);
+      window.Components.toast({ type: 'success', title: '已删除实例', text: name });
+      if (es.activeInstance === name) { es.activeInstance = ''; es.mods = []; es.modResults = []; es.modSearched = false; }
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, '删除实例失败');
+    } finally {
+      es.op = null;
+      bdeRerender();
+    }
+  };
+
+  App.setDefaultBedrockInstance = async function (name) {
+    const es = bdeState();
+    if (!name) return;
+    try {
+      await api.bedrockEngine.setDefault(name);
+      window.Components.toast({ type: 'success', title: '已设为默认实例', text: name });
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, '设置默认实例失败');
+    }
+  };
+
+  App.loadBedrockEngineMods = async function (name, silent = false) {
+    const es = bdeState();
+    if (!name) return;
+    es.modsLoading = true;
+    es.modsError = '';
+    if (!silent) bdeRerender();
+    try {
+      const list = await api.bedrockEngine.mods(name);
+      es.mods = Array.isArray(list) ? list : [];
+    } catch (err) {
+      es.modsError = window.U.errText(err);
+      es.mods = [];
+    } finally {
+      es.modsLoading = false;
+      bdeRerender();
+    }
+  };
+
+  App.openBedrockInstanceMods = async function (name) {
+    const es = bdeState();
+    if (!name) return;
+    es.activeInstance = name;
+    es.modResults = [];
+    es.modSearched = false;
+    es.modSearchError = '';
+    es.modQuery = '';
+    es.mods = [];
+    bdeRerender();
+    await App.loadBedrockEngineMods(name);
+  };
+
+  App.bedrockEngineSearchMods = async function () {
+    const es = bdeState();
+    const q = String(es.modQuery || '').trim();
+    if (!es.activeInstance) return;
+    if (!q) {
+      window.Components.toast({ type: 'info', title: '请输入关键词', text: '例如 chat、economy、world。' });
+      return;
+    }
+    es.modSearching = true;
+    es.modSearched = true;
+    es.modSearchError = '';
+    es.modResults = [];
+    bdeRerender();
+    try {
+      const r = await api.bedrockEngine.searchMods({ query: q, instance: es.activeInstance });
+      es.modResults = Array.isArray(r) ? r : [];
+    } catch (err) {
+      es.modSearchError = window.U.errText(err);
+    } finally {
+      es.modSearching = false;
+      bdeRerender();
+    }
+  };
+
+  App.bedrockEngineInstallMod = async function (pkg) {
+    const es = bdeState();
+    if (!es.activeInstance || !pkg) return;
+    if (es.op) return;
+    es.op = { label: `正在安装模组 ${pkg}…` };
+    bdeRerender();
+    try {
+      await api.bedrockEngine.installMod({ instance: es.activeInstance, pkg });
+      window.Components.toast({ type: 'success', title: '模组已安装', text: pkg });
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, '安装模组失败');
+    } finally {
+      es.op = null;
+      bdeRerender();
+    }
+  };
+
+  App.bedrockEngineModAction = async function (ref, action) {
+    const es = bdeState();
+    if (!es.activeInstance || !ref || es.op) return;
+    if (action === 'remove') {
+      const ok = await window.Components.confirm({ title: '删除模组', text: `确定从实例「${es.activeInstance}」删除模组 ${ref} 吗？`, okText: '删除', danger: true });
+      if (!ok) return;
+    }
+    es.op = { label: action === 'remove' ? '正在删除模组…' : `正在${action === 'enable' ? '启用' : '禁用'}模组…` };
+    bdeRerender();
+    try {
+      await api.bedrockEngine.modAction({ instance: es.activeInstance, ref, action });
+      if (action === 'remove') window.Components.toast({ type: 'success', title: '模组已删除', text: ref });
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, action === 'remove' ? '删除模组失败' : '修改模组状态失败');
+    } finally {
+      es.op = null;
+      bdeRerender();
+    }
+  };
+
+  App.bedrockEngineInstallLoader = async function (name) {
+    const es = bdeState();
+    if (!name || es.op) return;
+    es.op = { label: '正在安装 / 更新 LeviLamina 加载器…' };
+    bdeRerender();
+    try {
+      const r = await api.bedrockEngine.loaderInstall({ instance: name });
+      const ver = r && r.version ? `（${r.version}）` : '';
+      window.Components.toast({ type: 'success', title: '加载器已就绪', text: `LeviLamina${ver} 已安装到实例「${name}」。` });
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, '安装 LeviLamina 加载器失败');
+    } finally {
+      es.op = null;
+      bdeRerender();
+    }
+  };
+
+  App.bedrockEngineImport = async function (name) {
+    const es = bdeState();
+    if (!name || es.op) return;
+    es.op = { label: '正在导入文件…' };
+    bdeRerender();
+    try {
+      const r = await api.bedrockEngine.importFiles(name);
+      if (r && r.canceled) return;
+      window.Components.toast({ type: 'success', title: '导入完成', text: '已导入到实例「' + name + '」。' });
+      await App.loadBedrockEngine(true);
+    } catch (err) {
+      showError(err, '导入文件失败');
+    } finally {
+      es.op = null;
+      bdeRerender();
+    }
+  };
+
+  function bindBedrockEngineControls() {
+    const es = bdeState();
+    const refreshBuilds = () => { const box = $('#bdEngBuildList'); if (box) box.innerHTML = window.Pages.bedrockEngineBuildRows(App); };
+    const bs = $('#bdEngBuildSearch');
+    if (bs) bs.addEventListener('input', window.U.debounce(() => { es.buildQuery = bs.value; refreshBuilds(); }, 150));
+    const ol = $('#bdEngOnlyLoader');
+    if (ol) ol.addEventListener('change', () => { es.buildOnlyLoader = ol.checked; refreshBuilds(); });
+    const nm = $('#bdEngInstName');
+    if (nm) nm.addEventListener('input', () => { es.installForm.name = nm.value; });
+    const lc = $('#bdEngLoaderChk');
+    if (lc) lc.addEventListener('change', () => { es.installForm.loader = lc.checked; });
+    const ic = $('#bdEngIsolationChk');
+    if (ic) ic.addEventListener('change', () => { es.installForm.isolation = ic.checked; });
+    const ms = $('#bdEngModSearch');
+    if (ms) {
+      ms.addEventListener('input', () => { es.modQuery = ms.value; });
+      ms.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); App.bedrockEngineSearchMods(); } });
+    }
+  }
+
+  function ensureBedrockEngineLoaded() {
+    const es = bdeState();
+    if (!State.settings || !State.settings.bedrockEngine || !window.U.isWindows()) return;
+    if (!es.loaded && !es.loading && !es.error) App.loadBedrockEngine(false);
+  }
 
   async function loadWorlds(force = false) {
     if (State.worldsData && !force) return State.worldsData;
@@ -6112,6 +6471,52 @@
         } catch (err) { showError(err, '保存设置失败'); }
         break;
       }
+      case 'toggle-bedrock-engine': {
+        const next = !(State.settings && State.settings.bedrockEngine);
+        try {
+          State.settings = await api.settings.set({ bedrockEngine: next });
+          State.bedrockEngine = null;
+          if (State.page === 'settings' || State.page === 'more') renderPage();
+          window.Components.toast({
+            type: next ? 'success' : 'info',
+            title: next ? '已开启基岩版多版本与 LeviLamina' : '已关闭基岩版多版本与 LeviLamina',
+            text: next ? '前往「下载 → 基岩版」使用：首次使用会下载 LeviLauncher 引擎（约 39 MB）。' : '',
+          });
+        } catch (err) { showError(err, '保存设置失败'); }
+        break;
+      }
+      case 'bd-eng-install-engine': await App.installBedrockEngine(); break;
+      case 'bd-eng-refresh': await App.loadBedrockEngine(true); window.Components.toast({ type: 'success', title: '状态已刷新' }); break;
+      case 'bd-eng-login': await App.bedrockEngineLogin(); break;
+      case 'bd-eng-reload-builds': await App.loadBedrockEngineBuilds(true); break;
+      case 'bd-eng-more-builds': {
+        const es = bdeState();
+        es.buildLimit = (Number(es.buildLimit) || 40) + 60;
+        const box = $('#bdEngBuildList');
+        if (box) box.innerHTML = window.Pages.bedrockEngineBuildRows(App);
+        break;
+      }
+      case 'bd-eng-build-install': await App.installBedrockBuild(el.dataset.version || ''); break;
+      case 'bd-eng-instance-launch': await App.launchBedrockInstance(el.dataset.name || ''); break;
+      case 'bd-eng-instance-mods': await App.openBedrockInstanceMods(el.dataset.name || ''); break;
+      case 'bd-eng-instance-default': await App.setDefaultBedrockInstance(el.dataset.name || ''); break;
+      case 'bd-eng-instance-remove': await App.removeBedrockInstance(el.dataset.name || ''); break;
+      case 'bd-eng-mods-reload': await App.loadBedrockEngineMods(el.dataset.name || (State.bedrockEngine && State.bedrockEngine.activeInstance) || ''); break;
+      case 'bd-eng-mods-close': {
+        const es = bdeState();
+        es.activeInstance = '';
+        es.mods = [];
+        es.modResults = [];
+        es.modSearched = false;
+        renderDownloadPanel();
+        break;
+      }
+      case 'bd-eng-mod-search': await App.bedrockEngineSearchMods(); break;
+      case 'bd-eng-mod-install': await App.bedrockEngineInstallMod(el.dataset.pkg || ''); break;
+      case 'bd-eng-mod-toggle': await App.bedrockEngineModAction(el.dataset.ref || '', el.dataset.enabled === '1' ? 'disable' : 'enable'); break;
+      case 'bd-eng-mod-remove': await App.bedrockEngineModAction(el.dataset.ref || '', 'remove'); break;
+      case 'bd-eng-loader-install': await App.bedrockEngineInstallLoader(el.dataset.name || ''); break;
+      case 'bd-eng-import': await App.bedrockEngineImport(el.dataset.name || ''); break;
       case 'toggle-beta': {
         const next = !(State.settings && State.settings.betaMode);
         try {
@@ -7217,6 +7622,26 @@
           : `正在下载 ${p.file || ''}…`;
       }
     });
+
+    if (api.bedrockEngine) {
+      api.bedrockEngine.onDownload((p) => {
+        const es = bdeState();
+        es.engineProgress = p;
+        const el = $('#bdEngDownloadText');
+        if (el && p && p.message) el.textContent = p.message;
+        const bar = $('#bdEngDownloadBar');
+        if (bar && p && p.total) bar.style.width = `${Math.min(100, Math.round(((p.received || 0) / p.total) * 100))}%`;
+      });
+      api.bedrockEngine.onProgress((p) => {
+        if (!p || !p.line) return;
+        const es = bdeState();
+        const op = es.op && es.op.label ? es.op.label : '正在处理…';
+        const el = $('#bdEngOpStatus');
+        if (el) el.textContent = `${op} · ${p.line}`;
+        const wrap = $('#bdEngOpWrap');
+        if (wrap) wrap.hidden = false;
+      });
+    }
 
     window.addEventListener('resize', window.U.debounce(() => App.renderShell(), 150));
 

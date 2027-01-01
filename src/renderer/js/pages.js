@@ -741,6 +741,181 @@
     </div>`;
   };
 
+  // ---------------- 基岩版多版本实例引擎（实验性，设置 → 更多 开启） ----------------
+
+  P.bedrockEngineBuildRows = function (app) {
+    const es = app.state.bedrockEngine || {};
+    const builds = Array.isArray(es.builds) ? es.builds : [];
+    const q = String(es.buildQuery || '').trim().toLowerCase();
+    let list = builds;
+    if (q) list = list.filter((b) => String(b.version).toLowerCase().includes(q) || String(b.type).toLowerCase().includes(q));
+    if (es.buildOnlyLoader) list = list.filter((b) => Array.isArray(b.loaderVersions) && b.loaderVersions.length);
+    if (!list.length) {
+      if (es.buildsLoading) return '<div class="bde-empty">正在获取可安装的基岩版版本列表…</div>';
+      if (es.buildsError) return `<div class="bde-error">获取版本列表失败：${esc(es.buildsError)}</div>`;
+      return `<div class="bde-empty">${builds.length ? '没有匹配的版本' : '暂无可安装的版本'}</div>`;
+    }
+    const limit = Math.max(20, Number(es.buildLimit) || 40);
+    const shown = list.slice(0, limit);
+    const installing = es.installing && es.installing.version;
+    const rows = shown.map((b) => {
+      const hasLoader = Array.isArray(b.loaderVersions) && b.loaderVersions.length > 0;
+      const ch = b.channel === 'preview' ? '预览版' : (b.channel === 'beta' ? 'Beta' : '正式版');
+      const date = String(b.released || '').slice(0, 10);
+      const tags = [
+        `<span class="bde-tag">${esc(String(b.type || '').toUpperCase())}</span>`,
+        `<span class="bde-tag">${esc(ch)}</span>`,
+        hasLoader ? `<span class="bde-tag ok" title="可自动安装 LeviLamina；最新版本 ${attr(b.loaderVersions[0] || '')}">支持 LeviLamina</span>` : '',
+        (b.installedAs && b.installedAs.length) ? `<span class="bde-tag">已装：${esc(b.installedAs.join('、'))}</span>` : '',
+        b.downloaded ? '<span class="bde-tag">安装包已下载</span>' : '',
+      ].filter(Boolean).join('');
+      return `<div class="bde-item">
+        <div class="bde-item-main">
+          <div class="bde-item-title">${esc(b.version)} ${tags}</div>
+          <div class="bde-item-sub">${date ? `发布于 ${esc(date)}` : ''}${hasLoader ? ` · LeviLamina ${esc(b.loaderVersions.slice(0, 3).join(' / '))}${b.loaderVersions.length > 3 ? ` 等 ${b.loaderVersions.length} 个版本` : ''}` : ''}</div>
+        </div>
+        <div class="bde-item-acts">
+          <button class="btn btn-primary btn-sm" data-act="bd-eng-build-install" data-version="${attr(b.version)}" ${installing ? 'disabled' : ''}>${installing === b.version ? '安装中…' : '安装'}</button>
+        </div>
+      </div>`;
+    }).join('');
+    const more = list.length > limit ? `<div class="bde-more"><button class="btn btn-ghost btn-sm" data-act="bd-eng-more-builds">显示更多（还有 ${list.length - limit} 个）</button></div>` : '';
+    return rows + more;
+  };
+
+  P.bedrockEngineModResults = function (app) {
+    const es = app.state.bedrockEngine || {};
+    if (es.modSearching) return '<div class="bde-empty">正在搜索模组库…</div>';
+    if (es.modSearchError) return `<div class="bde-error">搜索失败：${esc(es.modSearchError)}</div>`;
+    const list = Array.isArray(es.modResults) ? es.modResults : [];
+    if (!list.length) return es.modSearched ? '<div class="bde-empty">没有找到匹配的模组</div>' : '';
+    const busy = Boolean(es.op);
+    return list.map((m) => `<div class="bde-item">
+      <div class="bde-item-main">
+        <div class="bde-item-title">${esc(m.name || m.id)} <span class="bde-tag">${esc(m.id || '')}</span>${m.latest ? ` <span class="bde-tag ok">${esc(m.latest)}</span>` : ''}</div>
+        <div class="bde-item-sub">${esc(m.description || '')}${m.author ? ` · 作者 ${esc(m.author)}` : ''}</div>
+      </div>
+      <div class="bde-item-acts">
+        <button class="btn btn-soft btn-sm" data-act="bd-eng-mod-install" data-pkg="${attr(m.id || '')}" ${busy ? 'disabled' : ''}>安装</button>
+      </div>
+    </div>`).join('');
+  };
+
+  P.bedrockEngineSection = function (app) {
+    const es = app.state.bedrockEngine || {};
+    const stt = es.status || null;
+    const eng = (stt && stt.engine) || es.engine || { installed: false };
+    const account = (stt && stt.account) || es.account || null;
+    const instances = (stt && stt.instances) || es.instances || [];
+    const busyOp = es.op && es.op.label ? es.op : null;
+    const badge = window.Components.badge;
+    const engBadge = eng.installed
+      ? badge(`引擎已就绪 · ${eng.version || ''}`, 'badge-installed')
+      : (es.engineDownloading ? badge('下载引擎中…', 'badge-warn') : badge('未下载引擎', 'badge-old'));
+    let engBody = '';
+    if (eng.installed) {
+      const acc = account || {};
+      engBody = `<div class="bde-account-row">
+        <span class="bde-acc-status">微软账号：${acc.signedIn ? `已登录 <b>${esc(acc.gamertag || '')}</b>` : '未登录（安装 / 启动 GDK 版本需要登录拥有基岩版的正版微软账号）'}</span>
+        <div class="bde-item-acts">
+          ${acc.signedIn ? '' : `<button class="btn btn-primary btn-sm" data-act="bd-eng-login" ${es.loggingIn ? 'disabled' : ''}>${es.loggingIn ? '请在系统弹窗中登录…' : '登录微软账号'}</button>`}
+          <button class="btn btn-ghost btn-sm" data-act="bd-eng-refresh" ${es.loading ? 'disabled' : ''}>${es.loading ? '刷新中…' : '刷新状态'}</button>
+        </div>
+      </div>`;
+    } else if (es.engineDownloading) {
+      const p = es.engineProgress || {};
+      const pct = p.total ? Math.min(100, Math.round(((p.received || 0) / p.total) * 100)) : 0;
+      engBody = `<div class="bde-progress">
+        <div class="bde-progress-text" id="bdEngDownloadText">${esc(p.message || '正在准备下载引擎…')}</div>
+        <div class="bde-bar"><i id="bdEngDownloadBar" style="width:${pct}%"></i></div>
+      </div>`;
+    } else {
+      engBody = `<p class="feature-copy">首次使用会从官方 GitHub Release 下载开源的叶子启动器命令行引擎 <b>LeviLauncher.exe</b>（约 39 MB），走镜像加速并校验 SHA-256。它负责基岩版多版本隔离安装、LeviLamina 加载器与模组加载；本启动器只提供图形界面，不打包第三方程序。</p>
+      <div class="feature-foot"><button class="btn btn-primary btn-sm" data-act="bd-eng-install-engine">下载引擎（约 39 MB）</button></div>`;
+      if (es.engineError) engBody += `<div class="bde-error">${esc(es.engineError)}</div>`;
+    }
+    const engineCard = `<div class="feature-card bde-card">
+      <div class="feature-head"><span class="feature-title">基岩版多版本实例（LeviLauncher 引擎）</span>${engBadge}</div>
+      ${engBody}
+      ${es.error ? `<div class="bde-error">${esc(es.error)}</div>` : ''}
+    </div>`;
+    if (!eng.installed) return `<div class="bde-wrap">${engineCard}</div>`;
+
+    const buildsCard = `<div class="feature-card bde-card">
+      <div class="feature-head"><span class="feature-title">下载基岩版（独立隔离实例，可多版本共存）</span>${badge(es.buildsLoading ? '加载中…' : `${(es.builds || []).length} 个版本`, 'badge-installed')}</div>
+      <div class="bedrock-version-controls bde-controls">
+        <input class="input" id="bdEngBuildSearch" placeholder="搜索版本号，例如 1.21 / 1.26.60" value="${attr(es.buildQuery || '')}">
+        <label class="bde-check"><input type="checkbox" id="bdEngOnlyLoader" ${es.buildOnlyLoader ? 'checked' : ''}> 只看支持 LeviLamina</label>
+        <button class="btn btn-ghost btn-sm" data-act="bd-eng-reload-builds" ${es.buildsLoading ? 'disabled' : ''}>${es.buildsLoading ? '刷新中…' : '刷新列表'}</button>
+      </div>
+      <div class="bedrock-version-controls bde-controls bde-install-opts">
+        <input class="input" id="bdEngInstName" placeholder="实例名称（留空 = 用版本号）" value="${attr((es.installForm && es.installForm.name) || '')}" maxlength="48">
+        <label class="bde-check"><input type="checkbox" id="bdEngLoaderChk" ${(!es.installForm || es.installForm.loader !== false) ? 'checked' : ''}> 安装 LeviLamina 加载器</label>
+        <label class="bde-check"><input type="checkbox" id="bdEngIsolationChk" ${(!es.installForm || es.installForm.isolation !== false) ? 'checked' : ''}> 版本隔离（独立存档与数据）</label>
+      </div>
+      <div class="bde-progress" id="bdEngOpWrap" ${busyOp ? '' : 'hidden'}><div class="bde-progress-text" id="bdEngOpStatus">${esc(busyOp ? busyOp.label : '')}</div></div>
+      <div id="bdEngBuildList" class="bde-list">${P.bedrockEngineBuildRows(app)}</div>
+      <div class="bedrock-path">安装时由引擎从 Xbox CDN 下载对应版本（GDK / UWP）并创建独立实例（版本隔离），同一版本可装多份、多个版本可共存。安装 GDK 版本需要先登录拥有基岩版的正版微软账号；标注「支持 LeviLamina」的版本可自动安装加载器。</div>
+    </div>`;
+
+    const instRows = instances.length ? instances.map((it) => `<div class="bde-item">
+      <div class="bde-item-main">
+        <div class="bde-item-title">${esc(it.name)} ${it.isDefault ? '<span class="bde-tag ok">默认</span>' : ''} ${it.running ? '<span class="bde-tag ok">运行中</span>' : ''} <span class="bde-tag">${esc(it.gameVersion || '')}</span> <span class="bde-tag">${esc(String(it.type || '').toUpperCase())} · ${it.channel === 'preview' ? '预览版' : (it.channel === 'beta' ? 'Beta' : '正式版')}</span> ${it.loaderVersion ? `<span class="bde-tag ok">LeviLamina ${esc(it.loaderVersion)}</span>` : '<span class="bde-tag">未装加载器</span>'} ${it.isolated ? '<span class="bde-tag">已隔离</span>' : ''}</div>
+        <div class="bde-item-sub">${esc(it.path || '')}</div>
+      </div>
+      <div class="bde-item-acts">
+        <button class="btn btn-primary btn-sm" data-act="bd-eng-instance-launch" data-name="${attr(it.name)}" ${it.running ? 'disabled' : ''}>${it.running ? '运行中' : '启动'}</button>
+        <button class="btn btn-soft btn-sm" data-act="bd-eng-instance-mods" data-name="${attr(it.name)}">模组 / 加载器</button>
+        <button class="btn btn-ghost btn-sm" data-act="bd-eng-instance-default" data-name="${attr(it.name)}" ${it.isDefault ? 'disabled' : ''}>设为默认</button>
+        <button class="btn btn-ghost btn-sm" data-act="bd-eng-instance-remove" data-name="${attr(it.name)}">删除</button>
+      </div>
+    </div>`).join('') : '<div class="bde-empty">还没有基岩版实例。在上方选择一个版本点击「安装」，即可下载并创建独立隔离的基岩版实例。</div>';
+    const instancesCard = `<div class="feature-card bde-card">
+      <div class="feature-head"><span class="feature-title">已安装的基岩版实例</span>${badge(`${instances.length} 个实例`, 'badge-installed')}</div>
+      <div class="bde-list">${instRows}</div>
+    </div>`;
+
+    let modsCard = '';
+    const active = instances.find((it) => it.name === es.activeInstance);
+    if (active) {
+      const mods = Array.isArray(es.mods) ? es.mods : [];
+      let modsBody = '';
+      if (es.modsLoading) modsBody = '<div class="bde-empty">正在读取模组列表…</div>';
+      else if (es.modsError) modsBody = `<div class="bde-error">读取模组失败：${esc(es.modsError)}</div>`;
+      else if (!mods.length) modsBody = '<div class="bde-empty">还没有安装模组。</div>';
+      else {
+        modsBody = mods.map((m) => `<div class="bde-item">
+          <div class="bde-item-main">
+            <div class="bde-item-title">${esc(m.name || m.ref)} <span class="bde-tag">${esc(m.version || '')}</span> <span class="bde-tag ${m.enabled ? 'ok' : ''}">${m.enabled ? '已启用' : '已禁用'}</span> ${m.outdated && m.latest ? `<span class="bde-tag warn">可更新 ${esc(m.latest)}</span>` : ''} <span class="bde-tag">${m.source === 'catalog' ? '模组库' : '本地'}</span></div>
+            <div class="bde-item-sub">${esc(m.ref || '')}${m.mods && m.mods.length > 1 ? ` · 含 ${m.mods.length} 个模组` : ''}</div>
+          </div>
+          <div class="bde-item-acts">
+            <button class="btn btn-ghost btn-sm" data-act="bd-eng-mod-toggle" data-ref="${attr(m.ref)}" data-enabled="${m.enabled ? '1' : '0'}" ${es.op ? 'disabled' : ''}>${m.enabled ? '禁用' : '启用'}</button>
+            <button class="btn btn-ghost btn-sm" data-act="bd-eng-mod-remove" data-ref="${attr(m.ref)}" ${es.op ? 'disabled' : ''}>删除</button>
+          </div>
+        </div>`).join('');
+      }
+      modsCard = `<div class="feature-card bde-card">
+        <div class="feature-head"><span class="feature-title">模组与加载器 · ${esc(active.name)}</span>${active.loaderVersion ? badge(`LeviLamina ${active.loaderVersion}`, 'badge-installed') : badge('未安装 LeviLamina', 'badge-old')}</div>
+        <div class="bedrock-version-controls bde-controls">
+          <button class="btn btn-soft btn-sm" data-act="bd-eng-loader-install" data-name="${attr(active.name)}" ${es.op ? 'disabled' : ''}>${active.loaderVersion ? '更新 / 重装 LeviLamina' : '安装 LeviLamina 加载器'}</button>
+          <button class="btn btn-soft btn-sm" data-act="bd-eng-import" data-name="${attr(active.name)}" ${es.op ? 'disabled' : ''}>导入本地文件（.mcmod / .dll / .zip / 资源包 / 存档）</button>
+          <button class="btn btn-ghost btn-sm" data-act="bd-eng-mods-reload" data-name="${attr(active.name)}" ${es.modsLoading ? 'disabled' : ''}>刷新模组</button>
+          <button class="btn btn-ghost btn-sm" data-act="bd-eng-mods-close">收起</button>
+        </div>
+        <div class="bedrock-path">LeviLamina 仅支持受支持的 GDK 版本；其他版本可正常启动但不能加载原生模组。模组可来自 LeviMC 模组库或本地 .mcmod / .dll / .zip 文件，安装到该实例的独立模组目录。</div>
+        <div class="bedrock-version-controls bde-controls" style="margin-top:9px">
+          <input class="input" id="bdEngModSearch" placeholder="搜索 LeviLamina 模组库（如 chat / economy / world）" value="${attr(es.modQuery || '')}">
+          <button class="btn btn-primary btn-sm" data-act="bd-eng-mod-search" ${es.modSearching ? 'disabled' : ''}>${es.modSearching ? '搜索中…' : '搜索'}</button>
+        </div>
+        <div id="bdEngModResults" class="bde-list">${P.bedrockEngineModResults(app)}</div>
+        <div class="bde-subtitle">已安装模组</div>
+        <div class="bde-list">${modsBody}</div>
+      </div>`;
+    }
+    return `<div class="bde-wrap">${engineCard}${buildsCard}${instancesCard}${modsCard}</div>`;
+  };
+
   P.bedrockPanel = function (app) {
     const b = app.state.bedrock;
     if (!b) return window.Components.loading('正在检测本机基岩版…');
@@ -770,6 +945,8 @@
           </div>
         </div>
       </div>
+
+      ${(app.state.settings && app.state.settings.bedrockEngine && window.U.isWindows()) ? P.bedrockEngineSection(app) : ''}
 
       <div class="bedrock-grid">
         <div class="feature-card">
@@ -1442,6 +1619,7 @@
     const liteOn = Boolean(s.settings && s.settings.liteMode);
     const betaOn = Boolean(s.settings && s.settings.betaMode);
     const bdVerOn = Boolean(s.settings && s.settings.bedrockAsVersion);
+    const bdEngOn = Boolean(s.settings && s.settings.bedrockEngine);
     const anyLocalOn = Boolean(s.settings && s.settings.seedmapAnyLocal);
     const sm3dOn = Boolean(s.settings && s.settings.seedmap3d);
     const vinylSize = Number.isFinite(Number(s.settings && s.settings.vinylSize)) ? Math.max(40, Math.min(160, Math.round(Number(s.settings.vinylSize)))) : 68;
@@ -1464,6 +1642,13 @@
         <div class="setting-control" style="justify-content:flex-end">
           <span class="setting-value">${bdVerOn ? '开启 · Bedrock（正式版）/ BedrockPre（预览版）' : '关闭（默认）'}</span>
           <button type="button" class="toggle ${bdVerOn ? 'on' : ''}" data-act="toggle-bedrock-version" aria-label="基岩版并入版本列表"></button>
+        </div>
+      </div>` : ''}
+      ${window.U.isWindows() ? `<div class="setting-row">
+        <div class="setting-label">基岩版多版本与 LeviLamina</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${bdEngOn ? '开启 · 多版本隔离 / 叶子加载器与模组' : '关闭（默认）'}</span>
+          <button type="button" class="toggle ${bdEngOn ? 'on' : ''}" data-act="toggle-bedrock-engine" aria-label="基岩版多版本与 LeviLamina"></button>
         </div>
       </div>` : ''}
       <div class="setting-row">

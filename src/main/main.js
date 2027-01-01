@@ -13,7 +13,7 @@ const IS_MAC = Platform.isMac();
 const IS_WIN = Platform.isWindows();
 
 // 重型模块按需加载，减少启动时的主进程内存与 require 耗时
-const LIB_FILES = { J: 'java', M: 'mojang', Mem: 'memory', I: 'install', U: 'upgrade', L: 'launch', A: 'auth', MS: 'msauth', Modrinth: 'modrinth', Bedrock: 'bedrock', News: 'news', VH: 'versionhub', ET: 'terracotta', Th: 'theme', SU: 'selfupdate', HZ: 'horizon' };
+const LIB_FILES = { J: 'java', M: 'mojang', Mem: 'memory', I: 'install', U: 'upgrade', L: 'launch', A: 'auth', MS: 'msauth', Modrinth: 'modrinth', Bedrock: 'bedrock', News: 'news', VH: 'versionhub', ET: 'terracotta', Th: 'theme', SU: 'selfupdate', HZ: 'horizon', BL: 'bedrocklevi' };
 const lib = (name) => require('./lib/' + (LIB_FILES[name] || name));
 
 const startedAt = Date.now();
@@ -404,6 +404,7 @@ function registerIpc() {
       clean.dismissedUpdateVersion = String(clean.dismissedUpdateVersion || '').slice(0, 40);
     }
     if (clean.memoryAuto !== undefined) clean.memoryAuto = Boolean(clean.memoryAuto);
+    if (clean.bedrockEngine !== undefined) clean.bedrockEngine = Boolean(clean.bedrockEngine);
     if (clean.downloadSource !== undefined && !['official', 'bmclapi', 'smart'].includes(clean.downloadSource)) {
       clean.downloadSource = 'official';
     }
@@ -1185,6 +1186,39 @@ function registerIpc() {
       onProgress: (p) => send('bedrock:version-progress', p),
     });
   }));
+
+  // 实验性：基岩版多版本实例引擎（LeviLauncher CLI；仅在 设置 → 更多 开启「基岩版多版本与 LeviLamina」后可用）
+  const engineGuard = () => {
+    if (process.platform !== 'win32') throw new Error('基岩版多版本引擎仅支持 Windows');
+    if (!S.getConfig().bedrockEngine) throw new Error('请先在「设置 → 更多」开启「基岩版多版本与 LeviLamina」');
+    return lib('BL');
+  };
+  const engLine = (op) => (line) => { try { send('bedrock-engine:progress', { op, line }); } catch { /* ignore */ } };
+  handle('bedrock-engine:status', async () => engineGuard().status());
+  handle('bedrock-engine:install', async () => engineGuard().ensureEngine((p) => { try { send('bedrock-engine:download', p); } catch { /* ignore */ } }));
+  handle('bedrock-engine:login', async () => engineGuard().login(engLine('login')));
+  handle('bedrock-engine:builds', async (_e, opts = {}) => engineGuard().searchBuilds({ force: Boolean(opts && opts.force) }));
+  handle('bedrock-engine:install-build', async (_e, payload = {}) => engineGuard().installBuild(payload, engLine('install')));
+  handle('bedrock-engine:instances', async () => engineGuard().status());
+  handle('bedrock-engine:launch', async (_e, name) => engineGuard().launch(name));
+  handle('bedrock-engine:remove', async (_e, name) => engineGuard().removeInstance(name));
+  handle('bedrock-engine:set-default', async (_e, name) => engineGuard().setDefault(name));
+  handle('bedrock-engine:mods', async (_e, name) => engineGuard().mods(name));
+  handle('bedrock-engine:search-mods', async (_e, payload = {}) => engineGuard().searchMods(payload));
+  handle('bedrock-engine:install-mod', async (_e, payload = {}) => engineGuard().installMod(payload, engLine('mod')));
+  handle('bedrock-engine:mod-action', async (_e, payload = {}) => engineGuard().modAction(payload, engLine('mod')));
+  handle('bedrock-engine:loader-versions', async (_e, payload = {}) => engineGuard().loaderVersions(payload));
+  handle('bedrock-engine:loader-install', async (_e, payload = {}) => engineGuard().loaderInstall(payload, engLine('loader')));
+  handle('bedrock-engine:import-files', async (_e, name) => {
+    const E = engineGuard();
+    const r = await dialog.showOpenDialog(win, {
+      title: '导入基岩版模组 / 资源包 / 世界',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '模组 / 资源包 / 世界', extensions: ['mcmod', 'dll', 'zip', 'mcpack', 'mcaddon', 'mcworld', 'mctemplate'] }],
+    });
+    if (r.canceled || !r.filePaths.length) return { canceled: true };
+    return E.importFiles({ instance: name, files: r.filePaths }, engLine('import'));
+  });
 
   // 启动
   handle('game:launch', async (_e, { versionId, memoryMb, javaPath, server } = {}) => {
