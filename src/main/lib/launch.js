@@ -86,7 +86,13 @@ function findLoggingFile(chain) {
 }
 
 async function launch(versionId, account, options = {}, onEvent = () => {}) {
-  const hzRoot = M.readVersionJson(versionId);
+  let hzRoot = M.readVersionJson(versionId);
+  if (!hzRoot || !hzRoot.horizon) {
+    try {
+      const hzMarker = require('./horizon').markerFor(versionId);
+      if (hzMarker && hzMarker.horizon) hzRoot = hzMarker;
+    } catch { /* ignore */ }
+  }
   if (hzRoot && hzRoot.horizon) return launchHorizon(versionId, hzRoot, options, onEvent);
   if (!account) throw new Error('请先登录账号');
   const cfg = getConfig();
@@ -328,7 +334,7 @@ async function launchHorizon(versionId, rootJson, options = {}, onEvent = () => 
   const rt = await HZ.ensureRuntime();
   const hz = rootJson.horizon || {};
   const target = { versionId, instance: hz.instance || '', tag: hz.tag || '', date: hz.date || '' };
-  if (!target.instance) throw new Error('该 Rust版MC 版本缺少 Horizon 实例信息，请重新安装');
+  if (!target.instance) throw new Error('该 Horizon 版本缺少 Horizon 实例信息，请重新安装');
   const spec = await HZ.buildLaunchSpec(target);
   const args = spec.args;
   const logDir = P.ensureDir(P.logsDir());

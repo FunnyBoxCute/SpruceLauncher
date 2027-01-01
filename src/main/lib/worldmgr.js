@@ -45,6 +45,12 @@ function resolveRoot(cfg, groupId) {
   if (!groupId || groupId === '__shared__') root = gameDir;
   else root = path.resolve(gameDir, 'versions', String(groupId));
   if (root !== gameDir && !root.startsWith(gameDir + path.sep)) throw new Error('非法的版本分组');
+  if (/^Horizon-/i.test(String(groupId || '')) && !fs.existsSync(path.join(gameDir, 'versions', String(groupId)))) {
+    throw new Error('Horizon 版本的模组 / 光影请在「下载 → 模组 → Horizon」里管理');
+  }
+  if (/^Bedrock(?:Pre)?$/i.test(String(groupId || '')) && !fs.existsSync(path.join(gameDir, 'versions', String(groupId)))) {
+    throw new Error('基岩版的存档与内容由游戏自身管理，请在游戏内操作');
+  }
   return root;
 }
 

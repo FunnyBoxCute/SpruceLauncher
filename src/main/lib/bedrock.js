@@ -81,15 +81,28 @@ async function detectWindows() {
       }
     }
   }
-  const main = editions.find((e) => e.kind === 'release') || editions[0] || null;
+  const main = editions.find((e) => e.kind === 'release') || null;
+  const prev = editions.find((e) => e.kind === 'beta') || null;
+  const has = (e) => Boolean(e && (e.packageFamilyName || e.path || e.dataDir));
+  const preview = has(prev) ? {
+    installed: true,
+    name: prev.name || 'Microsoft.MinecraftWindowsBeta',
+    version: prev.version || '',
+    path: prev.path || '',
+    packageFamilyName: prev.packageFamilyName || 'Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe',
+    appId: prev.appId || 'Game',
+    dataDir: prev.dataDir || '',
+  } : { installed: false };
+  const any = main && has(main) ? main : (preview.installed ? preview : null);
   return {
     platform: 'windows',
-    installed: Boolean(main && (main.packageFamilyName || main.path || main.dataDir)),
-    name: main ? main.name : '',
-    version: main ? main.version : '',
-    path: main ? main.path : '',
-    packageFamilyName: main ? main.packageFamilyName : '',
-    appId: main ? main.appId : 'Game',
+    installed: Boolean(any),
+    name: any ? any.name : '',
+    version: any ? any.version : '',
+    path: any ? any.path : '',
+    packageFamilyName: any ? any.packageFamilyName : '',
+    appId: any ? any.appId : 'Game',
+    preview,
     storeUrl: STORE_URL,
     editions,
   };
@@ -102,11 +115,24 @@ function statusCacheFile() {
 function writeStatusCache(info) {
   try {
     P.ensureDir(P.cacheDir());
+    const eds = Array.isArray(info && info.editions) ? info.editions : [];
+    const has = (e) => Boolean(e && (e.packageFamilyName || e.path || e.dataDir));
+    const rel = eds.find((e) => e.kind === 'release' && has(e))
+      || (info && info.installed && !/beta/i.test(String(info.name || '')) ? info : null);
+    const pre = (info && info.preview && info.preview.installed) ? info.preview : (eds.find((e) => e.kind === 'beta' && has(e)) || null);
     fs.writeFileSync(statusCacheFile(), JSON.stringify({
-      installed: Boolean(info && info.installed),
-      version: String((info && info.version) || ''),
-      name: String((info && info.name) || ''),
-      path: String((info && info.path) || ''),
+      installed: Boolean(rel),
+      version: String((rel && rel.version) || ''),
+      name: String((rel && rel.name) || ''),
+      path: String((rel && rel.path) || ''),
+      preview: pre ? {
+        installed: true,
+        version: String(pre.version || ''),
+        name: String(pre.name || ''),
+        path: String(pre.path || ''),
+        packageFamilyName: String(pre.packageFamilyName || 'Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe'),
+        appId: pre.appId || 'Game',
+      } : { installed: false },
       cachedAt: Date.now(),
     }));
   } catch { /* ignore */ }
@@ -168,29 +194,34 @@ function findExecutable(installLocation) {
  * 2) minecraft: 协议
  * 3) 直启 Minecraft.Windows.exe / GameLaunchHelper.exe
  */
-async function launch(info) {
+async function launch(info, edition) {
   const b = info || await detect();
-  if (!b || !b.installed) throw new Error('未检测到已安装的 Minecraft 基岩版，请先下载官方安装程序');
+  const isPreview = String(edition || '').toLowerCase() === 'preview';
+  const t = isPreview ? (b && b.preview) : b;
+  const editionTag = isPreview ? 'preview' : 'release';
+  if (!t || !t.installed) throw new Error(isPreview
+    ? '未检测到已安装的 Minecraft 预览版（BedrockPre），请先在 Microsoft Store 安装 Minecraft Preview'
+    : '未检测到已安装的 Minecraft 基岩版，请先下载官方安装程序');
   const errors = [];
 
-  if (b.packageFamilyName) {
-    const appId = b.appId || 'Game';
+  if (t.packageFamilyName) {
+    const appId = t.appId || 'Game';
     try {
-      await spawnDetached('explorer.exe', [`shell:AppsFolder\\${b.packageFamilyName}!${appId}`]);
-      return { ok: true, method: 'AppsFolder', target: `${b.packageFamilyName}!${appId}` };
+      await spawnDetached('explorer.exe', [`shell:AppsFolder\\${t.packageFamilyName}!${appId}`]);
+      return { ok: true, method: 'AppsFolder', target: `${t.packageFamilyName}!${appId}`, edition: editionTag };
     } catch (err) { errors.push(`AppsFolder: ${err.message}`); }
   }
 
   try {
     await spawnDetached('cmd.exe', ['/c', 'start', '', 'minecraft:']);
-    return { ok: true, method: 'protocol', target: 'minecraft:' };
+    return { ok: true, method: 'protocol', target: 'minecraft:', edition: editionTag };
   } catch (err) { errors.push(`protocol: ${err.message}`); }
 
-  const exe = findExecutable(b.path);
+  const exe = findExecutable(t.path);
   if (exe) {
     try {
       await spawnDetached(exe, []);
-      return { ok: true, method: 'executable', target: exe };
+      return { ok: true, method: 'executable', target: exe, edition: editionTag };
     } catch (err) { errors.push(`exe: ${err.message}`); }
   }
   throw new Error(`启动基岩版失败：${errors.join('；') || '未找到可用入口'}`);

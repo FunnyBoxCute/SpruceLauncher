@@ -269,7 +269,7 @@ function detectLoader(json, id) {
   const low = String(id || '').toLowerCase();
   if (json && json.horizon) return 'horizon';
   if (/^rust[-_ ]|^horizon|rust版mc/i.test(low)) return 'horizon';
-  if (/^bedrock[-_ ]/i.test(low)) return 'bedrock';
+  if (/^bedrock(?:pre)?(?:[-_ ]|$)/i.test(low)) return 'bedrock';
   if (low.includes('neoforge') || main.includes('neoforge')) return 'neoforge';
   if (low.includes('cleanroom') || main.includes('cleanroom')) return 'cleanroom';
   if (low.includes('quilt') || main.includes('quilt')) return 'quilt';
@@ -289,20 +289,64 @@ function detectLoader(json, id) {
   return 'vanilla';
 }
 
-/** 版本目录整齐命名：Fabric/Quilt 用「{游戏版本}-{加载器} {版本}」，其余加载器用「{游戏版本}-{加载器}_{版本}」 */
+/** 各加载器的显示名（版本命名统一为「{加载器}-{游戏版本号}」，如 Fabric-26.4.1、NeoForge-26.1.2） */
+const LOADER_LABELS = {
+  fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge',
+  optifine: 'OptiFine', liteloader: 'LiteLoader', cleanroom: 'Cleanroom', horizon: 'Horizon',
+};
+
+function loaderLabel(loader) {
+  return LOADER_LABELS[loader] || '';
+}
+
+/** 版本目录整齐命名：所有加载器统一为「{加载器}-{游戏版本号}」 */
 function prettyLoaderVersionId(loader, gameVersion, loaderVersion) {
-  const gv = String(gameVersion || '').trim();
-  const lv = String(loaderVersion || '').trim().replace(/[\\/:*?"<>|]/g, '_');
-  const names = {
-    fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge',
-    optifine: 'OptiFine', liteloader: 'LiteLoader', cleanroom: 'Cleanroom',
-  };
-  const label = names[loader];
+  const gv = String(gameVersion || '').trim().replace(/[\\/:*?"<>|]/g, '_').replace(/[. ]+$/, '');
+  const label = LOADER_LABELS[loader];
   if (!label || !gv) return '';
-  if (!lv) return `${gv}-${label}`;
-  if (loader === 'fabric' || loader === 'quilt') return `${gv}-${label} ${lv}`;
-  if (loader === 'optifine') return `${gv}-${label}_${lv.replace(/\s+/g, '_')}`;
-  return `${gv}-${label}_${lv}`;
+  return `${label}-${gv}`;
+}
+
+/** 判断版本 ID 是否已经是「加载器-游戏版本号」形式（含重名序号 " (2)"） */
+function isPrettyLoaderId(loader, gameVersion, id) {
+  const base = prettyLoaderVersionId(loader, gameVersion, '');
+  if (!base) return false;
+  const s = String(id || '');
+  if (s === base) return true;
+  if (!s.startsWith(base + ' (')) return false;
+  return /^\(\d+\)$/.test(s.slice(base.length + 2));
+}
+
+/** 是否是旧版「加载器命名」（1.21.11-Fabric 0.19.3 / fabric-loader-... / neoforge-... / Rust-日期 等）；自建名 / 原版 / 整合包名不动 */
+function isLegacyLoaderName(loader, id) {
+  const s = String(id || '');
+  const tail = (word) => new RegExp('[-_ ]' + word + '(?:[-_ .]|$)', 'i').test(s);
+  if (loader === 'fabric') return /^fabric-loader[-_]/i.test(s) || tail('Fabric');
+  if (loader === 'quilt') return /^quilt-loader[-_]/i.test(s) || tail('Quilt');
+  if (loader === 'forge') return /^forge[-_ ]/i.test(s) || tail('Forge');
+  if (loader === 'neoforge') return /^neoforge[-_ ]/i.test(s) || tail('NeoForge');
+  if (loader === 'optifine') return /^optifine[-_ ]/i.test(s) || tail('OptiFine');
+  if (loader === 'liteloader') return /^liteloader[-_ ]/i.test(s) || tail('LiteLoader');
+  if (loader === 'cleanroom') return /^cleanroom[-_ ]/i.test(s) || tail('Cleanroom');
+  if (loader === 'horizon') return /^Rust[-_ ]/i.test(s) || /^Rust版MC[ _]/i.test(s) || /^Horizon[-_ ]\d{4}-\d{1,2}-\d{1,2}$/i.test(s);
+  return false;
+}
+
+/** 从版本 JSON 的依赖里反推加载器版本号（新命名不再带加载器版本号时用于界面显示与升级比对） */
+function loaderVersionFromJson(json, loader, gameVersion) {
+  if (!json) return '';
+  if (loader === 'horizon') return String((json.horizon && json.horizon.date) || '');
+  const libs = (json.libraries || []).map((l) => String((l && l.name) || ''));
+  const first = (re) => { for (const n of libs) { const m = re.exec(n); if (m) return m[1]; } return ''; };
+  const stripGv = (v) => { const gv = String(gameVersion || ''); return gv && v.startsWith(gv + '-') ? v.slice(gv.length + 1) : v; };
+  if (loader === 'fabric') return first(/^net\.fabricmc:fabric-loader:(.+)$/);
+  if (loader === 'quilt') return first(/^org\.quiltmc:quilt-loader:(.+)$/);
+  if (loader === 'forge') { const v = first(/^net\.minecraftforge:(?:fmlloader|forge):(.+)$/); return v ? stripGv(v) : ''; }
+  if (loader === 'neoforge') { const v = first(/^net\.neoforged:neoforge:(.+)$/); return v ? stripGv(v) : ''; }
+  if (loader === 'optifine') return first(/^optifine:(?:OptiFine|launcher|minecraft):(.+)$/);
+  if (loader === 'liteloader') return first(/^com\.mumfrey:liteloader:(.+)$/);
+  if (loader === 'cleanroom') return first(/^com\.cleanroommc:[^:]*:(.+)$/);
+  return '';
 }
 
 /** 版本 ID 是否可安全用作目录名（去掉 Windows 非法字符与结尾的点 / 空格） */
@@ -315,21 +359,24 @@ function sanitizeVersionId(id) {
  * 目标名已被占用时：若就是同一个加载器版本则直接复用已有目录（删掉多装的这份），否则追加序号。
  * 返回最终使用的版本 ID（无法改名时原样返回）。
  */
-function renameVersion(oldId, newId) {
+function renameVersion(oldId, newId, rootOverride, opts) {
   const from = String(oldId || '');
   let to = sanitizeVersionId(newId);
   if (!from || !to || to === from) return from;
-  const root = P.versionsDir(getConfig().gameDir);
+  const root = rootOverride ? path.resolve(String(rootOverride)) : P.versionsDir(getConfig().gameDir);
+  const readAt = (rid) => { try { return JSON.parse(fs.readFileSync(path.join(root, rid, `${rid}.json`), 'utf8')); } catch { return null; } };
   const oldDir = path.join(root, from);
   if (!fs.existsSync(oldDir)) return from;
-  const json = readVersionJson(from);
+  const json = readAt(from);
   if (!json) return from;
   if (fs.existsSync(path.join(root, to))) {
-    const existJson = readVersionJson(to);
-    if (existJson) {
+    const existJson = readAt(to);
+    if (existJson && (!opts || opts.dedupe !== false)) {
       const loader = detectLoader(json, from);
       const existLoader = detectLoader(existJson, existJson.id || to);
-      if (loader !== 'vanilla' && loader === existLoader && parseLoaderVersion(to, existLoader) && parseLoaderVersion(to, existLoader) === parseLoaderVersion(from, loader)) {
+      const fromLv = parseLoaderVersion(from, loader) || loaderVersionFromJson(json, loader, inferGameVersionFast(from, json));
+      const toLv = parseLoaderVersion(to, existLoader) || loaderVersionFromJson(existJson, existLoader, inferGameVersionFast(to, existJson));
+      if (loader !== 'vanilla' && loader === existLoader && fromLv && fromLv === toLv) {
         // 已经有同名同加载器版本：丢弃刚装出的重复目录，直接复用
         try { fs.rmSync(oldDir, { recursive: true, force: true }); } catch { /* ignore */ }
         return to;
@@ -362,13 +409,17 @@ function renameVersion(oldId, newId) {
 function parseLoaderVersion(id, loader) {
   const s = String(id);
   if (loader === 'horizon') {
-    const m = /Rust版MC[ _](.+)$/i.exec(s) || /^Rust[-_ ](.+)$/i.exec(s) || /^Horizon[-_ ](.+)$/i.exec(s);
-    return m ? m[1].trim() : '';
+    const m = /Rust版MC[ _](.+)$/i.exec(s) || /^Rust[-_ ](.+)$/i.exec(s);
+    if (m) return m[1].trim();
+    const h = /^Horizon[-_ ](\d{4}-\d{1,2}-\d{1,2})$/i.exec(s);
+    return h ? h[1] : '';
   }
   if (loader === 'bedrock') {
     const m = /^Bedrock[-_ ](.+)$/i.exec(s);
     return m ? m[1].trim() : '';
   }
+  // 新命名「加载器-游戏版本号」（如 Fabric-26.4.1、NeoForge-26.1.2）：名称里不再带加载器版本号
+  if (/^(?:Fabric|Quilt|Forge|NeoForge|OptiFine|LiteLoader|Cleanroom)-/.test(s)) return '';
   if (loader === 'fabric') {
     let m = /fabric-loader-([^-]+(?:-[^-]+)*)-[^-]+$/.exec(s);
     if (m) return m[1];
@@ -427,6 +478,10 @@ function inferGameVersionFast(id, json, manifestIds = null, readParent = null) {
   if (!json) return '';
   if (json.horizon) return String(json.horizon.game || '26.4.1');
   if (json._spruceBaseVersion) return String(json._spruceBaseVersion);
+  {
+    const nm = /^(?:Fabric|Quilt|Forge|NeoForge|OptiFine|LiteLoader|Cleanroom)-(.+)$/.exec(String(id || ''));
+    if (nm && isPlausibleGameVersion(nm[1], manifestIds)) return nm[1];
+  }
   if (json.type === 'old_beta' || json.type === 'old_alpha') return id;
   const valid = (v) => isPlausibleGameVersion(v, manifestIds);
   let cur = json;
@@ -448,6 +503,12 @@ function inferGameVersionFast(id, json, manifestIds = null, readParent = null) {
     if (m && valid(m[1])) return m[1];
     m = name.match(/^net\.minecraftforge:forge:([^-:]+)-/);
     if (m && valid(m[1])) return m[1];
+  }
+  if (json.clientVersion && valid(String(json.clientVersion))) return String(json.clientVersion);
+  {
+    const ga = (json.arguments && Array.isArray(json.arguments.game)) ? json.arguments.game : [];
+    const i = ga.indexOf('--fml.mcVersion');
+    if (i >= 0 && ga[i + 1] && valid(String(ga[i + 1]))) return String(ga[i + 1]);
   }
   const token = leadingVersionToken(id);
   if (token && valid(token)) return token;
@@ -566,8 +627,124 @@ async function enrichGameVersions(installed, manifest, opts = {}) {
   return installed;
 }
 
+let migrating = false;
+const migratedRoots = new Set();
+
+/** 把旧命名的加载器版本（1.21.11-Fabric 0.20.1 / fabric-loader-... / neoforge-... / Rust-...）统一改名为「加载器-游戏版本号」 */
+function migrateLoaderNames(rootOverride) {
+  if (migrating) return [];
+  const root = rootOverride ? path.resolve(String(rootOverride)) : P.versionsDir(getConfig().gameDir);
+  if (migratedRoots.has(root)) return [];
+  migratedRoots.add(root);
+  const renames = [];
+  if (!fs.existsSync(root)) return renames;
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return renames; }
+  migrating = true;
+  try {
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const id = e.name;
+      if (/^bedrock(?:pre)?$/i.test(id)) continue;
+      let json = null;
+      try { json = JSON.parse(fs.readFileSync(path.join(root, id, `${id}.json`), 'utf8')); } catch { json = null; }
+      if (!json) continue;
+      const loader = detectLoader(json, id);
+      if (loader === 'vanilla') continue;
+      if (!isLegacyLoaderName(loader, id)) continue;
+      const gv = inferGameVersionFast(id, json) || (json.horizon && json.horizon.game) || '';
+      if (!gv || isPrettyLoaderId(loader, gv, id)) continue;
+      let newId = id;
+      try { newId = renameVersion(id, prettyLoaderVersionId(loader, gv, ''), root, { dedupe: false }); } catch { newId = id; }
+      if (newId && newId !== id) {
+        renames.push({ from: id, to: newId, loader });
+        if (loader === 'horizon') {
+          try {
+            const HZ = require('./horizon');
+            HZ.registryRemove(id);
+            const h = json.horizon || {};
+            HZ.registryUpsert({ id: newId, date: h.date || '', tag: h.tag || '', label: h.label || '', game: h.game || '26.4.1', instance: h.instance || '', instanceName: h.instanceName || '', runtime: h.runtime || '', modifiedAt: Date.now() });
+          } catch { /* ignore */ }
+        }
+      }
+    }
+  } finally {
+    migrating = false;
+  }
+  return renames;
+}
+
+/**
+ * 1.2.2：把配置里的旧版本 ID 映射到新命名并写回（selectedVersion / lastLaunchVersion / versionMeta / favoriteVersions）。
+ * 同时触发各游戏目录的旧加载器版本迁移（目录改名）。返回是否改写了配置。
+ */
+function migrateConfigIds() {
+  const S = require('./store');
+  const cfg = getConfig();
+  const V = 'versionMeta';
+  const map = new Map();
+  const roots = [];
+  if (cfg.gameDir) roots.push(P.versionsDir(cfg.gameDir));
+  for (const f of cfg.versionFolders || []) { if (f && f.path) roots.push(P.versionsDir(f.path)); }
+  const seen = new Set();
+  for (const r of roots) {
+    const key = path.resolve(r).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try { for (const rn of migrateLoaderNames(r)) map.set(rn.from, rn.to); } catch { /* ignore */ }
+  }
+  let bd = null;
+  try { bd = require('./bedrock').cachedStatus(); } catch { bd = null; }
+  let reg = [];
+  try { reg = require('./horizon').registryList(); } catch { reg = []; }
+  const mapId = (id) => {
+    const s = String(id || '');
+    if (!s) return s;
+    if (map.has(s)) return map.get(s);
+    if (/^Bedrock-/i.test(s)) {
+      const ver = s.slice('Bedrock-'.length);
+      if (bd && bd.preview && bd.preview.installed && String(bd.preview.version || '') === ver) return 'BedrockPre';
+      if (bd && String(bd.version || '') === ver) return 'Bedrock';
+      return 'Bedrock';
+    }
+    if (/^Rust[-_ ]/i.test(s) || /^Rust版MC[ _]/i.test(s) || /^Horizon[-_ ]\d{4}-\d{1,2}-\d{1,2}$/i.test(s)) {
+      const m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+      if (m && reg.length) {
+        const date = m[0];
+        const hit = reg.find((e) => String(e.date || '') === date);
+        if (hit) return hit.id;
+        if (reg.length === 1) return reg[0].id;
+      }
+      if (reg.length === 1) return reg[0].id;
+    }
+    return s;
+  };
+  const patch = {};
+  const sv = mapId(cfg.selectedVersion);
+  if (sv !== cfg.selectedVersion) patch.selectedVersion = sv;
+  const lv = mapId(cfg.lastLaunchVersion);
+  if (lv !== cfg.lastLaunchVersion) patch.lastLaunchVersion = lv;
+  const fav = Array.isArray(cfg.favoriteVersions) ? cfg.favoriteVersions : [];
+  const fav2 = [...new Set(fav.map(mapId))];
+  if (fav2.length !== fav.length || fav2.some((x, i) => x !== fav[i])) patch.favoriteVersions = fav2;
+  const vm = cfg[V] && typeof cfg[V] === 'object' ? cfg[V] : {};
+  let vmChanged = false;
+  const vm2 = {};
+  for (const k of Object.keys(vm)) {
+    const nk = mapId(k);
+    if (nk !== k) vmChanged = true;
+    if (nk === k) { vm2[k] = vm[k]; continue; }
+    vm2[nk] = { ...(vm[k] || {}), ...(vm2[nk] || {}) };
+  }
+  if (vmChanged) patch[V] = vm2;
+  if (!Object.keys(patch).length) return false;
+  S.setConfig(patch);
+  return true;
+}
+
 function listInstalled() {
   const root = P.versionsDir(getConfig().gameDir);
+  if (!migrating) { try { migrateLoaderNames(root); } catch { /* 迁移失败不影响列表 */ } }
   if (!fs.existsSync(root)) return [];
   const out = [];
   const shaCache = loadShaCache();
@@ -595,7 +772,7 @@ function listInstalled() {
       id,
       gameVersion,
       loader,
-      loaderVersion: parseLoaderVersion(id, loader),
+      loaderVersion: parseLoaderVersion(id, loader) || loaderVersionFromJson(json, loader, gameVersion),
       type: json.type || 'release',
       mainClass: json.mainClass || '',
       javaMajor: loader === 'horizon' ? null : Legacy.effectiveJavaMajor(id, json, null),
@@ -604,35 +781,54 @@ function listInstalled() {
       path: path.join(root, id),
     });
   }
-  // 实验性：把系统已安装的基岩版作为虚拟版本并入列表（Bedrock-版本号），与 Java 版本一起显示
+  // 实验性：把系统已安装的基岩版作为虚拟版本并入列表（正式版 Bedrock / 预览版 BedrockPre），与 Java 版本一起显示
   if (process.platform === 'win32' && getConfig().bedrockAsVersion) {
     try {
       const b = require('./bedrock').cachedStatus();
+      const cat = Number(b && b.cachedAt) || 0;
       if (b && b.installed) {
-        const ver = String(b.version || '').trim() || 'Installed';
         out.push({
-          id: `Bedrock-${ver}`,
-          gameVersion: ver,
-          loader: 'bedrock',
-          loaderVersion: ver,
-          type: 'release',
-          mainClass: '',
-          javaMajor: null,
-          installed: true,
-          modifiedAt: Number(b.cachedAt) || 0,
-          path: '',
-          virtual: 'bedrock',
+          id: 'Bedrock', gameVersion: String(b.version || ''), loader: 'bedrock', loaderVersion: '',
+          type: 'release', mainClass: '', javaMajor: null, installed: true,
+          modifiedAt: cat, path: '', virtual: 'bedrock',
+        });
+      }
+      if (b && b.preview && b.preview.installed) {
+        out.push({
+          id: 'BedrockPre', gameVersion: String(b.preview.version || ''), loader: 'bedrock', loaderVersion: '',
+          type: 'release', mainClass: '', javaMajor: null, installed: true,
+          modifiedAt: cat, path: '', virtual: 'bedrock',
         });
       }
     } catch { /* 基岩版状态读取失败不影响 Java 版本列表 */ }
   }
+  // Horizon 版本登记在全局（Horizon 数据与游戏目录无关），换哪个游戏目录都能看到
+  try {
+    const hzList = require('./horizon').registryList();
+    for (const h of hzList) {
+      if (out.some((v) => v.id === h.id)) continue;
+      out.push({
+        id: h.id, gameVersion: String(h.game || '26.4.1'), loader: 'horizon', loaderVersion: String(h.date || ''),
+        type: 'release', mainClass: '', javaMajor: null, installed: true,
+        modifiedAt: Number(h.modifiedAt) || 0, path: '', virtual: 'horizon',
+      });
+    }
+  } catch { /* Horizon 登记读取失败不影响列表 */ }
   out.sort((a, b) => b.modifiedAt - a.modifiedAt);
   return out;
 }
 
 function isInstalled(versionId) {
-  if (/^Bedrock-/i.test(String(versionId || ''))) {
-    try { return Boolean(require('./bedrock').cachedStatus().installed); } catch { return false; }
+  const vid = String(versionId || '');
+  if (/^Bedrock(?:Pre)?$/i.test(vid) || /^Bedrock-/i.test(vid)) {
+    try {
+      const b = require('./bedrock').cachedStatus();
+      if (/^BedrockPre$/i.test(vid)) return Boolean(b && b.preview && b.preview.installed);
+      return Boolean(b && b.installed);
+    } catch { return false; }
+  }
+  if (/^Horizon-/i.test(vid)) {
+    try { if (require('./horizon').isHorizonVersion(vid)) return true; } catch { /* ignore */ }
   }
   const json = readVersionJson(versionId);
   if (!json) return false;
@@ -659,6 +855,7 @@ module.exports = {
   versionDir, versionJsonFile, listInstalled, enrichGameVersions, inferGameVersionFast,
   isInstalled, deleteVersion, isVanillaVersionJson, repairVanillaJson,
   resolveChain, resolveMerged, detectLoader, parseLoaderVersion,
-  prettyLoaderVersionId, sanitizeVersionId, renameVersion,
+  prettyLoaderVersionId, sanitizeVersionId, renameVersion, isPrettyLoaderId,
+  LOADER_LABELS, loaderLabel, loaderVersionFromJson, migrateLoaderNames, isLegacyLoaderName, migrateConfigIds,
   allowed, ruleMatches, osName, mergeVersions, mavenLibKey, sanitizeLibrariesForLoader,
 };

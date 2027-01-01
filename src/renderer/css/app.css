@@ -4537,8 +4537,6 @@ body.file-dragging .sidebar-drop-overlay.show { opacity: 1; }
 .rust-hero-head { display: flex; gap: 12px; align-items: flex-start; }
 .rust-hero-title { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: 0.2px; }
 .rust-hero-desc { margin: 6px 0 0; color: var(--ink-2); font-size: 11.5px; font-weight: 300; line-height: 1.65; }
-.rust-status { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(127, 127, 127, 0.08); font-size: 11px; color: var(--ink-2); line-height: 1.55; }
-.rust-status-item b { display: inline-block; min-width: 46px; margin-right: 8px; color: var(--ink); font-weight: 700; }
 .rust-bar { margin-top: 12px; padding: 12px 15px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .rust-list { display: flex; flex-direction: column; gap: 8px; }
 .rust-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 15px; border-radius: 14px; background: var(--cream-bright, rgba(255, 255, 255, 0.55)); }
@@ -4550,4 +4548,3 @@ body.file-dragging .sidebar-drop-overlay.show { opacity: 1; }
 .rust-acts { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 html.acrylic-on .rust-row { background: rgba(255, 255, 255, 0.16); }
 html.ui-solid .rust-row { background: var(--cream-bright); }
-html.ui-solid .rust-status { background: rgba(0, 0, 0, 0.04); }

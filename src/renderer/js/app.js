@@ -789,6 +789,20 @@
   };
 
   App.loadVersions = async function (force = false) {
+    if (!State._bdStatusHooked && State.settings && State.settings.bedrockAsVersion && window.U.isWindows() && api.bedrock && api.bedrock.onStatus) {
+      State._bdStatusHooked = true;
+      try {
+        api.bedrock.onStatus(() => {
+          if (!(State.settings && State.settings.bedrockAsVersion)) return;
+          App.loadVersions(true).then(async () => {
+            State.versionHub.loaded = false;
+            if (State.page === 'versionhub' && typeof loadVersionFolders === 'function') {
+              try { await loadVersionFolders(); if (typeof renderPage === 'function') renderPage(); } catch { /* ignore */ }
+            }
+          }).catch(() => {});
+        });
+      } catch { /* ignore */ }
+    }
     if (State.versionsLoading && !force) return;
     try {
       State.versionsLoading = true;
@@ -2817,12 +2831,12 @@
       window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
       return;
     }
-    State.install = { active: true, versionId: `Rust版MC ${day}`, loader: 'horizon', percent: 0, stage: 'runtime', message: '准备安装', modApi: false };
+    State.install = { active: true, versionId: `Horizon-26.4.1`, loader: 'horizon', percent: 0, stage: 'runtime', message: '准备安装', modApi: false };
     InstallUI.begin('loader', {
-      title: `正在安装 Rust-${day}`,
+      title: `正在安装 Horizon ${day}`,
       kicker: '正在安装',
       stageText: '准备 Horizon 运行时',
-      message: '首次安装会先下载官方 Horizon 运行时（约 30MB），随后下载 Rust 客户端构建（约 100MB）并创建独立实例。',
+      message: '首次安装会先下载官方 Horizon 运行时（约 30MB），随后下载 Horizon 客户端构建（约 100MB）并创建独立实例。',
       returnPage: 'downloads',
     });
     try {
@@ -2854,7 +2868,7 @@
     if (!State.hzTargets.length) await refreshHorizonTargets();
     const target = State.hzTarget || (State.hzTargets[0] && State.hzTargets[0].versionId) || '';
     if (!target) {
-      window.Components.toast({ type: 'error', title: '还没有 Rust版MC 版本', text: '请先到「下载 → 模组加载器」里安装 Horizon（Rust版MC）。' });
+      window.Components.toast({ type: 'error', title: '还没有 Horizon 版本', text: '请先到「下载 → Horizon」里安装一个 Horizon 版本。' });
       return false;
     }
     State.install = { active: true, versionId: title, loader: '', percent: 0, stage: 'mod', message: '向 Horizon 官方目录请求下载', modApi: false };
@@ -3689,7 +3703,7 @@
       App.navigate('downloads');
       return;
     }
-    if (/^Bedrock-/i.test(String(id))) {
+    if (/^Bedrock(?:Pre)?(?:[-_ ]|$)/i.test(String(id))) {
       await App.launchBedrock();
       return;
     }
@@ -4637,14 +4651,21 @@
 
   App.launchBedrock = async function launchBedrock() {
     try {
+      const selId = String(State.selectedVersion || '');
+      const wantPreview = /^BedrockPre(?:[-_ ]|$)/i.test(selId);
       const info = await api.bedrock.detect();
-      if (!info || !info.installed) {
-        window.Components.toast({ type: 'info', title: '未检测到基岩版', text: '请先安装基岩版，或前往下载页获取官方安装程序。' });
+      const exists = Boolean(info && (wantPreview ? (info.preview && info.preview.installed) : info.installed));
+      if (!exists) {
+        window.Components.toast({
+          type: 'info',
+          title: wantPreview ? '未检测到基岩版预览版' : '未检测到基岩版',
+          text: wantPreview ? '请先在 Microsoft Store 安装 Minecraft Preview（基岩版预览版）。' : '请先安装基岩版，或前往下载页获取官方安装程序。',
+        });
         App.navigate('downloads', { tab: 'bedrock' });
         return;
       }
-      const r = await api.bedrock.launch();
-      const bdId = State.selectedVersion && /^Bedrock-/i.test(State.selectedVersion) ? State.selectedVersion : '';
+      const r = await api.bedrock.launch(wantPreview ? { edition: 'preview' } : {});
+      const bdId = /^Bedrock(?:Pre)?(?:[-_ ]|$)/i.test(selId) ? selId : '';
       if (bdId) {
         const nextMeta = { ...(State.settings.versionMeta || {}) };
         nextMeta[bdId] = { ...(nextMeta[bdId] || {}), lastLaunched: Date.now() };
@@ -4653,7 +4674,8 @@
         try { await api.settings.set({ versionMeta: nextMeta, hasLaunched: true }); } catch { /* ignore */ }
         App.renderShell();
       }
-      window.Components.toast({ type: 'success', title: '基岩版已启动', text: r.method === 'AppsFolder' ? '已通过系统应用入口启动。' : `启动方式：${r.method}` });
+      const isPre = Boolean(r && r.edition === 'preview');
+      window.Components.toast({ type: 'success', title: isPre ? '基岩版预览版已启动' : '基岩版已启动', text: r.method === 'AppsFolder' ? '已通过系统应用入口启动。' : `启动方式：${r.method}` });
     } catch (err) {
       showError(err, '启动基岩版失败');
     }
@@ -5578,7 +5600,7 @@
         <div class="modal-section-title" style="margin-top:0">可用版本 <span class="muted" style="font-weight:400">（${versions.length}）</span></div>
         ${versions.length ? `<div class="mod-version-list">${versionRows}</div>` : `<div class="panel">${window.Components.empty('box', '暂无版本', '')}</div>`}
         <div class="modal-actions" style="margin-top:12px">
-          <button class="btn btn-primary btn-sm" data-mact="install">安装到 ${esc(State.hzTarget || 'Rust版MC')}</button>
+          <button class="btn btn-primary btn-sm" data-mact="install">安装到 ${esc(State.hzTarget || 'Horizon')}</button>
           <button class="btn btn-ghost btn-sm" data-mact="source">项目主页</button>
         </div>`);
       window.mountIcons(modal.card);
@@ -6075,7 +6097,7 @@
         try {
           if (next) { try { await api.bedrock.detect(); } catch { /* 检测失败时按未安装处理 */ } }
           const patch = { bedrockAsVersion: next };
-          if (!next && /^Bedrock-/i.test(String(State.selectedVersion || ''))) patch.selectedVersion = '';
+          if (!next && /^Bedrock(?:Pre)?(?:[-_ ]|$)/i.test(String(State.selectedVersion || ''))) patch.selectedVersion = '';
           State.settings = await api.settings.set(patch);
           if (patch.selectedVersion === '') { State.selectedVersion = ''; State.selectedVersionInfo = null; }
           await App.loadVersions(true);
@@ -6085,7 +6107,7 @@
           window.Components.toast({
             type: 'success',
             title: next ? '基岩版已并入版本列表' : '已从版本列表移除基岩版',
-            text: next ? '版本列表中会显示 Bedrock-版本号，选中后点「启动游戏」即可启动基岩版。' : '',
+            text: next ? '版本列表中会显示 Bedrock（正式版）与 BedrockPre（预览版），选中后点「启动游戏」即可启动对应版本。' : '',
           });
         } catch (err) { showError(err, '保存设置失败'); }
         break;
