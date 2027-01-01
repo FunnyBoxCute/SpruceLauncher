@@ -2472,19 +2472,21 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     assert.equal(SM.buildSlimeMesh(SM.generate({ seed: '云杉', profile: 'beta', size: 64 })).length % 18, 0);
   });
 
-  test('区块范围常量：默认 20×20、最小 5×5、最大 2048×2048', async () => {
+  test('区块范围常量：默认 20×20、最小 5×5、缩小与拖动无上限', async () => {
     await ready;
     assert.equal(SM.CHUNK_MIN, 5);
-    assert.equal(SM.CHUNK_MAX, 2048);
+    assert.equal(SM.CHUNK_MAX, 1 << 26);
     assert.equal(SM.CHUNK_DEFAULT, 20);
     assert.deepEqual(SM.CHUNKS, [5, 10, 20, 50, 100, 256, 512, 1024, 2048]);
     assert.ok(SM.CHUNKS.every((n) => n >= SM.CHUNK_MIN && n <= SM.CHUNK_MAX));
-    // 2D 地图世界：以原点为中心、2048×2048 区块（±16384 方块），可向任意方向拖动到未加载区域按需加载
-    assert.equal(SM.WORLD_HALF, 16384);
-    assert.equal(SM.WORLD_CHUNKS, 1024);
+    // 2D 地图世界：±33,554,432 区块（±536870912 方块），可向任意方向拖动到未加载区域按需加载
+    assert.equal(SM.WORLD_HALF, SM.CHUNK_MAX * 8);
+    assert.equal(SM.WORLD_HALF, 536870912);
+    assert.equal(SM.WORLD_CHUNKS, 33554432);
     assert.equal(SM.clampChunks(20), 20);
     assert.equal(SM.clampChunks('1'), 5);
-    assert.equal(SM.clampChunks(9999), 2048);
+    assert.equal(SM.clampChunks(9999), 9999);
+    assert.equal(SM.clampChunks(1e12), SM.CHUNK_MAX);
     assert.equal(SM.clampChunks('abc'), 20);
     assert.equal(SM.clampChunks(-3), 20);
     assert.equal(SM.clampChunks(63.6), 64);
@@ -2493,7 +2495,7 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     assert.equal(prefs.mode, '2d');
   });
 
-  test('createMap：5×5 到 2048×2048 快速建图、同一世界方块跨范围一致', async () => {
+  test('createMap：5×5 到无上限快速建图、同一世界方块跨范围一致', async () => {
     await ready;
     for (const n of [5, 20, 128, 512, 2048]) {
       const t0 = Date.now();
@@ -2522,9 +2524,16 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     assert.equal(a.sampleAt(160, 160), smp.sample(0, 0));
     const tiny = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 5 });
     assert.equal(tiny.sampleAt(40, 40), smp.sample(0, 0));
-    // 越界输入按 5..2048 夹取
+    // 越界输入按 5..CHUNK_MAX 夹取；上限极大（无上限）时也能秒建图，不分配整图数组
     assert.equal(SM.createMap({ seed: '云杉', chunks: 1 }).chunks, 5);
-    assert.equal(SM.createMap({ seed: '云杉', chunks: 9999 }).chunks, 2048);
+    assert.equal(SM.createMap({ seed: '云杉', chunks: 9999 }).chunks, 9999);
+    const hugeT0 = Date.now();
+    const huge = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: SM.CHUNK_MAX });
+    assert.equal(huge.chunks, SM.CHUNK_MAX);
+    assert.equal(huge.size, SM.CHUNK_MAX * 16);
+    assert.equal(huge.heights, null);
+    assert.ok(Date.now() - hugeT0 < 2000, '无上限范围建图不应卡顿');
+    huge.dispose();
     // 采样值打包格式：(群系 << 8) | 高度；群系 id 来自真实生成
     const pk = smp.sample(0, 0);
     assert.ok((pk & 255) >= 2 && (pk & 255) <= SM.PROFILES.modern.maxHeight);
@@ -3227,6 +3236,28 @@ group('基岩版多版本引擎（LeviLauncher CLI）', () => {
     await assert.rejects(() => BL.importFiles({ instance: 'x', files: [] }), /没有可导入的文件/);
     await assert.rejects(() => BL.launch('bad/name'), /不能包含/);
   });
+
+  test('安装参数：GDK / UWP 透传 --type，UWP 不传 --loader（放宽前端登录限制）', async () => {
+    const os = require('os');
+    const probe = path.join(os.tmpdir(), 'spruce-levi-args-probe.js');
+    fs.writeFileSync(probe, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))');
+    const prevArgs = process.env.SPRUCE_LEVI_TEST_ARGS;
+    const prevExe = process.env.SPRUCE_LEVI_EXE;
+    process.env.SPRUCE_LEVI_TEST_ARGS = probe;
+    process.env.SPRUCE_LEVI_EXE = process.execPath;
+    try {
+      const g = await BL.installBuild({ version: '1.26.71.01', type: 'gdk', loader: true });
+      assert.ok(g.includes('--type') && g.includes('gdk') && g.includes('--loader'), 'GDK 应传 --type gdk 与 --loader');
+      const u = await BL.installBuild({ version: '1.21.114.1', type: 'uwp', loader: true });
+      assert.ok(u.includes('--type') && u.includes('uwp') && !u.includes('--loader'), 'UWP 应传 --type uwp 且不传 --loader');
+      const d = await BL.installBuild({ version: '1.26.71.01', loader: false });
+      assert.ok(!d.includes('--type') && !d.includes('--loader'), '未指定类型时不传 --type');
+    } finally {
+      if (prevArgs === undefined) delete process.env.SPRUCE_LEVI_TEST_ARGS; else process.env.SPRUCE_LEVI_TEST_ARGS = prevArgs;
+      if (prevExe === undefined) delete process.env.SPRUCE_LEVI_EXE; else process.env.SPRUCE_LEVI_EXE = prevExe;
+      try { fs.rmSync(probe, { force: true }); } catch { /* ignore */ }
+    }
+  });
 });
 
 group('新式菜单（衣柜皮肤 / YesSteveModel 模型 / 游玩记录 / 3D 玩家模型）', () => {
@@ -3749,6 +3780,174 @@ group('新式菜单（衣柜皮肤 / YesSteveModel 模型 / 游玩记录 / 3D �
     assert.ok(appSrc.includes('wd-ph-lock'), '加密 YSM 显示锁图标占位');
     assert.ok(m3dSrc.includes('getMountRenderer') && m3dSrc.includes('isContextLost'), '主页复用同一个 WebGL 上下文');
   });
+
+  test('3D 皮肤层样式：外层按不透明像素凸起为立体层（透明像素不凸起）', () => {
+    const all = M3I.buildSkinMeshData(false, 64, 64, { layers3d: true, alphaAt: () => 255 });
+    assert.equal(all.count, 49176, '全不透明外层应生成按像素凸起的 3D 皮肤层');
+    assert.equal(all.count, all.array.length / 8);
+    assert.ok(Math.abs(all.bbox.max[1] - 32.55) < 1e-6);
+    assert.ok(Math.abs(all.bbox.min[1] + 0.22) < 1e-6);
+    assert.ok(Math.abs(all.bbox.max[0] - 8.28) < 1e-6);
+    assert.ok(Math.abs(all.bbox.max[2] - 4.55) < 1e-6);
+    let maxU = 0; let maxV = 0;
+    for (let i = 0; i < all.array.length; i += 8) {
+      assert.ok(Number.isFinite(all.array[i]) && Number.isFinite(all.array[i + 6]) && Number.isFinite(all.array[i + 7]));
+      maxU = Math.max(maxU, all.array[i + 6]);
+      maxV = Math.max(maxV, all.array[i + 7]);
+    }
+    assert.ok(maxU <= 64 && maxV <= 64, 'UV 不应超出贴图范围');
+    const slim = M3I.buildSkinMeshData(true, 64, 64, { layers3d: true, alphaAt: () => 255 });
+    assert.equal(slim.count, 47256);
+    // 外层纹理全透明：只剩基础 6 个方块，没有凸起
+    const none = M3I.buildSkinMeshData(false, 64, 64, { layers3d: true, alphaAt: () => 0 });
+    assert.equal(none.count, 216);
+    // 旧版 64×32 皮肤没有外层第二层贴图：保持原样
+    const legacy = M3I.buildSkinMeshData(false, 64, 32, { layers3d: true, alphaAt: () => 255 });
+    assert.equal(legacy.count, 222);
+    // 未开启时与原行为完全一致
+    assert.equal(M3I.buildSkinMeshData(false, 64, 64).count, 432);
+    // 单像素凸起：只让外层一个像素不透明（帽子左侧面第一格）
+    const one = M3I.buildSkinMeshData(false, 64, 64, { layers3d: true, alphaAt: (x, y) => (x === 32 && y === 8 ? 255 : 0) });
+    assert.equal(one.count, 216 + 30, '单个不透明像素 = 外表面 1 个四边形 + 4 个侧壁 = 30 个顶点');
+  });
+
+  test('账号皮肤自动加入衣柜（正版 / 皮肤站），离线账号不加入', () => {
+    const png = makePng(64, 64, { slim: true });
+    const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
+    const acc = { type: 'microsoft', name: '正版玩家', skinUrl: 'https://example.invalid/skin.png' };
+    const synced = Wardrobe.syncAccountSkin(acc, { dataUrl, variant: 'slim', width: 64, height: 64 });
+    assert.ok(synced && synced.file === '账号皮肤-正版玩家.png');
+    assert.equal(synced.source, 'account');
+    assert.equal(fs.existsSync(path.join(Wardrobe.skinsDir(), '账号皮肤-正版玩家.png')), true);
+    const list = Wardrobe.listSkins();
+    const hit = list.find((x) => x.file === '账号皮肤-正版玩家.png');
+    assert.ok(hit && hit.account === true && hit.accountName === '正版玩家' && hit.variant === 'slim');
+    // 重复同步不会产生重复条目
+    Wardrobe.syncAccountSkin(acc, { dataUrl, variant: 'slim', width: 64, height: 64 });
+    assert.equal(Wardrobe.listSkins().filter((x) => x.file === '账号皮肤-正版玩家.png').length, 1);
+    assert.equal(Wardrobe.isPremiumAccount(acc), true);
+    assert.equal(Wardrobe.isPremiumAccount({ type: 'authlib' }), true);
+    assert.equal(Wardrobe.isPremiumAccount({ type: 'offline' }), false);
+  });
+
+  test('实例上下文：正版账号皮肤自动入衣柜并排在第一位，离线账号不显示账号皮肤', () => ({
+    then(resolve, reject) {
+      (async () => {
+        const prevCfg = Store.getConfig();
+        const prevGameDir = prevCfg.gameDir;
+        const prevIso = prevCfg.versionIsolation;
+        const prevYsmStyle = prevCfg.ysmStyle;
+        Store.setConfig({ gameDir: fs.mkdtempSync(path.join(tmpRoot, 'nh-acc-')), versionIsolation: true, ysmStyle: false });
+        const png = makePng(64, 64);
+        const origFetch = global.fetch;
+        global.fetch = async () => ({ ok: true, arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) });
+        try {
+          Wardrobe.selectSkin('');
+          const ctx = await Wardrobe.context({ versionId: '', account: { type: 'microsoft', name: '正版玩家', skinUrl: 'https://example.invalid/skin-a.png' } });
+          assert.ok(ctx.accountSkin && ctx.accountSkin.file === '账号皮肤-正版玩家.png');
+          assert.equal(ctx.skins[0].file, '账号皮肤-正版玩家.png', '账号皮肤排在衣柜第一位');
+          assert.equal(ctx.selectedSkin, '');
+          assert.equal(ctx.currentSkin.source, 'account');
+          assert.equal(ctx.currentSkin.name, '账号当前皮肤');
+          assert.equal(ctx.accountSkin.accountName, '正版玩家');
+          // 双击账号皮肤 = 选中衣柜里的账号皮肤文件，仍按账号皮肤显示
+          Wardrobe.selectSkin('账号皮肤-正版玩家.png');
+          const ctx2 = await Wardrobe.context({ versionId: '', account: { type: 'microsoft', name: '正版玩家', skinUrl: 'https://example.invalid/skin-a.png' } });
+          assert.equal(ctx2.selectedSkin, '账号皮肤-正版玩家.png');
+          assert.equal(ctx2.currentSkin.source, 'account');
+          // 皮肤站账号同样自动加入衣柜
+          const ctx3 = await Wardrobe.context({ versionId: '', account: { type: 'authlib', name: '皮肤站玩家', skinUrl: 'https://example.invalid/skin-b.png' } });
+          assert.ok(ctx3.skins.some((x) => x.file === '账号皮肤-皮肤站玩家.png' && x.account));
+          // 离线账号：不产生账号皮肤
+          Wardrobe.selectSkin('');
+          const ctx4 = await Wardrobe.context({ versionId: '', account: { type: 'offline', name: '离线玩家' } });
+          assert.equal(ctx4.accountSkin, null);
+          assert.equal(ctx4.currentSkin, null);
+        } finally {
+          global.fetch = origFetch;
+          Store.setConfig({ gameDir: prevGameDir, versionIsolation: prevIso, ysmStyle: prevYsmStyle });
+        }
+      })().then(resolve, reject);
+    },
+  }));
+
+  test('YSM 样式（实验性）：无需实例内 YSM，模型存于启动器数据目录', () => ({
+    then(resolve, reject) {
+      (async () => {
+        const fx = makeYsmFixture();
+        const plainDir = path.join(fx.root, 'versions', 'Steve');
+        fs.mkdirSync(path.join(plainDir, 'mods'), { recursive: true });
+        const prevCfg = Store.getConfig();
+        const prevGameDir = prevCfg.gameDir;
+        const prevIso = prevCfg.versionIsolation;
+        const prevYsmStyle = prevCfg.ysmStyle;
+        Store.setConfig({ gameDir: fx.root, versionIsolation: true, ysmStyle: false });
+        try {
+          const ctx0 = await Wardrobe.context({ versionId: 'Steve' });
+          assert.equal(ctx0.ysm.hasYsm, false, '关闭 YSM 样式时，没有 YSM 的实例仍为普通皮肤模式');
+          assert.equal(ctx0.ysm.launcherStyle, false);
+          // 开启 YSM 样式：即使实例里没有 YesSteveModel，也进入 YSM 模型模式
+          Store.setConfig({ ysmStyle: true });
+          const root = Wardrobe.launcherYsmRoot();
+          assert.equal(root, path.join(Wardrobe.wardrobeDir(), 'ysm'));
+          const ctx1 = await Wardrobe.context({ versionId: 'Steve' });
+          assert.equal(ctx1.ysm.hasYsm, true);
+          assert.equal(ctx1.ysm.launcherStyle, true);
+          assert.equal(ctx1.ysm.dir, root);
+          assert.deepEqual(ctx1.ysm.models, [], '启动器数据目录里还没有模型');
+          // 导入的模型落到启动器数据目录，而不是实例目录
+          const src = fs.mkdtempSync(path.join(tmpRoot, 'nh-ysmstyle-'));
+          const folder = path.join(src, 'LauncherHero');
+          fs.mkdirSync(folder, { recursive: true });
+          fs.writeFileSync(path.join(folder, 'ysm.json'), JSON.stringify({ metadata: { name: '启动器模型', authors: [{ name: '实验员' }] } }));
+          fs.writeFileSync(path.join(folder, 'main.json'), JSON.stringify(GEO_TEST));
+          fs.writeFileSync(path.join(folder, 'main.png'), makePng(64, 64));
+          const imp = Wardrobe.importYsm({ versionId: 'Steve', paths: [folder] });
+          assert.deepEqual(imp.imported, ['LauncherHero']);
+          assert.ok(fs.existsSync(path.join(root, 'custom', 'LauncherHero', 'ysm.json')));
+          assert.equal(fs.existsSync(path.join(plainDir, 'config', 'yes_steve_model', 'custom', 'LauncherHero')), false);
+          const ctx2 = await Wardrobe.context({ versionId: 'Steve' });
+          assert.ok(ctx2.ysm.models.some((m) => m.id === 'custom/LauncherHero'));
+          const sel = Wardrobe.selectYsm({ versionId: 'Steve', id: 'custom/LauncherHero' });
+          assert.equal(sel.selectedYsm, 'custom/LauncherHero');
+          const data = Wardrobe.ysmData({ versionId: 'Steve', id: 'custom/LauncherHero' });
+          assert.ok(data.geometry && data.texture.startsWith('data:image/png;base64,'));
+          // 关闭开关后恢复按实例检测
+          Store.setConfig({ ysmStyle: false });
+          const ctx3 = await Wardrobe.context({ versionId: 'Steve' });
+          assert.equal(ctx3.ysm.hasYsm, false);
+          assert.equal(ctx3.ysm.launcherStyle, false);
+        } finally {
+          Store.setConfig({ gameDir: prevGameDir, versionIsolation: prevIso, ysmStyle: prevYsmStyle });
+        }
+      })().then(resolve, reject);
+    },
+  }));
+
+  test('源码接线：3D皮肤层 / YSM样式 / 自动旋转 / 双击更换与离线提示', () => {
+    const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const appSrc = read('src/renderer/js/app.js');
+    const pagesSrc = read('src/renderer/js/pages.js');
+    const storeSrc = read('src/main/lib/store.js');
+    const m3dSrc = read('src/renderer/js/model3d.js');
+    const mainSrc = read('src/main/main.js');
+    assert.ok(storeSrc.includes('skinLayers3d: false') && storeSrc.includes('ysmStyle: false') && storeSrc.includes('nhAutoRotate: true'));
+    assert.ok(mainSrc.includes('clean.skinLayers3d') && mainSrc.includes('clean.ysmStyle') && mainSrc.includes('clean.nhAutoRotate'));
+    assert.ok(pagesSrc.includes('data-act="toggle-skin-layers3d"') && pagesSrc.includes('data-act="toggle-ysm-style"'));
+    assert.ok(pagesSrc.includes('data-act="nh-toggle-rotate"') && pagesSrc.includes('nhRotateLabel'));
+    assert.ok(appSrc.includes("case 'toggle-skin-layers3d'") && appSrc.includes("case 'toggle-ysm-style'") && appSrc.includes("case 'nh-toggle-rotate'"));
+    assert.ok(appSrc.includes('layers3d: nhLayers3dOn()') && appSrc.includes("ysm.launcherStyle ? 'launcher' : 'instance'"));
+    assert.ok(m3dSrc.includes('addPixelLayer') && m3dSrc.includes('makeAlphaReader') && m3dSrc.includes('spec.layers3d'));
+    assert.ok(appSrc.includes("addEventListener('dblclick'") && appSrc.includes('离线玩家不可使用此功能'));
+    assert.ok(appSrc.includes('isOfflineAccount') && appSrc.includes('账号当前皮肤'));
+    // 基岩引擎：放宽 GDK 安装的登录强制限制，前端不再拦截，类型透传给引擎
+    assert.ok(appSrc.includes('App.installBedrockBuild = async function (version, type)'));
+    assert.ok(!appSrc.includes('安装基岩版 GDK 版本需要登录拥有基岩版的正版微软账号。'));
+    assert.ok(appSrc.includes('type: buildType || undefined'));
+    assert.ok(pagesSrc.includes('data-type="${attr(btype)}"') && pagesSrc.includes('无需登录'));
+    assert.ok(mainSrc.includes("BL: 'bedrocklevi'"));
+  });
+
 });
 
 // ---------------- 汇总 ----------------

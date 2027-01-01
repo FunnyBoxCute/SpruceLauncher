@@ -1,6 +1,6 @@
 # 云杉启动器 · Spruce Launcher
 
-Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，**Horizon**，以及 **基岩版** 检测、启动、历史版本下载与内容导入（可在「设置 → 更多」开启实验性的基岩版多版本隔离实例与 LeviLamina 加载器 / 模组支持）。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.2.5**（正式版）。
+Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，**Horizon**，以及 **基岩版** 检测、启动、历史版本下载与内容导入（可在「设置 → 更多」开启实验性的基岩版多版本隔离实例与 LeviLamina 加载器 / 模组支持）。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.2.6**（正式版）。
 
 ## 功能一览
 
@@ -21,18 +21,18 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 | Horizon | ✅ | 「下载 → Horizon」独立标签：下载/校验官方 Horizon 启动器运行时，列出官方 Nightly 构建并一键安装，自动创建 Horizon 实例并在「版本选择」里以 `Horizon-游戏版本号`（如 `Horizon-26.4.1`）与 Java 版本一起显示、选中启动，换任何版本文件夹都能看到；模组 / 光影在「模组 → Horizon」里下载与自动启用 |
 | Horizon 模组安装 | ✅ | 在「模组 → Horizon」安装原生模组（native 模组）前会先弹出红字警告，说明非沙箱代码与风险，确认后才下载、安装并在本机编译；启动 Horizon 实例前自动检查实例模组文件夹里已有但还没安装（未启用）的模组，弹窗列出清单并询问是否安装，确认后直接安装并启用（原生模组同时编译） |
 | 基岩版并入版本列表（实验性） | ✅ | 实验性开关默认开启：本机已安装的基岩版以 `Bedrock`（正式版）与 `BedrockPre`（预览版）出现在版本列表（切换任何版本文件夹都会显示），可与 Java 版本一样选中后点「启动游戏」启动对应版本；不适用导出 / 开服 / 删除等按钮会自动隐藏；世界管理的版本栏同样会列出基岩版与 Horizon 版本 |
-| 基岩版多版本与 LeviLamina（实验性） | ✅ | 在「设置 → 更多」开启后，「下载 → 基岩版」页新增多版本实例区：首次使用下载开源叶子启动器命令行引擎 `LeviLauncher.exe`（约 39 MB，GitHub Release 走镜像加速并校验 SHA-256），可把多个基岩版版本（GDK / UWP，正式 / Beta / 预览）下载为独立隔离实例（版本隔离，互不影响，同一版本可多份、多个版本共存）、登录微软正版账号、安装 / 更新 LeviLamina 加载器、搜索并安装 / 导入 / 启用 / 禁用 / 删除模组、启动与删除实例；关闭时基岩版页与之前完全一致 |
+| 基岩版多版本与 LeviLamina（实验性） | ✅ | 在「设置 → 更多」开启后，「下载 → 基岩版」页新增多版本实例区：首次使用下载开源叶子启动器命令行引擎 `LeviLauncher.exe`（约 39 MB，GitHub Release 走镜像加速并校验 SHA-256），可把多个基岩版版本（GDK / UWP，正式 / Beta / 预览）下载为独立隔离实例（版本隔离，互不影响，同一版本可多份、多个版本共存）、安装 / 更新 LeviLamina 加载器、搜索并安装 / 导入 / 启用 / 禁用 / 删除模组、启动与删除实例；未登录微软账号时也可直接点击安装（不再前端拦截，GDK 版本由引擎提示需登录正版账号，UWP 版本无需登录），版本列表标注「需登录正版 / 无需登录」；关闭时基岩版页与之前完全一致 |
 | CurseForge | ✅ | 配置 API Key 或兼容镜像地址后可搜索与安装模组（当前仅模组分类） |
 | 基岩版（仅 Windows） | ✅ | 商店版检测与启动、官方安装程序下载、历史版本任意版本下载（MCAPPX 版本库 + Xbox CDN 镜像节点）、`.mcpack` / `.mcaddon` / `.mcworld` 内容导入；非 Windows 平台自动隐藏入口 |
 | 世界管理 | ✅ | 按版本浏览存档、打开 / 删除目录；点击版本标签即启用该版本并切换到它的存档，多行弹幕式版本标签（行数可在设置中调整） |
-| 种子地图 | ✅ | 2D 区块地图与 3D 地形预览：鼠标左右拖动平移、滚轮缩放视野，可拖到未加载区域并按需加载当前视野内的区块与结构标记；区块范围 5×5 至 2048×2048（最大 2048×2048 区块），出生点在视野外时钉在画面边缘并提示 |
+| 种子地图 | ✅ | 2D 区块地图与 3D 地形预览：鼠标左右拖动平移、滚轮缩放视野，可拖到未加载区域并按需加载当前视野内的区块与结构标记；区块范围最小 5×5、缩小与拖动无上限，出生点在视野外时钉在画面边缘并提示 |
 | 多人联机 | ✅ | 服务器列表管理与一键加入、陶瓦联机（Terracotta）内置下载与一键启动；实时显示房间人数/人数上限，玩家列表中房主始终置顶 |
 | 拖入自动安装 | ✅ | 把整合包（.zip / .mrpack / .rar / .7z）或模组（.jar）拖到左侧侧边栏即可自动下载安装；兼容 PCL 整合包（详见下文），模组自动匹配并安装到兼容的游戏版本 |
 | 导出整合包 | ✅ | 把任意已安装版本一键导出为 Modrinth 标准 `.mrpack` 或云杉通用 `.zip`（含 mods / config / 可选资源包光影与存档），可分享给朋友或在本启动器 / PCL2 / HMCL / Prism / Modrinth App 中导入 |
 | 一键开服（服务端） | ✅ | 原版 / Fabric / Quilt / Forge / NeoForge 版本可在版本设置里直接开服：自动下载服务端并安装加载器、同意 EULA、写入端口 / 正版验证 / MOTD 等配置，内置控制台查看日志、发送指令与安全停服 |
 | 下载报错分析 | ✅ | 下载或安装失败时，自动把超时、域名解析失败、连接被重置、404 / 429 / 503、安装器堆栈等原始错误翻译成「原因 + 建议」（例如 NeoForge 镜像连不上会直接说明网络问题），不再只甩一串错误码；安装器完整日志另存到 `logs/` 目录 |
 | Beta模式（实验性） | ✅ | 「设置 → 更多」开启：仅允许启动正式版 1.8 以下的版本、仅允许使用 Java 8 及以下（更高的 Java 在 Java 列表中隐藏，选中高版本 Java 启动时会被拒绝并提示关闭 Beta模式）；1.8 以下版本启动时自动补齐旧版资源，并把账号的 64×64 皮肤转换成旧版 64×32 写入默认皮肤（关闭 Beta模式后再次启动该版本会自动还原原始皮肤）；尝试启动 1.8 及以上版本、Horizon 或基岩版时拒绝并提示关闭 Beta模式 |
-| 新式菜单（实验性） | ✅ | 「设置 → 更多」开启「新式菜单」：主菜单改为可旋转的 3D 玩家模型（拖动旋转，显示玩家名字与当前皮肤），左侧为日历（标出每天游玩时长，可切换月份）与「更换皮肤」「打开衣柜」入口；衣柜收藏多件皮肤（3D 缩略图，导入 64×64 / 64×32 与高清 PNG 皮肤，自动识别纤细皮肤与旧版皮肤，可切换 / 删除）；当前实例装有 YesSteveModel（检测模组 jar 与 `config/yes_steve_model` 模型文件夹）时，主页玩家与衣柜自动变成 YSM 模型，可把 `.ysm` / `.zip` / 模型文件夹导入实例的 YSM 目录，加密 `.ysm` 会读取开头元数据展示名称与作者并标记锁图标；切换到没有 YSM 的实例自动恢复皮肤模型 |
+| 新式菜单（实验性） | ✅ | 「设置 → 更多」开启「新式菜单」：主菜单改为可旋转的 3D 玩家模型（拖动旋转，显示玩家名字与当前皮肤），左侧为日历（标出每天游玩时长，可切换月份）与「更换皮肤」「打开衣柜」入口；衣柜收藏多件皮肤（3D 缩略图，导入 64×64 / 64×32 与高清 PNG 皮肤，自动识别纤细皮肤与旧版皮肤，可切换 / 删除）；当前实例装有 YesSteveModel（检测模组 jar 与 `config/yes_steve_model` 模型文件夹）时，主页玩家与衣柜自动变成 YSM 模型，可把 `.ysm` / `.zip` / 模型文件夹导入实例的 YSM 目录，加密 `.ysm` 会读取开头元数据展示名称与作者并标记锁图标；切换到没有 YSM 的实例自动恢复皮肤模型；主页右下角可切换「自动旋转」，设置 → 实验性新增「3D皮肤层样式」与独立的「YSM样式」开关（无需实例内有 YesSteveModel）；正版 / 皮肤站账号皮肤自动加入衣柜并显示在主页，衣柜皮肤改为双击替换，离线账号双击提示不可使用 |
 | 主题系统 | ✅ | `.lanchtheme` 主题包导入与切换，规范见 [docs/主题制作说明.md](docs/主题制作说明.md) |
 
 ### 拖入整合包 / 模组与 PCL 兼容
@@ -70,8 +70,8 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 - 默认更新源：`FunnyBoxCute/SpruceLauncher` 的 GitHub Releases（无需任何第三方依赖或服务器）。
 - **发版流程（浏览器即可）**：
   1. 用 `tools/release-assets.py`（或打包产物）准备 3 个文件：Windows `云杉启动器-<版本>-安装程序.exe`、macOS `spruce-launcher-<版本>-macos-<arch>.tar.gz`、`SHA256SUMS.txt`。
-  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.2.5` 或 `v1.2.5`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
-- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.2.5` / `v1.2.5` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
+  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.2.6` 或 `v1.2.6`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
+- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.2.6` / `v1.2.6` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
 - **检查更新网络层**：优先使用 Electron 的 Chromium 网络栈（`net.fetch`，跟随系统代理并自动处理 IPv4/IPv6 回退），失败自动重试并退回 Node fetch；静默检查因网络失败时 30 秒后自动再试一次，网络错误会翻译成中文提示。
   - 下载支持断点文件缓存复用（同大小与 SHA-256 匹配则跳过重下），若 Release 带 `SHA256SUMS.txt` 或 `.sha256` 会自动校验 SHA-256。
   - Windows 安装版（含 `installed.flag`）：由独立的更新助手（纯 cmd 批处理，不依赖 PowerShell / VBScript，也不使用 `tasklist` / 命令管道）完成：启动器以隐藏、独立进程方式（`detached`，无控制台窗口）拉起助手后退出，助手稍等后静默运行安装包（UAC 由安装包自身弹出，残余旧进程由 `/FORCECLOSEAPPLICATIONS` 关闭），安装完成会校验安装目录里的 `package.json` 中 `"version"` 字段是否精确等于目标版本（不会把依赖项 `"7z-wasm": "^1.2.0"` 误当成版本号；失败重试一次）再通过 `explorer` 重新打开启动器，游戏与配置数据（`%APPDATA%\.spruce`）不受影响；若更新助手没能启动，界面会直接说明原因而不是悄悄退出，上次更新未完成时下次启动也会提示。Windows 便携版打开安装界面由用户确认目录。
@@ -130,11 +130,11 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ## 安装与便携使用
 
-> 当前版本 `1.2.5` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
+> 当前版本 `1.2.6` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
 
 ### 安装程序（推荐分享给别人）
 
-文件：`云杉启动器-1.2.5-安装程序.exe`
+文件：`云杉启动器-1.2.6-安装程序.exe`
 
 - 默认强制以管理员身份运行（`requireAdministrator` 清单 + `PrivilegesRequired=admin`），弹出 UAC 提权。
 - 默认安装到 `C:\Program Files\Spruce Launcher`，可在向导中自定义目录；安装向导右侧显示松树林与太阳图，内置自动卸载。
@@ -143,13 +143,13 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ### 便携包（干净版 zip）
 
-解压 `云杉启动器-1.2.5-干净版.zip` 后得到文件夹 `Spruce Launcher 1.2.5\`：
+解压 `云杉启动器-1.2.6-干净版.zip` 后得到文件夹 `Spruce Launcher 1.2.6\`：
 
-- `Spruce Launcher 1.2.5.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
+- `Spruce Launcher 1.2.6.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
 - `runtime\`：Electron 运行库与应用代码，其中 `SpruceLauncher.exe` 已替换为松树与太阳图标。
 - 便携模式下数据默认存放在程序目录旁的 `.spruce\`（配置、账号等），不会污染 `%APPDATA%`。
 - 未签名程序首次运行可能触发 Windows SmartScreen，选择「更多信息 → 仍要运行」。
-- 源码包：`云杉启动器-1.2.5-干净源码.zip`，解压后为 `spruce-launcher-1.2.5\`。
+- 源码包：`云杉启动器-1.2.6-干净源码.zip`，解压后为 `spruce-launcher-1.2.6\`。
 
 ## 平台支持
 
@@ -168,7 +168,7 @@ npm install                  # 安装依赖（含 adm-zip、7z-wasm 与 Electron
 npm run package:mac          # 默认当前架构（Apple Silicon 为 arm64），可加 -- --arch x64 生成 Intel 版
 ```
 
-- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.2.5-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
+- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.2.6-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
 - 首次打包会从 npmmirror 镜像下载官方 Electron macOS 发行包（约 100 MB，缓存在 `tools/build/.cache/`），也可用 `-- --electron-zip <本地 zip>` 指定离线包。
 - 脚本会自动重命名主程序与 `SpruceLauncher Helper*.app`、生成 `Info.plist` 与 `icon.icns`、写入 Bundle ID `top.fuhua0209.spruce-launcher`；在 macOS 主机上还会自动做 ad-hoc 签名。
 - 分发给其他 Mac 用户前需要 Apple Developer ID 签名与公证（否则 Gatekeeper 会拦截）；临时本机运行可执行 `xattr -dr com.apple.quarantine "云杉启动器.app"`。完整命令见 `tools/README.md`。

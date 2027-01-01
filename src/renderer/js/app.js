@@ -3349,29 +3349,29 @@
     }
   };
 
-  App.installBedrockBuild = async function (version) {
+  App.installBedrockBuild = async function (version, type) {
     const es = bdeState();
     if (!version) return;
     if (es.installing) {
       window.Components.toast({ type: 'info', title: '正在安装', text: `请等待基岩版 ${es.installing.version} 安装完成。` });
       return;
     }
-    if (es.account && !es.account.signedIn) {
-      window.Components.toast({ type: 'info', title: '请先登录微软账号', text: '安装基岩版 GDK 版本需要登录拥有基岩版的正版微软账号。' });
-      return;
-    }
-    const b = (es.builds || []).find((x) => x.version === version);
+    const b = (es.builds || []).find((x) => x.version === version && (!type || x.type === type)) || (es.builds || []).find((x) => x.version === version);
+    const buildType = String((b && b.type) || type || '').toLowerCase();
     const hasLoader = Boolean(b && Array.isArray(b.loaderVersions) && b.loaderVersions.length);
-    const wantLoader = es.installForm.loader !== false && hasLoader;
-    if (es.installForm.loader !== false && b && !hasLoader) {
+    // 放宽登录限制：前端不再因未登录而拦截，直接交给引擎尝试（GDK 由引擎校验正版账号；UWP 无需登录）
+    const wantLoader = es.installForm.loader !== false && hasLoader && buildType !== 'uwp';
+    if (es.installForm.loader !== false && b && (!hasLoader || buildType === 'uwp')) {
       window.Components.toast({ type: 'info', title: '该版本不支持 LeviLamina', text: '将只安装基岩版本身；启动后可在「模组 / 加载器」里更换到受支持的版本来使用原生模组。' });
     }
-    es.installing = { version };
-    es.op = { label: `正在安装基岩版 ${version}…` };
+    es.installing = { version, type: buildType };
+    es.op = { label: `正在安装基岩版 ${version}${buildType ? `（${buildType.toUpperCase()}）` : ''}…` };
     bdeRerender();
+    let authRequired = '';
     try {
       const r = await api.bedrockEngine.installBuild({
         version,
+        type: buildType || undefined,
         name: es.installForm.name,
         loader: wantLoader,
         isolation: es.installForm.isolation !== false,
@@ -3381,11 +3381,25 @@
       es.installForm.name = '';
       await App.loadBedrockEngine(true);
     } catch (err) {
-      showError(err, '安装基岩版失败');
+      const emsg = window.U.errText(err);
+      if (/signed-in Microsoft account|signing in to the Microsoft account|account login|ERR_AUTH_(?:INTERACTION_REQUIRED|FAILED)/i.test(emsg)) {
+        authRequired = emsg;
+      } else {
+        showError(err, '安装基岩版失败');
+      }
     } finally {
       es.installing = null;
       es.op = null;
       bdeRerender();
+    }
+    if (authRequired) {
+      const go = await window.Components.confirm({
+        title: 'GDK 安装需要登录微软账号',
+        text: `已放宽前端登录限制并直接调用引擎，但引擎仍要求登录拥有基岩版的正版微软账号（${authRequired}）。可改用免登录的 UWP 版本，或现在尝试登录微软账号。`,
+        okText: '登录微软账号',
+        cancelText: '稍后再试',
+      });
+      if (go) await App.bedrockEngineLogin();
     }
   };
 
@@ -5921,6 +5935,13 @@
     window.mountIcons(el);
   };
 
+  function nhLayers3dOn() { return Boolean(State.settings && State.settings.skinLayers3d); }
+  function nhAutoRotateOn() { return !State.settings || State.settings.nhAutoRotate !== false; }
+  function isOfflineAccount() {
+    const acc = State.accounts && State.accounts.active;
+    return !acc || acc.type === 'offline';
+  }
+
   App.updateNewHomeUI = function () {
     if (State.page !== 'home' || !document.getElementById('nhCanvas')) return;
     const cal = $('#nhCalendar');
@@ -5947,6 +5968,11 @@
         subEl.textContent = '默认皮肤（可在衣柜里导入皮肤 PNG）';
       }
     }
+    const rotLabel = $('#nhRotateLabel');
+    const rotBtn = $('#nhRotateBtn');
+    const rotOn = nhAutoRotateOn();
+    if (rotLabel) rotLabel.textContent = `自动旋转：${rotOn ? '开' : '关'}`;
+    if (rotBtn) rotBtn.setAttribute('aria-pressed', String(rotOn));
   };
 
   function nhModelSignature(ctx) {
@@ -5955,17 +5981,18 @@
     if (ysm) {
       const models = ctx.ysm.models || [];
       const m = models.find((x) => x.id === ctx.ysm.selected) || models[0];
-      return `ysm:${ctx.ysm.dir}:${m ? m.id : 'EMPTY'}`;
+      return `ysm:${ctx.ysm.launcherStyle ? 'l' : 'i'}:${ctx.ysm.dir}:${m ? m.id : 'EMPTY'}`;
     }
     const cs = ctx.currentSkin;
-    if (cs && cs.dataUrl) return `skin:${cs.source}:${cs.variant}:${cs.file || ''}:${cs.dataUrl.length}:${String(cs.dataUrl).slice(120, 160)}`;
-    return 'skin:default';
+    const l3 = nhLayers3dOn() ? '3d' : 'std';
+    if (cs && cs.dataUrl) return `skin:${l3}:${cs.source}:${cs.variant}:${cs.file || ''}:${cs.dataUrl.length}:${String(cs.dataUrl).slice(120, 160)}`;
+    return `skin:${l3}:default`;
   }
 
-  async function nhLoadYsmData(id) {
+  async function nhLoadYsmData(id, scope) {
     const nh = State.newHome;
     const vid = State.selectedVersion || '';
-    const key = `${vid}::${id}`;
+    const key = `${vid}::${scope || ''}::${id}`;
     if (nh.ysmData[key]) return nh.ysmData[key];
     const data = await api.wardrobe.ysmData(vid, id);
     nh.ysmData[key] = data;
@@ -6005,7 +6032,7 @@
         const models = ysm.models || [];
         const m = models.find((x) => x.id === ysm.selected) || models[0];
         if (m) {
-          const data = await nhLoadYsmData(m.id);
+          const data = await nhLoadYsmData(m.id, ysm.launcherStyle ? 'launcher' : 'instance');
           if (data && data.kind === 'ysm') {
             fallbackInfo = {
               icon: 'lock',
@@ -6023,9 +6050,9 @@
           fallbackInfo = { icon: 'box', title: '还没有 YSM 模型', text: '打开衣柜，点「添加 YSM 模型」导入 .ysm / .zip 或模型文件夹。' };
         }
       } else if (ctx && ctx.currentSkin && ctx.currentSkin.dataUrl) {
-        spec = { kind: 'skin', texture: ctx.currentSkin.dataUrl, slim: ctx.currentSkin.variant === 'slim' };
+        spec = { kind: 'skin', texture: ctx.currentSkin.dataUrl, slim: ctx.currentSkin.variant === 'slim', layers3d: nhLayers3dOn() };
       } else {
-        spec = { kind: 'skin', texture: window.Model3D.defaultSkinDataUrl(), slim: false };
+        spec = { kind: 'skin', texture: window.Model3D.defaultSkinDataUrl(), slim: false, layers3d: nhLayers3dOn() };
       }
     } catch (err) {
       fallbackInfo = { icon: 'alert', title: '读取玩家模型失败', text: window.U.errText(err) };
@@ -6041,7 +6068,7 @@
     const mountCanvas = canvas;
     nh.viewerKey = sig;
     const viewer = window.Model3D.mount(mountCanvas, spec, {
-      autoRotate: true,
+      autoRotate: nhAutoRotateOn(),
       onState(st) {
         if (st && st.error) {
           mountCanvas.hidden = true;
@@ -6052,7 +6079,7 @@
       },
     });
     nh.viewer = viewer;
-    if (viewer && viewer.setAuto) viewer.setAuto(true);
+    if (viewer && viewer.setAuto) viewer.setAuto(nhAutoRotateOn());
   };
 
   App.refreshNewHome = async function () {
@@ -6150,7 +6177,7 @@
     if (ctx && ctx.ysm && ctx.ysm.hasYsm) {
       const modal = window.Components.modal({
         title: '添加 YSM 模型',
-        sub: '导入到当前实例的 config/yes_steve_model/custom',
+        sub: ctx.ysm.launcherStyle ? '导入到启动器数据目录的 wardrobe/ysm/custom' : '导入到当前实例的 config/yes_steve_model/custom',
         body: `<div class="status-line" style="margin-bottom:12px">支持 .ysm 加密模型、.zip 模型包或模型文件夹（含 ysm.json / main.json）。</div>
           <div class="wd-import-choices">
             <button type="button" class="btn btn-soft" data-ysm-mode="file">选择 .ysm / .zip 文件</button>
@@ -6193,7 +6220,7 @@
         sub.style.display = '';
         sub.textContent = ysmOn
           ? `YesSteveModel · 共 ${(c.ysm.models || []).length} 个 YSM 模型 · 点击模型即可更换`
-          : `共 ${(c.skins || []).length} 件衣柜皮肤 · 点击模型即可更换`;
+          : `共 ${(c.skins || []).length} 件衣柜皮肤 · 双击皮肤即可更换`;
       }
       if (ysmOn) {
         const models = c.ysm.models || [];
@@ -6208,11 +6235,11 @@
               <span class="wd-name">${esc(m.name)}</span>
               <span class="wd-meta">${esc(m.author || (m.kind === 'ysm' ? '加密 .ysm' : m.kind === 'zip' ? 'ZIP 模型包' : '模型文件夹'))}</span>
             </button>`).join('')
-          : `<div class="panel" style="grid-column:1/-1">${window.Components.empty('box', '还没有 YSM 模型', '点右下的「添加 YSM 模型」或上面的导入按钮，模型会被放进当前实例的 config/yes_steve_model/custom。')}</div>`) + ysmAddTile;
+          : `<div class="panel" style="grid-column:1/-1">${window.Components.empty('box', '还没有 YSM 模型', c.ysm.launcherStyle ? '点下面的「添加 YSM 模型」或上面的导入按钮，模型会被放进启动器数据目录的 wardrobe/ysm/custom。' : '点右下的「添加 YSM 模型」或上面的导入按钮，模型会被放进当前实例的 config/yes_steve_model/custom。')}</div>`) + ysmAddTile;
         body.innerHTML = `<div class="wd-toolbar">
             <button type="button" class="btn btn-soft btn-sm" data-wd-import="file"><span data-icon="plus" data-icon-size="14"></span> 导入 .ysm / .zip</button>
             <button type="button" class="btn btn-ghost btn-sm" data-wd-import="folder"><span data-icon="folderPlus" data-icon-size="14"></span> 导入模型文件夹</button>
-            <span class="wd-hint">${c.ysm.modJar ? '已检测到 YesSteveModel 模组' : '已检测到 YSM 模型文件夹'} · ${esc(c.ysm.dir || '')}</span>
+            <span class="wd-hint">${c.ysm.launcherStyle ? 'YSM 样式（实验性）· 模型保存在启动器数据目录' : (c.ysm.modJar ? '已检测到 YesSteveModel 模组' : '已检测到 YSM 模型文件夹')} · ${esc(c.ysm.dir || '')}</span>
           </div>
           <div class="wd-grid">${tiles}</div>`;
         window.mountIcons(body);
@@ -6272,20 +6299,31 @@
         }
         return;
       }
-      // 普通皮肤衣柜
+      // 普通皮肤衣柜（正版 / 皮肤站账号的皮肤自动加入衣柜并排在最前；双击替换当前皮肤；离线玩家提示不可使用）
       const sel = c.selectedSkin || '';
       const acc = State.accounts && State.accounts.active;
-      const accountTile = `<button type="button" class="wd-tile ${!sel ? 'active' : ''}" data-wd-skin="" title="跟随账号 / 默认皮肤">
+      const accFile = c.accountSkin && c.accountSkin.file ? c.accountSkin.file : '';
+      const layers3d = nhLayers3dOn();
+      const accountTile = accFile ? '' : `<button type="button" class="wd-tile ${!sel ? 'active' : ''}" data-wd-skin="" title="双击更换皮肤">
           <span class="wd-thumb" data-wd-thumb="__account"><span class="wd-ph" data-icon="user" data-icon-size="30"></span></span>
-          <span class="wd-name">${acc ? '账号当前皮肤' : '默认皮肤'}</span>
-          <span class="wd-meta">${acc ? '跟随账号' : '未登录 · 内置皮肤'}</span>
+          <span class="wd-name">${acc && acc.type !== 'offline' ? '账号当前皮肤' : '默认皮肤'}</span>
+          <span class="wd-meta">${acc && acc.type !== 'offline' ? '跟随账号' : '离线玩家 · 内置皮肤'}</span>
         </button>`;
-      const tiles = (c.skins || []).map((sk) => `<button type="button" class="wd-tile ${sk.file === sel ? 'active' : ''}" data-wd-skin="${attr(sk.file)}" title="${attr(sk.name)}">
-          <span class="wd-thumb" data-wd-thumb="${attr(sk.file)}"><span class="wd-ph" data-icon="shirt" data-icon-size="28"></span></span>
-          <span class="wd-name">${esc(sk.name)}</span>
-          <span class="wd-meta">${sk.variant === 'slim' ? '纤细（Alex）' : '经典（Steve）'}${sk.legacy ? ' · 旧版 64×32' : ''}</span>
-          <span class="wd-del" data-wd-del="${attr(sk.file)}" role="button" title="从衣柜删除" aria-label="从衣柜删除">×</span>
-        </button>`).join('');
+      const tiles = (c.skins || []).map((sk) => {
+        const isAcc = Boolean(accFile && sk.file === accFile);
+        const active = isAcc ? (!sel || sel === sk.file) : (sk.file === sel);
+        const name = isAcc ? '账号当前皮肤' : sk.name;
+        const meta = isAcc
+          ? `跟随账号${sk.accountName ? ` · ${sk.accountName}` : ''}`
+          : `${sk.variant === 'slim' ? '纤细（Alex）' : '经典（Steve）'}${sk.legacy ? ' · 旧版 64×32' : ''}`;
+        const del = isAcc ? '' : `<span class="wd-del" data-wd-del="${attr(sk.file)}" role="button" title="从衣柜删除" aria-label="从衣柜删除">×</span>`;
+        return `<button type="button" class="wd-tile ${active ? 'active' : ''}" data-wd-skin="${attr(sk.file)}" title="双击更换皮肤：${attr(name)}">
+          <span class="wd-thumb" data-wd-thumb="${attr(sk.file)}"><span class="wd-ph" data-icon="${isAcc ? 'user' : 'shirt'}" data-icon-size="28"></span></span>
+          <span class="wd-name">${esc(name)}</span>
+          <span class="wd-meta">${esc(meta)}</span>
+          ${del}
+        </button>`;
+      }).join('');
       const addTile = `<button type="button" class="wd-tile wd-add" data-wd-import="skin">
           <span class="wd-thumb"><span class="wd-ph" data-icon="plus" data-icon-size="30"></span></span>
           <span class="wd-name">添加衣柜衣服</span>
@@ -6293,19 +6331,24 @@
         </button>`;
       body.innerHTML = `<div class="wd-toolbar">
           <button type="button" class="btn btn-soft btn-sm" data-wd-import="skin"><span data-icon="plus" data-icon-size="14"></span> 添加衣柜衣服（导入皮肤）</button>
-          <span class="wd-hint">皮肤文件保存在启动器数据目录的 wardrobe/skins 文件夹</span>
+          <span class="wd-hint">双击衣柜里的皮肤即可替换当前皮肤 · 皮肤保存在启动器数据目录的 wardrobe/skins</span>
         </div>
         <div class="wd-grid">${accountTile}${tiles}${addTile}</div>`;
       window.mountIcons(body);
-      body.querySelectorAll('[data-wd-skin]').forEach((t) => t.addEventListener('click', async (ev) => {
+      body.querySelectorAll('[data-wd-skin]').forEach((t) => t.addEventListener('dblclick', async (ev) => {
         if (ev.target && ev.target.closest && ev.target.closest('[data-wd-del]')) return;
         if (st.busy) return;
+        if (isOfflineAccount()) {
+          window.Components.toast({ type: 'warning', title: '离线玩家不可使用此功能', text: '请先登录正版微软账号或皮肤站账号，再双击衣柜里的皮肤更换。' });
+          return;
+        }
         st.busy = true;
         try {
           await api.wardrobe.selectSkin(t.dataset.wdSkin || '');
           if (st.modal) st.modal.close();
           await App.refreshNewHome();
-          window.Components.toast({ type: 'success', title: t.dataset.wdSkin ? '已更换皮肤' : '已恢复账号 / 默认皮肤', text: '' });
+          const file = t.dataset.wdSkin || '';
+          window.Components.toast({ type: 'success', title: file ? '已更换皮肤' : (accFile ? '已恢复账号当前皮肤' : '已恢复默认皮肤'), text: '' });
         } catch (err) {
           showError(err, '更换皮肤失败');
         } finally {
@@ -6331,8 +6374,8 @@
       }));
       body.querySelectorAll('[data-wd-import]').forEach((b) => b.addEventListener('click', () => { App.importWardrobeSkin(); }));
       const jobs = [];
-      if (c.accountSkin && c.accountSkin.dataUrl) jobs.push(['__account', { kind: 'skin', texture: c.accountSkin.dataUrl, slim: c.accountSkin.variant === 'slim' }]);
-      for (const sk of (c.skins || [])) jobs.push([sk.file, { kind: 'skin', texture: sk.dataUrl, slim: sk.variant === 'slim' }]);
+      if (c.accountSkin && c.accountSkin.dataUrl && !accFile) jobs.push(['__account', { kind: 'skin', texture: c.accountSkin.dataUrl, slim: c.accountSkin.variant === 'slim', layers3d }]);
+      for (const sk of (c.skins || [])) jobs.push([sk.file, { kind: 'skin', texture: sk.dataUrl, slim: sk.variant === 'slim', layers3d }]);
       if (window.Model3D) {
         for (const [key, spec] of jobs) {
           const thumb = await window.Model3D.renderThumb(spec, 132, 168, 0.6);
@@ -6689,6 +6732,51 @@
             title: next ? '新式菜单已开启' : '新式菜单已关闭',
             text: next ? '主菜单会显示可旋转的 3D 玩家模型、日历与游玩记录、衣柜。' : '已恢复原来的新闻主页。',
           });
+        } catch (err) {
+          showError(err, '保存设置失败');
+        }
+        break;
+      }
+      case 'toggle-skin-layers3d': {
+        const next = !(State.settings && State.settings.skinLayers3d);
+        try {
+          State.settings = await api.settings.set({ skinLayers3d: next });
+          if (State.page === 'more') renderPage();
+          if (State.page === 'home' && State.settings.newHomeMenu) App.refreshNewHome();
+          window.Components.toast({
+            type: 'success',
+            title: next ? '3D皮肤层样式已开启' : '3D皮肤层样式已关闭',
+            text: next ? '皮肤外层（帽子 / 外套 / 袖子 / 裤子）会按像素凸起为 3D 皮肤层。' : '已恢复普通 3D 皮肤渲染。',
+          });
+        } catch (err) {
+          showError(err, '保存设置失败');
+        }
+        break;
+      }
+      case 'toggle-ysm-style': {
+        const next = !(State.settings && State.settings.ysmStyle);
+        try {
+          State.settings = await api.settings.set({ ysmStyle: next });
+          if (State.newHome) State.newHome.ysmData = {};
+          if (State.page === 'more') renderPage();
+          if (State.page === 'home' && State.settings.newHomeMenu) App.refreshNewHome();
+          window.Components.toast({
+            type: 'success',
+            title: next ? 'YSM样式已开启' : 'YSM样式已关闭',
+            text: next ? '衣柜与主页改为显示 YSM 模型，模型保存在启动器数据目录，不需要实例里安装 YesSteveModel。' : '已关闭 YSM 样式，恢复按实例内 YesSteveModel 检测。',
+          });
+        } catch (err) {
+          showError(err, '保存设置失败');
+        }
+        break;
+      }
+      case 'nh-toggle-rotate': {
+        const next = !nhAutoRotateOn();
+        try {
+          State.settings = await api.settings.set({ nhAutoRotate: next });
+          const v = State.newHome && State.newHome.viewer;
+          if (v && v.setAuto) v.setAuto(next);
+          App.updateNewHomeUI();
         } catch (err) {
           showError(err, '保存设置失败');
         }
@@ -7138,7 +7226,7 @@
         }
         break;
       }
-      case 'bd-eng-build-install': await App.installBedrockBuild(el.dataset.version || ''); break;
+      case 'bd-eng-build-install': await App.installBedrockBuild(el.dataset.version || '', el.dataset.type || ''); break;
       case 'bd-eng-instance-launch': await App.launchBedrockInstance(el.dataset.name || ''); break;
       case 'bd-eng-instance-mods': await App.openBedrockInstanceMods(el.dataset.name || ''); break;
       case 'bd-eng-instance-default': await App.setDefaultBedrockInstance(el.dataset.name || ''); break;

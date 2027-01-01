@@ -195,15 +195,16 @@
     bedrock: { key: 'bedrock', name: '基岩版', label: '基岩版（最新）', sea: 32, maxHeight: 100 },
   };
   const SIZES = [96, 128, 160];
-  // 2D 地图范围：缩放对应视口可见的 N×N 区块（默认 20×20，由鼠标滚轮缩放动态调整，范围 5×5 至 2048×2048）；
-  // 地图世界以原点为中心、2048×2048 区块（方块坐标 ±WORLD_HALF），可向任意方向拖动，拖到未加载区域时只按可见范围按需生成瓦片与结构标记。
+  // 2D 地图范围：缩放对应视口可见的 N×N 区块（默认 20×20，由鼠标滚轮缩放动态调整，最小 5×5，缩小无上限）；
+  // 地图世界无固定边界：可向任意方向拖动、一直缩小，拖到未加载区域时只按可见范围按需生成瓦片与结构标记。
   // CHUNKS 为历史预设列表（保留导出）
   const CHUNK_MIN = 5;
-  const CHUNK_MAX = 2048;
+  const CHUNK_MAX = 1 << 26; // 67108864 区块：实际上的无上限（世界 ±67108864 区块 = ±536870912 方块）
   const CHUNK_DEFAULT = 20;
   const CHUNKS = [5, 10, 20, 50, 100, 256, 512, 1024, 2048];
-  const WORLD_HALF = CHUNK_MAX * 8;   // 世界范围半边长（方块）：±1024 区块
-  const WORLD_CHUNKS = CHUNK_MAX / 2; // 世界范围半边长（区块）：区块坐标 -1024..1023
+  const WORLD_HALF = CHUNK_MAX * 8;   // 世界范围半边长（方块）：±33554432 区块
+  const WORLD_CHUNKS = CHUNK_MAX / 2; // 世界范围半边长（区块）：区块坐标 -33554432..33554431
+  const MARKER_LOAD_MAX_CHUNKS = 2048 * 2048; // 视野区块数超过这个值（缩小到原来 2048×2048 以外）时不再逐个加载结构标记
   const DIRECT_CHUNK_LIMIT = 64; // generate() 直接生成整张数组的上限；更大的范围由界面瓦片按需采样
   const MARKER_CACHE_MAX = 160000; // 2D 结构标记的区域格缓存上限（超出后按插入顺序丢弃最早的一批）
   const MARKER_LIMIT_2D = 400000;  // 2D 已加载标记上限（长时间大幅拖动时重置为当前视野附近）
@@ -1078,7 +1079,7 @@
   }
 
   /**
-   * 2D 区块地图状态（5×5–2048×2048 区块）：不生成整张高分辨率数组，而是保留世界采样器；
+   * 2D 区块地图状态（5×5 起、无上限区块）：不生成整张高分辨率数组，而是保留世界采样器；
    * 界面按缩放级别把地图切成 32×32 像素的瓦片按需查询引擎群系绘制，结构标记由 collectMarkers
    * 按当前可见的区块范围按区域格加载（可向任意方向拖动，拖到未加载区域只算看到的部分）。
    */
@@ -2292,7 +2293,7 @@
     const tiles = new Map();            // 2D 瓦片缓存（按世界方块坐标分块）：`${band}:${tx},${tz}` → { canvas, used }
     const slimeChunkMemo = new Map();   // 瓦片着色用的史莱姆区块判定缓存
     const TILE_PX = 32;                 // 每个瓦片 32×32 像素
-    const TILE_BANDS = [32, 64, 128, 256, 512, 1024, 2048, 4096, 8192]; // 每瓦片覆盖方块数（32·2^k）
+    const TILE_BANDS = Array.from({ length: 23 }, (_, k) => 32 * Math.pow(2, k)); // 每瓦片覆盖方块数（32·2^k，32 … 134217728；缩得再小也有瓦片档位）
     const TILE_TARGET_PX = TILE_PX;     // 瓦片在屏幕上的边长下限：尽量让 1 个瓦片像素 ≈ 1 屏幕像素（清晰不糊）
     const TILE_BUDGET = 2400;           // 每帧瓦片生成预算（引擎单元 / 单点采样次数，约 15~20ms；为空时至少生成 1 块）
     const TILE_CACHE_MAX = 1800;        // 瓦片缓存上限（LRU 淘汰）
@@ -2341,7 +2342,7 @@
       if (hintEl) {
         hintEl.textContent = mode3d
           ? '左键拖动旋转 · 滚轮缩放 · 右键拖动平移 · 双击重置 · 悬停/点击图钉查看标记'
-          : '拖动平移地图（拖到未加载区域按需加载）· 滚轮缩放视野（5×5 – 2048×2048 区块）· 双击恢复 20×20 · 悬停/点击图钉查看标记';
+          : '拖动平移地图（拖到未加载区域按需加载）· 滚轮缩放视野（最小 5×5，缩小无上限）· 双击恢复 20×20 · 悬停/点击图钉查看标记';
       }
       if (modeSeg) setActiveButton(modeSeg, 'data-sm-mode', mode3d ? '3d' : '2d');
       if (btnReset) btnReset.title = mode3d ? '重置相机视角' : '恢复默认视图（20×20 区块居中）';
@@ -2361,7 +2362,7 @@
       return Math.max(64, Math.max(cw, ch));
     }
 
-    // 由缩放比例换算视野区块范围 N（N×N 区块，5..2048）：放大 → 范围变小，缩小 → 范围变大
+    // 由缩放比例换算视野区块范围 N（N×N 区块，5..CHUNK_MAX）：放大 → 范围变小，缩小 → 范围变大
     function rangeFromScale(sc) {
       const span = view2d.span || baseSpan2D();
       return clamp(Math.round(span / (Math.max(0.0001, sc) * 16)), CHUNK_MIN, CHUNK_MAX);
@@ -2374,8 +2375,8 @@
     }
 
     // 平移限位：dx/dy 是世界原点 (0,0) 在画布上的位置。
-    // 地图世界固定为 ±WORLD_HALF 方块（2048×2048 区块），视口可在世界范围内向任意方向自由拖动，但不允许拖出世界之外；
-    // 缩到最小时整幅世界恰好铺满视口长边，超出世界的那一维自动居中。
+    // 地图世界为 ±WORLD_HALF 方块（±33,554,432 区块），视口可在世界范围内向任意方向自由拖动，但不允许拖出世界之外；
+    // 缩到最小时整幅世界恰好铺满视口长边，超出世界的那一维自动居中（世界比原来的 2048×2048 大 16384 倍，等同无上限）。
     function clampPan2D(sc, dx, dy) {
       if (!current) return [dx, dy];
       const { cw, ch } = mapDims2D();
@@ -2392,8 +2393,8 @@
       const fitMin = span / (CHUNK_MIN * 16);
       view2d.span = span;
       view2d.fit = span / (CHUNK_DEFAULT * 16); // 默认 20×20 范围贴合视口时的缩放（基准）
-      // 缩小下限 = 2048×2048 整幅世界恰好铺满视口长边（世界始终盖满视口，不留黑边）
-      view2d.minScale = Math.max(0.0005, fitAll);
+      // 缩小下限 = 整幅世界（±33,554,432 区块）恰好铺满视口长边（世界始终盖满视口，不留黑边）
+      view2d.minScale = Math.max(1e-9, fitAll);
       view2d.maxScale = Math.max(16, fitMin * 3);
     }
 
@@ -2572,7 +2573,7 @@
       return added;
     }
 
-    // 把需要加载的区块矩形放进队列：范围很大时（例如一次缩到 2048×2048）横向切成条带，逐帧按时间预算加载；
+    // 把需要加载的区块矩形放进队列：范围很大时横向切成条带，逐帧按时间预算加载；
     // 稀疏结构跨条带重复的区域格由区域缓存命中，密集结构（区域尺寸 ≤ 1 区块）只在放大时加载、面积很小，不再切分
     function enqueueMarkerRects(rect, which) {
       const w = rect.cMax - rect.cMin + 1;
@@ -2593,6 +2594,9 @@
       if (!current || mode3d || !current.sampler || !current.sampler.ctx || !ENGINE) return false;
       const rect = viewChunkRect2d();
       if (!rect) return false;
+      // 缩得很远（视野区块数超过原来 2048×2048 的上限）时不再逐个加载结构标记：
+      // 只保留已加载的标记与出生点，避免一次请求上亿个区块把页面卡死
+      const skipLoad = (rect.cMax - rect.cMin + 1) * (rect.rMax - rect.rMin + 1) > MARKER_LOAD_MAX_CHUNKS;
       const need = {
         cMin: clamp(rect.cMin - 1, -WORLD_CHUNKS, WORLD_CHUNKS - 1),
         cMax: clamp(rect.cMax + 1, -WORLD_CHUNKS, WORLD_CHUNKS - 1),
@@ -2602,12 +2606,12 @@
       const outside = (box) => !box || need.cMin < box.cMin || need.cMax > box.cMax || need.rMin < box.rMin || need.rMax > box.rMax;
       const wantDense = view2d.scale * 16 >= 14;
       let added = 0;
-      if (outside(markerRect2d)) {
+      if (!skipLoad && outside(markerRect2d)) {
         const parts = rectSubtract2d(need, markerRect2d);
         for (let i = 0; i < parts.length; i += 1) enqueueMarkerRects(parts[i], 'sparse');
         markerRect2d = rectUnion2d(markerRect2d, need);
       }
-      if (wantDense && outside(denseRect2d)) {
+      if (!skipLoad && wantDense && outside(denseRect2d)) {
         const parts = rectSubtract2d(need, denseRect2d);
         for (let i = 0; i < parts.length; i += 1) enqueueMarkerRects(parts[i], 'dense');
         denseRect2d = rectUnion2d(denseRect2d, need);
@@ -2621,7 +2625,7 @@
           if (nowFn() - t0 > 10 && markerTasks2d.length) break;
         }
       }
-      if (!markerTasks2d.length && markers2d.length > MARKER_LIMIT_2D) {
+      if (!skipLoad && !markerTasks2d.length && markers2d.length > MARKER_LIMIT_2D) {
         // 保护：长时间大幅拖动后只保留当前视野附近（区域格缓存保留最近结果，拖回看过的区域仍然很快）
         const keep = spawnMarker2d;
         markers2d.length = 0;
@@ -2880,7 +2884,7 @@
       const scale = view2d.scale;
       const ox = view2d.dx;             // 世界原点 (0,0) 在画布上的位置
       const oy = view2d.dy;
-      const W = WORLD_HALF;             // 世界范围半边长（方块）：±CHUNK_MAX/2 区块，拖到未加载区域时按可见范围按需生成瓦片与标记
+      const W = WORLD_HALF;             // 世界范围半边长（方块）：±33,554,432 区块，拖到未加载区域时按可见范围按需生成瓦片与标记
       const S = W * 2;
       const x0 = ox - W * scale;
       const y0 = oy - W * scale;
@@ -3953,7 +3957,7 @@
       };
       on(canvas2d, 'pointerup', endDrag2d);
       on(canvas2d, 'pointercancel', endDrag2d);
-      // 滚轮平滑缩放，同时决定视野区块范围：缩小（滚轮向下）→ 范围变大，最多 2048×2048；
+      // 滚轮平滑缩放，同时决定视野区块范围：缩小（滚轮向下）→ 范围变大，无上限；
       // 放大（滚轮向上）→ 范围变小，最少 5×5。滚轮只更新目标缩放（以鼠标位置为锚），实际缩放逐帧缓动到位，
       // 动画停下后由 settle2D() 提交范围并刷新统计 / 图例。
       on(canvas2d, 'wheel', (e) => {
