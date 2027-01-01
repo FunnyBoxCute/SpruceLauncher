@@ -1578,6 +1578,8 @@ group('自动更新（GitHub Releases 版本比较与资源选择）', () => {
     assert.ok(cmd.includes('/VERYSILENT') && cmd.includes('/SUPPRESSMSGBOXES') && cmd.includes('/DIR="%DIR%"'));
     assert.ok(cmd.includes('started.flag') && cmd.includes('selfupdate-result.txt') && cmd.includes('cancel.flag'));
     assert.ok(cmd.includes('resources\\app\\package.json'), '应校验安装后的 package.json 版本');
+    assert.ok(cmd.includes('findstr /R /C:"\\"version\\"[ ]*:[ ]*\\"%EXPECT%\\""'), '版本校验必须精确匹配 package.json 的 version 字段值');
+    assert.ok(!cmd.includes('findstr /C:"%EXPECT%"'), '不能只用子串匹配版本号（依赖项 "7z-wasm": "^1.2.0" 会误命中导致跳过安装）');
     assert.ok(cmd.includes('explorer.exe'), '应通过 explorer 以普通权限重新拉起启动器');
     assert.ok(cmd.includes('start "" /wait "%INST%"'), '由安装包自己弹 UAC（start 使用 ShellExecute）');
     assert.ok(!/wscript|powershell|\.vbs/i.test(cmd), '不再依赖 VBS / PowerShell 提权');
@@ -2761,6 +2763,26 @@ group('Horizon（Rust版MC）接入', () => {
     assert.deepEqual(HZ.kindGroup('resourcepack'), ['resourcepack']);
     assert.deepEqual(HZ.kindGroup('modpack'), ['modpack']);
     assert.deepEqual(HZ.kindGroup('anything-else'), ['mod', 'native-mod']);
+  });
+
+  test('下载镜像候选：GitHub 资源默认镜像优先 + 直连兜底，自定义 updateProxy 时自定义前缀优先', () => {
+    const Store = require(path.join(ROOT, 'src', 'main', 'lib', 'store'));
+    const prev = Store.getConfig().updateProxy;
+    const url = 'https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.177/horizon-launcher-windows-x64.zip';
+    Store.setConfig({ updateProxy: '' });
+    const def = HZ.mirrorCandidates(url);
+    assert.ok(Array.isArray(HZ.MIRROR_PREFIXES) && HZ.MIRROR_PREFIXES.length >= 3);
+    assert.equal(def[0], `${HZ.MIRROR_PREFIXES[0]}${url}`);
+    assert.equal(def[def.length - 1], url);
+    assert.equal(def.length, HZ.MIRROR_PREFIXES.length + 1);
+    Store.setConfig({ updateProxy: 'https://mirror.example/' });
+    const custom = HZ.mirrorCandidates(url);
+    assert.equal(custom[0], 'https://mirror.example/' + url);
+    assert.equal(custom[custom.length - 1], url);
+    Store.setConfig({ updateProxy: 'https://mirror.example' });
+    assert.equal(HZ.mirrorCandidates(url)[0], 'https://mirror.example/' + url);
+    assert.deepEqual(HZ.mirrorCandidates('https://dl.playhorizon.dev/r2/x'), ['https://dl.playhorizon.dev/r2/x']);
+    Store.setConfig({ updateProxy: prev });
   });
 
   test('卡片映射：cardOf 汇总作者、分类标签、下载量与最新版本', () => {
