@@ -108,6 +108,15 @@ function send(channel, payload) {
   }
 }
 
+// 游戏启动/退出事件：顺带记录游玩时长（新式菜单日历的「你游玩了」）
+function emitGameEvent(ev) {
+  try {
+    if (ev && ev.type === 'spawn' && ev.versionId) lib('playlog').begin(ev.versionId);
+    else if (ev && ev.type === 'exit' && ev.versionId) lib('playlog').end(ev.versionId);
+  } catch { /* 记录失败不影响游戏事件 */ }
+  send('game:event', ev);
+}
+
 function defaultWindowSize() {
   const area = screen.getPrimaryDisplay().workAreaSize;
   // 默认窗口按原比例（约 1.554:1）缩小，小屏幕自动等比适配
@@ -218,6 +227,7 @@ function createWindow() {
 
   const shotArg = process.argv.find((a) => a.startsWith('--shot='));
   if (process.argv.includes('--screenshot') || shotArg) {
+    try { win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); } catch { /* ignore */ }
     win.webContents.on('console-message', (_event, level, message) => {
       if (level >= 2) console.log('[renderer]', message);
     });
@@ -228,6 +238,14 @@ function createWindow() {
           const shot = shotArg ? shotArg.slice('--shot='.length) : 'home';
           const scripts = {
             home: '',
+            nhome: "App.navigate('home')",
+            nhome_ysm: "App.selectVersion('YSM-Hero')",
+            nhome_ysm3d: "setTimeout(async()=>{ await api.wardrobe.selectYsm('YSM-Hero','custom/Hero'); await App.selectVersion('YSM-Hero'); await App.refreshNewHome(); setTimeout(()=>{ try{ const v=App.state.newHome.viewer; if(v){ v.setAuto(false); v.setYaw(-0.5); } }catch(e){} }, 1800); }, 400); 0",
+            nhome_plain: "App.selectVersion('Steve')",
+            wardrobe: "setTimeout(()=>{ App.openWardrobe(); }, 700); 0",
+            wardrobe_ysm: "App.selectVersion('YSM-Hero'); setTimeout(()=>App.openWardrobe(), 2000); 0",
+            nhome_front: "setTimeout(()=>{ try { var v = App.state && App.state.newHome && App.state.newHome.viewer; if (v) { v.setAuto(false); v.setYaw(-0.5); } } catch(e) { console.error('front err '+e.message); } }, 2600); 0",
+            settings_newhome: "App.navigate('more'); setTimeout(()=>{const el=document.querySelector('[data-act=\"toggle-newhome\"]'); if(el) el.scrollIntoView({block:'center'});}, 1000); 0",
             downloads: "App.navigate('downloads',{tab:'versions'})",
             loaders: "App.navigate('downloads',{tab:'loaders'})",
             loaders_dbg: "try { var orig = App.navigate; App.navigate = function(p,o){ console.error('NAVCALL ' + p + ' :: ' + ((new Error()).stack||'').split('\\n').slice(1,4).join(' | ')); return orig.call(App,p,o); }; App.navigate('downloads',{tab:'loaders'}); console.error('LDBG ok'); } catch(e) { console.error('LDBG err ' + e.message); } 0",
@@ -260,7 +278,7 @@ function createWindow() {
           };
           if (scripts[shot]) {
             await win.webContents.executeJavaScript(scripts[shot]);
-            await new Promise((r) => setTimeout(r, ['loaders', 'account_code', 'cape', 'mods'].includes(shot) ? 6500 : 3200));
+            await new Promise((r) => setTimeout(r, ['loaders', 'account_code', 'cape', 'mods', 'nhome', 'nhome_ysm', 'nhome_plain', 'wardrobe', 'wardrobe_ysm', 'settings_newhome', 'nhome_front', 'dbg_nh', 'dbg_wd', 'dbg_ys', 'dbg_ys2'].includes(shot) ? 7000 : 3200));
           }
           const img = await win.webContents.capturePage();
           fs.writeFileSync(path.join(process.cwd(), `screenshot-${shot}.png`), img.toPNG());
@@ -502,6 +520,7 @@ function registerIpc() {
     if (clean.betaMode !== undefined) clean.betaMode = Boolean(clean.betaMode);
     if (clean.seedmapAnyLocal !== undefined) clean.seedmapAnyLocal = Boolean(clean.seedmapAnyLocal);
     if (clean.seedmap3d !== undefined) clean.seedmap3d = Boolean(clean.seedmap3d);
+    if (clean.newHomeMenu !== undefined) clean.newHomeMenu = Boolean(clean.newHomeMenu);
     if (clean.sfxEnabled !== undefined) clean.sfxEnabled = Boolean(clean.sfxEnabled);
     if (clean.sfxVolume !== undefined) {
       const n = Number(clean.sfxVolume);
@@ -1130,6 +1149,13 @@ function registerIpc() {
     });
   }));
   handle('horizon:installed', async (_e, versionId) => lib('horizon').installed(versionId));
+  handle('horizon:pendingMods', async (_e, versionId) => lib('horizon').pendingMods(versionId));
+  handle('horizon:enableMods', async (_e, payload) => {
+    const { versionId, ids } = payload || {};
+    return lib('horizon').enableFolderMods(versionId, ids, {
+      onProgress: (p) => send('mod:progress', { projectId: '', ...p }),
+    });
+  });
   handle('horizon:account', async () => lib('horizon').accountStatus());
   handle('horizon:runtime', async () => lib('horizon').runtimeInfo());
 
@@ -1237,7 +1263,7 @@ function registerIpc() {
     }
     if (hzRootJson && hzRootJson.horizon) {
       // Rust版MC（Horizon）：账号由 Horizon 自己管理，不走 Java / 微软登录流程
-      const hzResult = await lib('L').launch(versionId, null, { memoryMb, javaPath, server }, (ev) => send('game:event', ev));
+      const hzResult = await lib('L').launch(versionId, null, { memoryMb, javaPath, server }, (ev) => emitGameEvent(ev));
       const hzCfg = S.getConfig();
       const hzMeta = { ...(hzCfg.versionMeta || {}) };
       hzMeta[versionId] = { ...(hzMeta[versionId] || {}), lastLaunched: Date.now() };
@@ -1251,7 +1277,7 @@ function registerIpc() {
       throw e;
     }
     account = await lib('A').ensureReady(account, (p) => send('game:event', { type: 'log', text: `${p.message || ''}\n` }));
-    const result = await lib('L').launch(versionId, account, { memoryMb, javaPath, server }, (ev) => send('game:event', ev));
+    const result = await lib('L').launch(versionId, account, { memoryMb, javaPath, server }, (ev) => emitGameEvent(ev));
     // 游戏成功启动：记录最近使用时间，并解锁内置「简约几何」背景
     const cfg = S.getConfig();
     const meta = { ...(cfg.versionMeta || {}) };
@@ -1260,6 +1286,23 @@ function registerIpc() {
     return { ...result, account: S.publicAccount(account) };
   });
   handle('game:stop', async (_e, versionId) => lib('L').stop(versionId));
+
+  // 新式菜单：衣柜（皮肤 / YSM 模型）与游玩记录
+  handle('wardrobe:context', async (_e, versionId) => lib('wardrobe').context({ versionId: String(versionId || ''), account: activeAccount() }));
+  handle('wardrobe:import-skin', async (_e, payload) => lib('wardrobe').importSkin(payload || {}));
+  handle('wardrobe:select-skin', async (_e, file) => lib('wardrobe').selectSkin(String(file || '')));
+  handle('wardrobe:remove-skin', async (_e, file) => lib('wardrobe').removeSkin(String(file || '')));
+  handle('wardrobe:ysm-data', async (_e, { versionId, id } = {}) => lib('wardrobe').ysmData({ versionId: String(versionId || ''), id: String(id || '') }));
+  handle('wardrobe:select-ysm', async (_e, { versionId, id } = {}) => lib('wardrobe').selectYsm({ versionId: String(versionId || ''), id: String(id || '') }));
+  handle('wardrobe:import-ysm', async (_e, { versionId, mode } = {}) => {
+    const folderMode = mode === 'folder';
+    const r = await dialog.showOpenDialog(win, folderMode
+      ? { title: '选择 YSM 模型文件夹', properties: ['openDirectory', 'multiSelections'] }
+      : { title: '选择 YSM 模型文件（.ysm / .zip）', properties: ['openFile', 'multiSelections'], filters: [{ name: 'YSM 模型', extensions: ['ysm', 'zip'] }] });
+    if (r.canceled || !r.filePaths.length) return { canceled: true };
+    return lib('wardrobe').importYsm({ versionId: String(versionId || ''), paths: r.filePaths, mode: folderMode ? 'folder' : 'file' });
+  });
+  handle('playlog:summary', async () => lib('playlog').summary());
   handle('game:analyze-crash', async (_e, opts = {}) => {
     const cfg = S.getConfig();
     const versionId = String(opts.versionId || '');

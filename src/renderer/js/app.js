@@ -80,6 +80,7 @@
     accountModal: null,
     gameLogs: {},
     newsTimer: null,
+    newHome: { ctx: null, playLog: null, month: '', selectedDate: '', viewer: null, viewerKey: '', ysmData: {}, error: '' },
     onboardingOpen: false,
     terracotta: { loading: false, loaded: false, installed: false, running: false, exe: '', port: 0, dir: '', version: '', downloading: false, percent: 0, state: null, role: '', hostCode: '', roomInput: '', playerInput: '' },
     versionHub: {
@@ -316,6 +317,11 @@
   function renderPage() {
     const stack = $('#pageStack');
     if (window.SeedMap && window.SeedMap.unmount) window.SeedMap.unmount();
+    if (State.newHome && State.newHome.viewer) {
+      try { State.newHome.viewer.destroy(); } catch { /* ignore */ }
+      State.newHome.viewer = null;
+      State.newHome.viewerKey = '';
+    }
     const samePage = Boolean(stack) && lastRenderedPage === State.page;
     const prevTop = stack ? stack.scrollTop : 0;
     const prevLeft = stack ? stack.scrollLeft : 0;
@@ -325,6 +331,7 @@
     mountPage();
     App.renderShell();
     lastRenderedPage = State.page;
+    if (State.page === 'home' && State.settings && State.settings.newHomeMenu) App.enterNewHome();
     stack.scrollTop = samePage ? prevTop : 0;
     stack.scrollLeft = samePage ? prevLeft : 0;
   }
@@ -862,6 +869,7 @@
     if (!State.modGameVersionManual) State.modFilters.gameVersion = defaultGameVersion();
     if (!State.modLoaderManual) State.modFilters.loader = defaultLoader();
     App.renderShell();
+    if (State.page === 'home' && State.settings && State.settings.newHomeMenu) App.refreshNewHome();
     if (persist) {
       try { State.settings = await api.settings.set({ selectedVersion: id }); } catch { /* ignore */ }
     }
@@ -2863,6 +2871,67 @@
     }
   };
 
+  // 安装原生模组前的红字警告（Horizon 官方固定流程：native 模组是非沙箱代码，需确认）
+  App.showNativeModWarning = function (title) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v, close) => { if (done) return; done = true; resolve(v); if (close) close(); };
+      window.Components.modal({
+        title: '安装原生模组',
+        sub: title || '',
+        body: `<div style="padding:12px 14px;border-radius:10px;background:rgba(190,83,76,.12);color:#a4443e;font-size:11.5px;line-height:1.8">
+            <b>警告：原生模组（native 模组）是非沙箱代码。</b><br>
+            安装并编译后，它会以你的权限在这台电脑上运行，可能读写文件、访问网络。请确认你信任该模组的来源与作者。
+          </div>
+          <div class="status-line" style="margin-top:10px">这是 Horizon 官方固定流程：确认后才会下载、安装并编译原生模组。</div>
+          <div class="modal-actions">
+            <button class="btn btn-ghost" data-nw="cancel">取消</button>
+            <button class="btn btn-danger" data-nw="ok">我已了解，继续安装</button>
+          </div>`,
+        onMount(card, close) {
+          card.querySelector('[data-nw="cancel"]').addEventListener('click', () => finish(false, close));
+          card.querySelector('[data-nw="ok"]').addEventListener('click', () => finish(true, close));
+        },
+        onClose() { if (!done) { done = true; resolve(false); } },
+      });
+    });
+  };
+
+  // 启动前发现实例模组文件夹里有没安装（未启用）的模组：弹窗列出并询问是否安装
+  App.askPendingMods = function (mods) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v, close) => { if (done) return; done = true; resolve(v); if (close) close(); };
+      const list = Array.isArray(mods) ? mods : [];
+      const hasNative = list.some((m) => m.native);
+      const rows = list.map((m) => `<div class="mod-version-row">
+        <div class="mod-version-main">
+          <div class="mod-version-name">${esc(m.name || m.id)} <span class="badge badge-old">${esc(m.version || '')}</span>${m.native ? ' <span class="badge" style="color:#a4443e;background:rgba(190,83,76,.12)">原生模组</span>' : ' <span class="badge badge-release">内容模组</span>'}</div>
+          <div class="mod-version-meta">${esc(m.file || '')}</div>
+        </div>
+      </div>`).join('');
+      window.Components.modal({
+        title: '发现还没安装的模组',
+        sub: `在实例的模组文件夹里找到 ${list.length} 个还没安装（未启用）的模组`,
+        width: 'wide',
+        body: `<div class="status-line" style="margin-bottom:10px">这些模组已经在文件夹里，但还没有被安装启用。要不要现在安装它们？</div>
+          <div class="mod-version-list" style="max-height:260px;overflow:auto">${rows}</div>
+          ${hasNative ? `<div style="margin-top:12px;padding:10px 14px;border-radius:10px;background:rgba(190,83,76,.12);color:#a4443e;font-size:11px;line-height:1.8"><b>注意：</b>其中包含原生模组（native 模组）。原生模组是非沙箱代码，会以你的权限在本机编译并运行，请确认来源可信后再安装。</div>` : ''}
+          <div class="modal-actions" style="margin-top:14px">
+            <button class="btn btn-ghost" data-pm="cancel">取消启动</button>
+            <button class="btn btn-ghost" data-pm="skip">暂不安装，直接启动</button>
+            <button class="btn btn-danger" data-pm="install">安装并启动</button>
+          </div>`,
+        onMount(card, close) {
+          card.querySelector('[data-pm="cancel"]').addEventListener('click', () => finish('cancel', close));
+          card.querySelector('[data-pm="skip"]').addEventListener('click', () => finish('skip', close));
+          card.querySelector('[data-pm="install"]').addEventListener('click', () => finish('install', close));
+        },
+        onClose() { if (!done) { done = true; resolve('cancel'); } },
+      });
+    });
+  };
+
   App.installHorizonMod = async function (projectId, title, opts = {}) {
     if (State.install.active) {
       window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
@@ -2871,6 +2940,14 @@
     const projectType = opts.projectType || State.modProjectType || 'mod';
     const typeLabels = { mod: '模组', modpack: '整合包', resourcepack: '资源包', shader: '光影', datapack: '数据包' };
     const typeLabel = typeLabels[projectType] || '模组';
+    let horizonKind = opts.kind || '';
+    if (!horizonKind) {
+      try { const proj = await api.horizon.project(projectId); horizonKind = (proj && proj.horizonKind) || ''; } catch { /* ignore */ }
+    }
+    if (horizonKind === 'native-mod') {
+      const ok = await App.showNativeModWarning(title);
+      if (!ok) return false;
+    }
     if (!State.hzTargets.length) await refreshHorizonTargets();
     const target = State.hzTarget || (State.hzTargets[0] && State.hzTargets[0].versionId) || '';
     if (!target) {
@@ -2891,7 +2968,9 @@
       const file = first.file || title;
       const enabledNotes = (result.enabled || []).map((e) => `${e.kind === 'shader' ? '光影' : '资源包'}已自动启用${e.ok ? '' : '（自动启用失败，可在 Horizon 启动器里手动开启）'}`);
       const depCount = items.filter((i) => i.dependency).length;
-      InstallUI.done({ text: `${file}${depCount ? ` + ${depCount} 个依赖` : ''} 已安装到 ${target}${enabledNotes.length ? `，${enabledNotes.join('、')}` : ''}。` });
+      const buildNote = result && result.native && result.built === false ? `；但原生模组编译失败：${result.buildNote || '请稍后重试'}` : '';
+      InstallUI.done({ text: `${file}${depCount ? ` + ${depCount} 个依赖` : ''} 已安装到 ${target}${enabledNotes.length ? `，${enabledNotes.join('、')}` : ''}${buildNote}。` });
+      if (buildNote) window.Components.toast({ type: 'error', title: '原生模组编译失败', text: result.buildNote || '请稍后在模组页重试' });
       return true;
     } catch (err) {
       InstallUI.fail(err);
@@ -4131,6 +4210,17 @@
       await App.selectVersion(id);
     }
     if (State.launching) return;
+    // Horizon（RUST MC）：启动前检查实例模组文件夹里存在但还没安装（未启用）的模组，弹窗列出并询问是否安装
+    let pendingModIds = [];
+    try {
+      const pm = await api.horizon.pendingMods(id);
+      const pend = (pm && Array.isArray(pm.mods)) ? pm.mods : [];
+      if (pend.length) {
+        const choice = await App.askPendingMods(pend);
+        if (choice === 'cancel') return;
+        if (choice === 'install') pendingModIds = pend.map((m) => m.id);
+      }
+    } catch { /* 检查失败不影响启动 */ }
     State.launching = true;
     App.renderShell();
     InstallUI.begin('launch', { title: `正在启动 ${id}`, stageText: '准备启动环境' });
@@ -4142,6 +4232,21 @@
       const vm = App.versionMeta(id);
       const memoryMb = await resolveLaunchMemory(id, vm);
       const javaPath = vm.javaPath || State.settings.javaPath;
+      if (pendingModIds.length) {
+        InstallUI.progress({ percent: 10, stageText: '安装实例文件夹中的模组' });
+        try {
+          const r = await api.horizon.enableMods({ versionId: id, ids: pendingModIds });
+          window.Components.toast({
+            type: r && r.built === false ? 'error' : 'success',
+            title: r && r.built === false ? '原生模组编译失败' : '模组已安装',
+            text: r && r.built === false
+              ? `已启用 ${pendingModIds.length} 个模组，但原生模组编译失败：${r.buildNote || '请稍后重试'}`
+              : `已安装并启用 ${pendingModIds.length} 个模组。`,
+          });
+        } catch (err) {
+          window.Components.toast({ type: 'error', title: '模组安装失败', text: window.U.errText(err) });
+        }
+      }
       if (window.Sfx) window.Sfx.play('launch');
       InstallUI.progress({ percent: 20, stageText: '校验版本与 Java' });
       await api.game.launch({
@@ -4251,6 +4356,7 @@
     if (ev.type === 'spawn') {
       State.runningId = ev.versionId;
       App.renderShell();
+      if (State.page === 'home' && State.settings && State.settings.newHomeMenu) App.refreshNewHomeCalendarOnly();
     } else if (ev.type === 'log') {
       const key = ev.versionId || 'game';
       const text = (State.gameLogs[key] || '') + (ev.text || '');
@@ -4291,6 +4397,7 @@
       const wasRunning = State.runningId;
       State.runningId = '';
       App.renderShell();
+      if (State.page === 'home' && State.settings && State.settings.newHomeMenu) App.refreshNewHomeCalendarOnly();
       if (ev.stopped) {
         if (wasRunning) window.Components.toast({ type: 'info', title: '游戏已结束', text: '已由启动器强制结束进程。' });
         return;
@@ -5798,6 +5905,453 @@
     };
   };
 
+  // ---------------- 新式菜单：可旋转 3D 玩家模型 / 日历与游玩记录 / 衣柜（皮肤与 YSM） ----------------
+
+  const nhPad2 = (n) => String(n).padStart(2, '0');
+
+  function nhTodayParts() {
+    const d = new Date();
+    return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
+  }
+
+  App.renderNewHomeCalendar = function () {
+    const el = $('#nhCalendar');
+    if (!el) return;
+    el.innerHTML = window.Pages.newHomeCalendar(App);
+    window.mountIcons(el);
+  };
+
+  App.updateNewHomeUI = function () {
+    if (State.page !== 'home' || !document.getElementById('nhCanvas')) return;
+    const cal = $('#nhCalendar');
+    if (cal) { cal.innerHTML = window.Pages.newHomeCalendar(App); window.mountIcons(cal); }
+    const acts = $('#nhActions');
+    if (acts) { acts.innerHTML = window.Pages.newHomeActions(App); window.mountIcons(acts); }
+    const nh = State.newHome || {};
+    const ctx = nh.ctx;
+    const acc = State.accounts && State.accounts.active;
+    const ysm = Boolean(ctx && ctx.ysm && ctx.ysm.hasYsm);
+    const nameEl = $('#nhPlayerName');
+    if (nameEl) nameEl.textContent = (acc && acc.name) || (ctx && ctx.accountName) || (State.selectedVersion || '玩家');
+    const subEl = $('#nhPlayerSub');
+    if (subEl) {
+      if (!ctx) {
+        subEl.textContent = nh.error || '正在读取玩家模型…';
+      } else if (ysm) {
+        const models = ctx.ysm.models || [];
+        const m = models.find((x) => x.id === ctx.ysm.selected) || models[0];
+        subEl.textContent = m ? `YesSteveModel · ${m.name}` : 'YesSteveModel · 还没有 YSM 模型';
+      } else if (ctx.currentSkin) {
+        subEl.textContent = ctx.currentSkin.source === 'account' ? '账号当前皮肤' : `衣柜 · ${ctx.currentSkin.name || '我的皮肤'}`;
+      } else {
+        subEl.textContent = '默认皮肤（可在衣柜里导入皮肤 PNG）';
+      }
+    }
+  };
+
+  function nhModelSignature(ctx) {
+    if (!ctx) return 'none';
+    const ysm = ctx.ysm && ctx.ysm.hasYsm;
+    if (ysm) {
+      const models = ctx.ysm.models || [];
+      const m = models.find((x) => x.id === ctx.ysm.selected) || models[0];
+      return `ysm:${ctx.ysm.dir}:${m ? m.id : 'EMPTY'}`;
+    }
+    const cs = ctx.currentSkin;
+    if (cs && cs.dataUrl) return `skin:${cs.source}:${cs.variant}:${cs.file || ''}:${cs.dataUrl.length}:${String(cs.dataUrl).slice(120, 160)}`;
+    return 'skin:default';
+  }
+
+  async function nhLoadYsmData(id) {
+    const nh = State.newHome;
+    const vid = State.selectedVersion || '';
+    const key = `${vid}::${id}`;
+    if (nh.ysmData[key]) return nh.ysmData[key];
+    const data = await api.wardrobe.ysmData(vid, id);
+    nh.ysmData[key] = data;
+    return data;
+  }
+
+  function nhShowFallback(fb, info) {
+    if (!fb) return;
+    if (!info) { fb.hidden = true; fb.innerHTML = ''; return; }
+    fb.hidden = false;
+    fb.innerHTML = `<div class="nh-fallback-card">
+        <span class="nh-fallback-ic" data-icon="${attr(info.icon || 'info')}" data-icon-size="34"></span>
+        <div class="nh-fallback-title">${esc(info.title || '')}</div>
+        <div class="nh-fallback-text">${esc(info.text || '')}</div>
+      </div>`;
+    window.mountIcons(fb);
+  }
+
+  App.mountNewHomeModel = async function () {
+    if (State.page !== 'home' || !(State.settings && State.settings.newHomeMenu)) return;
+    const canvas = document.getElementById('nhCanvas');
+    if (!canvas) return;
+    const nh = State.newHome;
+    const ctx = nh.ctx;
+    const sig = nhModelSignature(ctx);
+    if (nh.viewer && nh.viewerKey === sig) return;
+    if (nh.viewer) { try { nh.viewer.destroy(); } catch { /* ignore */ } nh.viewer = null; }
+    nh.viewerKey = '';
+    const fb = document.getElementById('nhFallback');
+    if (fb) { fb.hidden = true; fb.textContent = ''; }
+    if (!window.Model3D) return;
+    let spec = null;
+    let fallbackInfo = null;
+    try {
+      const ysm = ctx && ctx.ysm;
+      if (ysm && ysm.hasYsm) {
+        const models = ysm.models || [];
+        const m = models.find((x) => x.id === ysm.selected) || models[0];
+        if (m) {
+          const data = await nhLoadYsmData(m.id);
+          if (data && data.kind === 'ysm') {
+            fallbackInfo = {
+              icon: 'lock',
+              title: m.name || '加密 YSM 模型',
+              text: `${m.author ? `${m.author} · ` : ''}这是加密的 .ysm 模型，启动器里无法预览 3D 外观；进入游戏后会由 YesSteveModel 正常显示。`,
+            };
+          } else if (data && data.geometry && data.texture) {
+            spec = { kind: 'bedrock', geometry: data.geometry, texture: data.texture };
+          } else if (data && data.texture) {
+            fallbackInfo = { icon: 'alert', title: m.name || 'YSM 模型', text: '缺少可用的模型几何文件（ysm.json / main.json），无法预览 3D 模型。' };
+          } else {
+            fallbackInfo = { icon: 'alert', title: m.name || 'YSM 模型', text: '没有可读取的模型文件，无法预览 3D 模型。' };
+          }
+        } else {
+          fallbackInfo = { icon: 'box', title: '还没有 YSM 模型', text: '打开衣柜，点「添加 YSM 模型」导入 .ysm / .zip 或模型文件夹。' };
+        }
+      } else if (ctx && ctx.currentSkin && ctx.currentSkin.dataUrl) {
+        spec = { kind: 'skin', texture: ctx.currentSkin.dataUrl, slim: ctx.currentSkin.variant === 'slim' };
+      } else {
+        spec = { kind: 'skin', texture: window.Model3D.defaultSkinDataUrl(), slim: false };
+      }
+    } catch (err) {
+      fallbackInfo = { icon: 'alert', title: '读取玩家模型失败', text: window.U.errText(err) };
+    }
+    if (State.page !== 'home' || !(State.settings && State.settings.newHomeMenu)) return;
+    if (!spec) {
+      canvas.hidden = true;
+      nhShowFallback(fb, fallbackInfo || { icon: 'info', title: '暂无 3D 模型预览', text: '当前没有可显示的玩家模型。' });
+      nh.viewerKey = sig;
+      return;
+    }
+    canvas.hidden = false;
+    const mountCanvas = canvas;
+    nh.viewerKey = sig;
+    const viewer = window.Model3D.mount(mountCanvas, spec, {
+      autoRotate: true,
+      onState(st) {
+        if (st && st.error) {
+          mountCanvas.hidden = true;
+          nhShowFallback(document.getElementById('nhFallback'), st.error === 'no-webgl'
+            ? { icon: 'monitor', title: '无法启用 WebGL', text: '当前环境不能显示 3D 模型，玩家皮肤与衣柜仍可正常使用。' }
+            : { icon: 'alert', title: '模型无法显示', text: '模型纹理或几何数据无法解析，不能显示 3D 模型。' });
+        }
+      },
+    });
+    nh.viewer = viewer;
+    if (viewer && viewer.setAuto) viewer.setAuto(true);
+  };
+
+  App.refreshNewHome = async function () {
+    if (State.page !== 'home' || !(State.settings && State.settings.newHomeMenu)) return;
+    const nh = (State.newHome = State.newHome || {});
+    if (!nh.month || !/^\d{4}-\d{2}$/.test(nh.month)) {
+      const t = nhTodayParts();
+      nh.month = `${t.y}-${nhPad2(t.m)}`;
+      if (!nh.selectedDate) nh.selectedDate = `${nh.month}-${nhPad2(t.d)}`;
+    }
+    try {
+      const vid = State.selectedVersion || '';
+      const [ctx, log] = await Promise.all([
+        api.wardrobe.context(vid),
+        api.playlog.summary().catch(() => ({ days: {} })),
+      ]);
+      if (State.page !== 'home' || !(State.settings && State.settings.newHomeMenu)) return;
+      nh.ctx = ctx;
+      nh.playLog = log || { days: {} };
+      nh.error = '';
+      App.updateNewHomeUI();
+      await App.mountNewHomeModel();
+    } catch (err) {
+      nh.error = window.U.errText(err);
+      App.updateNewHomeUI();
+    }
+  };
+
+  App.refreshNewHomeCalendarOnly = async function () {
+    if (State.page !== 'home' || !(State.settings && State.settings.newHomeMenu)) return;
+    try {
+      const log = await api.playlog.summary();
+      if (State.newHome) State.newHome.playLog = log || { days: {} };
+      App.renderNewHomeCalendar();
+    } catch { /* ignore */ }
+  };
+
+  App.enterNewHome = function () {
+    const nh = (State.newHome = State.newHome || {});
+    if (!nh.month || !/^\d{4}-\d{2}$/.test(nh.month)) {
+      const t = nhTodayParts();
+      nh.month = `${t.y}-${nhPad2(t.m)}`;
+      if (!nh.selectedDate) nh.selectedDate = `${nh.month}-${nhPad2(t.d)}`;
+    }
+    App.updateNewHomeUI();
+    App.refreshNewHome();
+  };
+
+  App.importWardrobeSkin = async function () {
+    try {
+      const file = await api.dialog.skin();
+      if (!file) return;
+      const base = String(file.path || '').split(/[\\/]/).pop().replace(/\.png$/i, '');
+      const modal = window.Components.modal({
+        title: '添加衣柜衣服',
+        sub: '导入皮肤 PNG',
+        body: `<div class="wd-import-form">
+            <div class="wd-import-preview"><img src="${attr(file.dataUrl)}" alt=""></div>
+            <div class="wd-import-fields">
+              <label class="form-label">衣服名称</label>
+              <input class="input" id="wdSkinName" maxlength="40" value="${attr(base)}">
+              <label class="form-label" style="margin-top:10px">手臂模型</label>
+              <select class="input" id="wdSkinVariant" style="height:36px">
+                <option value="classic">经典（Steve，4 像素手臂）</option>
+                <option value="slim">纤细（Alex，3 像素手臂）</option>
+              </select>
+              <div class="form-hint" style="margin-top:8px">${esc(file.width)}×${esc(file.height)} PNG · ${esc(window.U.formatBytes(file.size || 0))}</div>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" id="wdSkinCancel">取消</button>
+            <button type="button" class="btn btn-primary" id="wdSkinOk">添加到衣柜并使用</button>
+          </div>`,
+      });
+      modal.card.querySelector('#wdSkinCancel').addEventListener('click', () => modal.close());
+      modal.card.querySelector('#wdSkinOk').addEventListener('click', async () => {
+        const name = (modal.card.querySelector('#wdSkinName').value || '').trim();
+        const variant = modal.card.querySelector('#wdSkinVariant').value;
+        try {
+          const r = await api.wardrobe.importSkin({ filePath: file.path, name, variant });
+          modal.close();
+          await App.refreshNewHome();
+          window.Components.toast({ type: 'success', title: '已添加到衣柜', text: `${name || (r && r.name) || '皮肤'} 已换上，可在衣柜里随时更换。` });
+        } catch (err) {
+          showError(err, '导入皮肤失败');
+        }
+      });
+    } catch (err) {
+      showError(err, '读取皮肤文件失败');
+    }
+  };
+
+  App.handleWardrobeAdd = function () {
+    const ctx = State.newHome && State.newHome.ctx;
+    if (ctx && ctx.ysm && ctx.ysm.hasYsm) {
+      const modal = window.Components.modal({
+        title: '添加 YSM 模型',
+        sub: '导入到当前实例的 config/yes_steve_model/custom',
+        body: `<div class="status-line" style="margin-bottom:12px">支持 .ysm 加密模型、.zip 模型包或模型文件夹（含 ysm.json / main.json）。</div>
+          <div class="wd-import-choices">
+            <button type="button" class="btn btn-soft" data-ysm-mode="file">选择 .ysm / .zip 文件</button>
+            <button type="button" class="btn btn-ghost" data-ysm-mode="folder">选择模型文件夹</button>
+          </div>`,
+      });
+      modal.card.querySelectorAll('[data-ysm-mode]').forEach((b) => b.addEventListener('click', async () => {
+        try {
+          const r = await api.wardrobe.importYsm({ versionId: State.selectedVersion || '', mode: b.dataset.ysmMode });
+          if (!r || r.canceled) return;
+          modal.close();
+          State.newHome.ysmData = {};
+          await App.refreshNewHome();
+          window.Components.toast({ type: 'success', title: 'YSM 模型已导入', text: `已导入：${(r.imported || []).join('、')}` });
+        } catch (err) {
+          showError(err, '导入 YSM 模型失败');
+        }
+      }));
+      return;
+    }
+    App.importWardrobeSkin();
+  };
+
+  App.openWardrobe = async function () {
+    if (!State.newHome) State.newHome = { ctx: null, playLog: null, month: '', selectedDate: '', viewer: null, viewerKey: '', ysmData: {}, error: '' };
+    if (!State.newHome.ctx) {
+      await App.refreshNewHome();
+      if (!State.newHome.ctx) {
+        try { State.newHome.ctx = await api.wardrobe.context(State.selectedVersion || ''); } catch (err) { showError(err, '读取衣柜失败'); return; }
+      }
+    }
+    const st = { busy: false, modal: null };
+    const renderBody = async () => {
+      const c = State.newHome.ctx || {};
+      const ysmOn = Boolean(c.ysm && c.ysm.hasYsm);
+      const body = st.modal && st.modal.card.querySelector('.modal-body');
+      if (!body) return;
+      const sub = st.modal.card.querySelector('.modal-sub');
+      if (sub) {
+        sub.style.display = '';
+        sub.textContent = ysmOn
+          ? `YesSteveModel · 共 ${(c.ysm.models || []).length} 个 YSM 模型 · 点击模型即可更换`
+          : `共 ${(c.skins || []).length} 件衣柜皮肤 · 点击模型即可更换`;
+      }
+      if (ysmOn) {
+        const models = c.ysm.models || [];
+        const ysmAddTile = `<button type="button" class="wd-tile wd-add" data-wd-ysm-add>
+            <span class="wd-thumb"><span class="wd-ph" data-icon="plus" data-icon-size="30"></span></span>
+            <span class="wd-name">添加 YSM 模型</span>
+            <span class="wd-meta">导入 .ysm / .zip 或模型文件夹</span>
+          </button>`;
+        const tiles = (models.length
+          ? models.map((m) => `<button type="button" class="wd-tile ${m.id === c.ysm.selected ? 'active' : ''}" data-wd-ysm="${attr(m.id)}" title="${attr(m.name)}">
+              <span class="wd-thumb" data-yd-thumb="${attr(m.id)}"><span class="wd-ph" data-icon="box" data-icon-size="30"></span></span>
+              <span class="wd-name">${esc(m.name)}</span>
+              <span class="wd-meta">${esc(m.author || (m.kind === 'ysm' ? '加密 .ysm' : m.kind === 'zip' ? 'ZIP 模型包' : '模型文件夹'))}</span>
+            </button>`).join('')
+          : `<div class="panel" style="grid-column:1/-1">${window.Components.empty('box', '还没有 YSM 模型', '点右下的「添加 YSM 模型」或上面的导入按钮，模型会被放进当前实例的 config/yes_steve_model/custom。')}</div>`) + ysmAddTile;
+        body.innerHTML = `<div class="wd-toolbar">
+            <button type="button" class="btn btn-soft btn-sm" data-wd-import="file"><span data-icon="plus" data-icon-size="14"></span> 导入 .ysm / .zip</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-wd-import="folder"><span data-icon="folderPlus" data-icon-size="14"></span> 导入模型文件夹</button>
+            <span class="wd-hint">${c.ysm.modJar ? '已检测到 YesSteveModel 模组' : '已检测到 YSM 模型文件夹'} · ${esc(c.ysm.dir || '')}</span>
+          </div>
+          <div class="wd-grid">${tiles}</div>`;
+        window.mountIcons(body);
+        body.querySelectorAll('[data-wd-import]').forEach((b) => b.addEventListener('click', async () => {
+          if (st.busy) return;
+          st.busy = true;
+          try {
+            const r = await api.wardrobe.importYsm({ versionId: State.selectedVersion || '', mode: b.dataset.wdImport });
+            if (!r || r.canceled) return;
+            State.newHome.ysmData = {};
+            await App.refreshNewHome();
+            window.Components.toast({ type: 'success', title: 'YSM 模型已导入', text: `已导入：${(r.imported || []).join('、')}` });
+            await renderBody();
+          } catch (err) {
+            showError(err, '导入 YSM 模型失败');
+          } finally {
+            st.busy = false;
+          }
+        }));
+        body.querySelectorAll('[data-wd-ysm-add]').forEach((t) => t.addEventListener('click', () => {
+          if (st.busy) return;
+          if (st.modal) st.modal.close();
+          App.handleWardrobeAdd();
+        }));
+        body.querySelectorAll('[data-wd-ysm]').forEach((t) => t.addEventListener('click', async () => {
+          if (st.busy) return;
+          st.busy = true;
+          try {
+            await api.wardrobe.selectYsm(State.selectedVersion || '', t.dataset.wdYsm);
+            if (st.modal) st.modal.close();
+            await App.refreshNewHome();
+            window.Components.toast({ type: 'success', title: '已更换 YSM 模型', text: '' });
+          } catch (err) {
+            showError(err, '更换模型失败');
+          } finally {
+            st.busy = false;
+          }
+        }));
+        for (const m of models) {
+          const box = body.querySelector(`[data-yd-thumb="${cssEscape(m.id)}"]`);
+          if (!box) continue;
+          try {
+            let thumb = '';
+            if (m.kind !== 'ysm') {
+              const data = await api.wardrobe.ysmData(State.selectedVersion || '', m.id);
+              if (data && data.geometry && data.texture && window.Model3D) {
+                thumb = await window.Model3D.renderThumb({ kind: 'bedrock', geometry: data.geometry, texture: data.texture }, 132, 168, 0.6);
+              }
+            }
+            const cur = body.querySelector(`[data-yd-thumb="${cssEscape(m.id)}"]`);
+            if (!cur) continue;
+            cur.innerHTML = thumb ? `<img src="${thumb}" alt="">` : (m.kind === 'ysm'
+              ? `<span class="wd-ph wd-ph-lock"><span data-icon="lock" data-icon-size="26"></span></span>`
+              : `<span class="wd-ph">${esc((m.name || '?').slice(0, 1))}</span>`);
+            window.mountIcons(cur);
+          } catch { /* 单个缩略图失败不影响其它 */ }
+        }
+        return;
+      }
+      // 普通皮肤衣柜
+      const sel = c.selectedSkin || '';
+      const acc = State.accounts && State.accounts.active;
+      const accountTile = `<button type="button" class="wd-tile ${!sel ? 'active' : ''}" data-wd-skin="" title="跟随账号 / 默认皮肤">
+          <span class="wd-thumb" data-wd-thumb="__account"><span class="wd-ph" data-icon="user" data-icon-size="30"></span></span>
+          <span class="wd-name">${acc ? '账号当前皮肤' : '默认皮肤'}</span>
+          <span class="wd-meta">${acc ? '跟随账号' : '未登录 · 内置皮肤'}</span>
+        </button>`;
+      const tiles = (c.skins || []).map((sk) => `<button type="button" class="wd-tile ${sk.file === sel ? 'active' : ''}" data-wd-skin="${attr(sk.file)}" title="${attr(sk.name)}">
+          <span class="wd-thumb" data-wd-thumb="${attr(sk.file)}"><span class="wd-ph" data-icon="shirt" data-icon-size="28"></span></span>
+          <span class="wd-name">${esc(sk.name)}</span>
+          <span class="wd-meta">${sk.variant === 'slim' ? '纤细（Alex）' : '经典（Steve）'}${sk.legacy ? ' · 旧版 64×32' : ''}</span>
+          <span class="wd-del" data-wd-del="${attr(sk.file)}" role="button" title="从衣柜删除" aria-label="从衣柜删除">×</span>
+        </button>`).join('');
+      const addTile = `<button type="button" class="wd-tile wd-add" data-wd-import="skin">
+          <span class="wd-thumb"><span class="wd-ph" data-icon="plus" data-icon-size="30"></span></span>
+          <span class="wd-name">添加衣柜衣服</span>
+          <span class="wd-meta">导入皮肤 PNG（64×64 / 64×32）</span>
+        </button>`;
+      body.innerHTML = `<div class="wd-toolbar">
+          <button type="button" class="btn btn-soft btn-sm" data-wd-import="skin"><span data-icon="plus" data-icon-size="14"></span> 添加衣柜衣服（导入皮肤）</button>
+          <span class="wd-hint">皮肤文件保存在启动器数据目录的 wardrobe/skins 文件夹</span>
+        </div>
+        <div class="wd-grid">${accountTile}${tiles}${addTile}</div>`;
+      window.mountIcons(body);
+      body.querySelectorAll('[data-wd-skin]').forEach((t) => t.addEventListener('click', async (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest('[data-wd-del]')) return;
+        if (st.busy) return;
+        st.busy = true;
+        try {
+          await api.wardrobe.selectSkin(t.dataset.wdSkin || '');
+          if (st.modal) st.modal.close();
+          await App.refreshNewHome();
+          window.Components.toast({ type: 'success', title: t.dataset.wdSkin ? '已更换皮肤' : '已恢复账号 / 默认皮肤', text: '' });
+        } catch (err) {
+          showError(err, '更换皮肤失败');
+        } finally {
+          st.busy = false;
+        }
+      }));
+      body.querySelectorAll('[data-wd-del]').forEach((d) => d.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        if (st.busy) return;
+        const file = d.dataset.wdDel || '';
+        const ok = await window.Components.confirm({ title: '从衣柜删除', text: '确定把这件皮肤从衣柜删除吗？', okText: '删除', danger: true });
+        if (!ok) return;
+        st.busy = true;
+        try {
+          await api.wardrobe.removeSkin(file);
+          await App.refreshNewHome();
+          await renderBody();
+        } catch (err) {
+          showError(err, '删除失败');
+        } finally {
+          st.busy = false;
+        }
+      }));
+      body.querySelectorAll('[data-wd-import]').forEach((b) => b.addEventListener('click', () => { App.importWardrobeSkin(); }));
+      const jobs = [];
+      if (c.accountSkin && c.accountSkin.dataUrl) jobs.push(['__account', { kind: 'skin', texture: c.accountSkin.dataUrl, slim: c.accountSkin.variant === 'slim' }]);
+      for (const sk of (c.skins || [])) jobs.push([sk.file, { kind: 'skin', texture: sk.dataUrl, slim: sk.variant === 'slim' }]);
+      if (window.Model3D) {
+        for (const [key, spec] of jobs) {
+          const thumb = await window.Model3D.renderThumb(spec, 132, 168, 0.6);
+          if (!thumb) continue;
+          const cur = body.querySelector(`[data-wd-thumb="${cssEscape(key)}"]`);
+          if (cur) cur.innerHTML = `<img src="${thumb}" alt="">`;
+        }
+      }
+    };
+    st.modal = window.Components.modal({
+      title: '衣柜',
+      sub: '',
+      width: 'wide',
+      body: `<div class="wd-body">${window.Components.loading('正在读取衣柜…')}</div>`,
+    });
+    renderBody();
+  };
+
+
   // ---------------- 皮肤 / 披风 ----------------
 
   App.openSkinModal = function (initialTab = 'skin') {
@@ -5996,15 +6550,16 @@
         </div>
         <p style="color:var(--ink-2);font-size:11px;line-height:1.7;margin:0 0 12px;white-space:pre-wrap">${esc(String(project.description || '').slice(0, 1800))}</p>
         <div class="status-line" style="margin-bottom:12px">分类：${esc(project.horizonKindLabel || '模组')} · 安装时由 Horizon 官方启动器自动挑选兼容版本并校验 SHA-256${State.hzTarget ? ` · 将安装到 ${esc(State.hzTarget)}` : ''}。</div>
+        ${project.horizonKind === 'native-mod' ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:rgba(190,83,76,.12);color:#a4443e;font-size:11px;line-height:1.8"><b>原生模组（native 模组）是非沙箱代码。</b>安装后会在本机编译并以你的权限运行；点击安装时会先弹出确认提示，确认后才会下载、安装并编译。</div>` : ''}
         <div class="modal-section-title" style="margin-top:0">可用版本 <span class="muted" style="font-weight:400">（${versions.length}）</span></div>
         ${versions.length ? `<div class="mod-version-list">${versionRows}</div>` : `<div class="panel">${window.Components.empty('box', '暂无版本', '')}</div>`}
         <div class="modal-actions" style="margin-top:12px">
-          <button class="btn btn-primary btn-sm" data-mact="install">安装到 ${esc(State.hzTarget || 'Horizon')}</button>
+          <button class="btn ${project.horizonKind === 'native-mod' ? 'btn-danger' : 'btn-primary'} btn-sm" data-mact="install">安装到 ${esc(State.hzTarget || 'Horizon')}</button>
           <button class="btn btn-ghost btn-sm" data-mact="source">项目主页</button>
         </div>`);
       window.mountIcons(modal.card);
       const instBtn = modal.card.querySelector('[data-mact="install"]');
-      if (instBtn) instBtn.addEventListener('click', () => { modal.close(); App.installMod(projectId, project.title, null, { projectType: State.modProjectType || 'mod' }); });
+      if (instBtn) instBtn.addEventListener('click', () => { modal.close(); App.installMod(projectId, project.title, null, { projectType: State.modProjectType || 'mod', kind: project.horizonKind || '' }); });
       const src = modal.card.querySelector('[data-mact="source"]');
       if (src) src.addEventListener('click', () => api.shell.external(project.source_url));
     } catch (err) {
@@ -6104,6 +6659,41 @@
         State.newsIndex = Number(el.dataset.index) || 0;
         renderPage();
         break;
+      case 'nh-cal-prev':
+      case 'nh-cal-next': {
+        const nh = (State.newHome = State.newHome || {});
+        if (!nh.month) break;
+        const [cy, cm] = nh.month.split('-').map(Number);
+        const nd = new Date(cy, cm - 1 + (act === 'nh-cal-prev' ? -1 : 1), 1);
+        nh.month = `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, '0')}`;
+        App.renderNewHomeCalendar();
+        break;
+      }
+      case 'nh-cal-day': {
+        const nh = (State.newHome = State.newHome || {});
+        if (el.dataset.date) { nh.selectedDate = el.dataset.date; App.renderNewHomeCalendar(); }
+        break;
+      }
+      case 'nh-change-skin':
+      case 'nh-open-wardrobe': {
+        App.openWardrobe();
+        break;
+      }
+      case 'toggle-newhome': {
+        const next = !(State.settings && State.settings.newHomeMenu);
+        try {
+          State.settings = await api.settings.set({ newHomeMenu: next });
+          if (State.page === 'more') renderPage();
+          window.Components.toast({
+            type: 'success',
+            title: next ? '新式菜单已开启' : '新式菜单已关闭',
+            text: next ? '主菜单会显示可旋转的 3D 玩家模型、日历与游玩记录、衣柜。' : '已恢复原来的新闻主页。',
+          });
+        } catch (err) {
+          showError(err, '保存设置失败');
+        }
+        break;
+      }
       case 'news-read': {
         const news = State.news[State.newsIndex];
         if (news && news.link) api.shell.external(news.link);
@@ -7742,6 +8332,7 @@
 
   function refreshHomeInPlace() {
     if (State.page !== 'home') return;
+    if (State.settings && State.settings.newHomeMenu) return;
     const stack = document.getElementById('pageStack');
     if (!stack) return;
     stack.innerHTML = window.Pages.home(App);

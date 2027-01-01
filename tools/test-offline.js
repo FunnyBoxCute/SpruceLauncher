@@ -18,6 +18,7 @@
  *   - Modrinth 版本对象映射（modrinth.mapVersion）
  *   - 主题配置清洗与校验（theme.normalizeTheme）
  *   - 配置存储默认值与旧背景迁移（store.getConfig / setConfig）
+ *   - 新式菜单：衣柜皮肤与 YesSteveModel 模型识别/导入、游玩记录、3D 玩家模型网格（wardrobe / playlog / model3d）
  *
  * 所有读写都发生在系统临时目录下的独立文件夹中，结束后自动删除，不会触碰日常 `.spruce` 数据。
  */
@@ -3024,6 +3025,74 @@ group('Horizon（Rust版MC）接入', () => {
     assert.equal(HZ.parseJsonLoose(''), null);
   });
 
+  test('Horizon 模组文件夹：清单解析、扫描未启用模组、写入 horizon-mods.txt 开关、落盘与 mod-browser.json', async () => {
+    const prevAppData = process.env.APPDATA;
+    const fakeApp = path.join(tmpRoot, 'hz-appdata-modtest');
+    const inst = 'inst-a';
+    const idir = path.join(fakeApp, 'horizon', 'instances', inst);
+    fs.mkdirSync(path.join(idir, 'horizon-mods', 'blockseed'), { recursive: true });
+    fs.mkdirSync(path.join(idir, 'horizon-native-mods', 'first_person_body'), { recursive: true });
+    fs.writeFileSync(path.join(idir, 'horizon-mods', 'blockseed', 'horizon-mod.toml'), 'id = "blockseed"\nname = "Blockseed"\nversion = "1.0.3"\nauthors = ["Aero", "B"]\napi = "0.2"\n');
+    fs.writeFileSync(path.join(idir, 'horizon-native-mods', 'first_person_body', 'horizon-mod.toml'), 'id = "first_person_body"\nname = "First Person Body"\nversion = "3.0.1"\nauthors = ["self"]\napi = "0.2"\n[native]\ngame = "x"\n');
+    fs.writeFileSync(path.join(idir, 'horizon-mods.txt'), 'mod.blockseed:true\n');
+    fs.writeFileSync(path.join(idir, 'mod-browser.json'), JSON.stringify({ entries: [{ project: 'blockseed', kind: 'mod', version: '1.0.3' }] }));
+    try {
+      process.env.APPDATA = fakeApp;
+      const m = HZ.parseModManifest('id = "a"\nname = "A"\nversion = "1"\nauthors = ["x", "y"]\n[native]\n');
+      assert.equal(m.id, 'a');
+      assert.equal(m.name, 'A');
+      assert.equal(m.native, true);
+      assert.deepEqual(m.authors, ['x', 'y']);
+      assert.equal(HZ.parseModManifest('id = "b"\n').native, false);
+
+      const scanned = HZ.scanInstanceMods(inst);
+      assert.equal(scanned.length, 2);
+      const nm = scanned.find((x) => x.id === 'first_person_body');
+      assert.ok(nm);
+      assert.equal(nm.native, true);
+      assert.equal(nm.enabled, false);
+      assert.equal(nm.file, 'horizon-native-mods/first_person_body');
+      const cm = scanned.find((x) => x.id === 'blockseed');
+      assert.equal(cm.native, false);
+      assert.equal(cm.enabled, true);
+      assert.equal(HZ.pendingMods('不存在的版本').mods.length, 0);
+      assert.equal(HZ.scanInstanceMods('不存在').length, 0);
+      assert.equal(HZ.scanInstanceMods('../越权').length, 0);
+
+      HZ.setModEnabled(inst, 'first_person_body', true);
+      assert.equal(HZ.readModsTxt(inst).get('first_person_body'), true);
+      assert.equal(HZ.readModsTxt(inst).get('blockseed'), true);
+      HZ.setModEnabled(inst, 'first_person_body', false);
+      assert.equal(HZ.readModsTxt(inst).get('first_person_body'), false);
+
+      const src = path.join(tmpRoot, 'hz-src-native.hmod');
+      fs.writeFileSync(src, 'fake');
+      const placed = HZ.placeModFile(inst, { proj: { id: 'first_person_body', name: 'First Person Body', kind: 'native-mod' }, manifest: { id: 'first_person_body', name: 'First Person Body', version: '3.0.1', native: true }, sourcePath: src, fileName: 'first_person_body-3.0.1.hmod', version: '3.0.1', sha256: 'abc' });
+      assert.equal(placed.file, 'horizon-native-mods/first_person_body-3.0.1.hmod');
+      assert.equal(placed.native, true);
+      assert.equal(HZ.readModsTxt(inst).get('first_person_body'), true);
+      const br = JSON.parse(fs.readFileSync(path.join(idir, 'mod-browser.json'), 'utf8'));
+      const e = br.entries.find((x) => x.project === 'first_person_body');
+      assert.ok(e);
+      assert.equal(e.file, 'horizon-native-mods/first_person_body-3.0.1.hmod');
+      assert.equal(e.checksum, 'SHA-256:abc');
+      assert.equal(br.entries.filter((x) => x.project === 'blockseed').length, 1);
+
+      const src2 = path.join(tmpRoot, 'hz-src-content.hmod');
+      fs.writeFileSync(src2, 'fake2');
+      const placed2 = HZ.placeModFile(inst, { proj: { id: 'blockseed', name: 'Blockseed' }, manifest: { id: 'blockseed', version: '1.0.4', native: false }, sourcePath: src2, fileName: 'anything.bin', version: '1.0.4', sha256: 'def' });
+      assert.equal(placed2.file, 'horizon-mods/blockseed.hmod');
+      assert.equal(placed2.native, false);
+      const br2 = JSON.parse(fs.readFileSync(path.join(idir, 'mod-browser.json'), 'utf8'));
+      assert.equal(br2.entries.length, 2);
+      assert.equal(br2.entries.find((x) => x.project === 'blockseed').version, '1.0.4');
+
+      assert.equal(await HZ.installModFromMirror({ id: 'x', kind: 'shader' }, { instance: inst }, () => {}), null);
+    } finally {
+      process.env.APPDATA = prevAppData;
+    }
+  });
+
   test('平台运行时资产：Windows 使用 zip 与 horizon-launcher.exe', () => {
     const a = HZ.platformAsset();
     if (process.platform === 'win32') {
@@ -3157,6 +3226,528 @@ group('基岩版多版本引擎（LeviLauncher CLI）', () => {
     await assert.rejects(() => BL.modAction({ instance: 'x', ref: '-i', action: 'remove' }), /参数无效/);
     await assert.rejects(() => BL.importFiles({ instance: 'x', files: [] }), /没有可导入的文件/);
     await assert.rejects(() => BL.launch('bad/name'), /不能包含/);
+  });
+});
+
+group('新式菜单（衣柜皮肤 / YesSteveModel 模型 / 游玩记录 / 3D 玩家模型）', () => {
+  // 衣柜模块在加载时会 require('adm-zip')，这里临时放行（并恢复原状，避免影响其它还在进行中的 ZIP 用例）
+  const prevAllowZip = allowAdmZip;
+  allowAdmZip = true;
+  const Wardrobe = require(path.join(ROOT, 'src/main/lib/wardrobe'));
+  allowAdmZip = prevAllowZip;
+  const PlayLog = require(path.join(ROOT, 'src/main/lib/playlog'));
+  const vm = require('vm');
+  const M3D = (() => {
+    const ctx = { window: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/renderer/js/model3d.js'), 'utf8'), ctx);
+    return ctx.window.Model3D;
+  })();
+  const M3I = M3D._internal;
+
+  // ---- 最小 PNG 编码（8 位 RGBA、非隔行），可在 (54,20) 留透明像素模拟纤细皮肤 ----
+  const crcTable = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(buf) {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i += 1) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function pngChunk(type, data) {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body), 0);
+    return Buffer.concat([len, body, crc]);
+  }
+  function makePng(w, h, opts = {}) {
+    const rgba = Buffer.alloc(w * h * 4);
+    for (let i = 0; i < w * h; i += 1) {
+      rgba[i * 4] = (i * 37) & 255;
+      rgba[i * 4 + 1] = (i * 91) & 255;
+      rgba[i * 4 + 2] = (i * 53) & 255;
+      rgba[i * 4 + 3] = 255;
+    }
+    if (opts.slim && w >= 64 && h >= 64) {
+      const x = Math.floor((54 * w) / 64);
+      const y = Math.floor((20 * h) / 64);
+      rgba[(y * w + x) * 4 + 3] = 0;
+    }
+    const stride = w * 4;
+    const raw = Buffer.alloc(h * (stride + 1));
+    for (let y = 0; y < h; y += 1) rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    return Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      pngChunk('IHDR', ihdr),
+      pngChunk('IDAT', zlib.deflateSync(raw)),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+  }
+
+  const GEO_TEST = {
+    format_version: '1.12.0',
+    'minecraft:geometry': [{
+      description: { identifier: 'geometry.test', texture_width: 64, texture_height: 64 },
+      bones: [
+        { name: 'root', pivot: [0, 0, 0], cubes: [{ origin: [-4, 0, -2], size: [8, 12, 4], uv: [0, 0] }] },
+        { name: 'arm', parent: 'root', pivot: [4, 12, 0], rotation: [0, 0, -90], cubes: [{ origin: [4, 12, -2], size: [4, 12, 4], uv: [16, 16] }] },
+      ],
+    }],
+  };
+
+  const makeYsmFixture = () => {
+    const root = fs.mkdtempSync(path.join(tmpRoot, 'nh-ysm-'));
+    const vid = 'YSM-Hero';
+    const ysmRoot = path.join(root, 'versions', vid, 'config', 'yes_steve_model');
+    const custom = path.join(ysmRoot, 'custom');
+    fs.mkdirSync(custom, { recursive: true });
+    // 文件夹模型 Hero：ysm.json 元数据 + 主几何 + textures/main.png
+    const hero = path.join(custom, 'Hero');
+    fs.mkdirSync(path.join(hero, 'textures'), { recursive: true });
+    fs.writeFileSync(path.join(hero, 'ysm.json'), JSON.stringify({
+      metadata: { name: '森林游侠', authors: [{ name: '云杉工坊' }] },
+      properties: { default_texture: 'main' },
+      files: { player: { model: { main: 'main.json' }, texture: ['textures/main.png'] } },
+    }));
+    fs.writeFileSync(path.join(hero, 'main.json'), JSON.stringify(GEO_TEST));
+    fs.writeFileSync(path.join(hero, 'textures', 'main.png'), makePng(64, 64));
+    // 嵌套文件夹模型（只有 main.json，没有 ysm.json）
+    const mage = path.join(custom, 'pack', 'Mage');
+    fs.mkdirSync(mage, { recursive: true });
+    fs.writeFileSync(path.join(mage, 'main.json'), JSON.stringify(GEO_TEST));
+    fs.writeFileSync(path.join(mage, 'main.png'), makePng(64, 64));
+    // 加密 .ysm（YSGP 头 + 明文 Metadata）
+    fs.writeFileSync(path.join(custom, '博丽灵梦.ysm'),
+      '\uFEFFYSGP\r\n----- [ Metadata ] -----\r\n<name> 博丽灵梦\r\n<author>\r\n  <name> 碎de帆\r\n</author>\r\n<license> CC-BY-NC-SA 4.0 </license>\r\n\u0000\u0001\u0002encrypted');
+    // 压缩包模型 星界旅者.zip
+    const z = new RealAdmZip();
+    z.addFile('星界旅者/ysm.json', Buffer.from(JSON.stringify({
+      metadata: { name: '星界旅者', authors: [{ name: 'Momo' }] },
+      files: { player: { model: { main: 'main.json' }, texture: ['main.png'] } },
+    })));
+    z.addFile('星界旅者/main.json', Buffer.from(JSON.stringify(GEO_TEST)));
+    z.addFile('星界旅者/main.png', makePng(64, 64));
+    z.writeZip(path.join(custom, '星界旅者.zip'));
+    return { root, vid, ysmRoot, custom };
+  };
+
+  test('皮肤 PNG 识别、合法尺寸与纤细/旧版判定', () => {
+    for (const [w, h] of [[64, 64], [64, 32], [128, 128], [128, 64]]) {
+      const info = Wardrobe.pngInfo(makePng(w, h));
+      assert.deepEqual(info, { width: w, height: h });
+      assert.equal(Wardrobe.validSkinSize(info.width, info.height), true, `${w}×${h} 应合法`);
+    }
+    for (const [w, h] of [[0, 0], [32, 32], [64, 48], [63, 64], [128, 96]]) {
+      assert.equal(Wardrobe.validSkinSize(w, h), false, `${w}×${h} 不应合法`);
+    }
+    assert.equal(Wardrobe.pngInfo(Buffer.from('not a png')), null);
+    assert.equal(Wardrobe.pngInfo(Buffer.alloc(4)), null);
+    assert.equal(Wardrobe.detectVariant(makePng(64, 64), 64, 64), 'classic');
+    assert.equal(Wardrobe.detectVariant(makePng(64, 64, { slim: true }), 64, 64), 'slim');
+    assert.equal(Wardrobe.detectVariant(makePng(128, 128, { slim: true }), 128, 128), 'slim');
+    assert.equal(Wardrobe.detectVariant(makePng(64, 32, { slim: true }), 64, 32), 'classic', '64×32 旧版皮肤没有第二层，按经典处理');
+  });
+
+  test('衣柜导入 / 列表 / 选择 / 删除（中文名、纤细、旧版、重名）', () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'nh-skins-'));
+    const classicPng = path.join(dir, 'classic.png');
+    const slimPng = path.join(dir, 'slim.png');
+    const legacyPng = path.join(dir, 'legacy.png');
+    fs.writeFileSync(classicPng, makePng(64, 64));
+    fs.writeFileSync(slimPng, makePng(64, 64, { slim: true }));
+    fs.writeFileSync(legacyPng, makePng(64, 32));
+
+    const r1 = Wardrobe.importSkin({ filePath: classicPng, name: '森林探险' });
+    assert.equal(r1.file, '森林探险.png');
+    assert.equal(r1.variant, 'classic');
+    assert.equal(r1.width, 64);
+    assert.equal(r1.height, 64);
+    assert.ok(fs.existsSync(path.join(Wardrobe.skinsDir(), '森林探险.png')), '中文文件名应原样落盘');
+    const r2 = Wardrobe.importSkin({ filePath: slimPng, name: '薄荷纤细' });
+    assert.equal(r2.variant, 'slim');
+    const r3 = Wardrobe.importSkin({ filePath: legacyPng, name: '旧版复古' });
+    assert.equal(r3.variant, 'classic');
+    assert.equal(r3.height, 32);
+    const r4 = Wardrobe.importSkin({ filePath: classicPng, name: '森林探险' });
+    assert.equal(r4.file, '森林探险-2.png', '同名导入自动追加序号');
+
+    let list = Wardrobe.listSkins();
+    assert.equal(list.length, 4);
+    assert.equal(list.find((s) => s.file === '旧版复古.png').legacy, true);
+    assert.equal(list.find((s) => s.file === '森林探险.png').legacy, false);
+    assert.ok(list.every((s) => s.dataUrl.startsWith('data:image/png;base64,')));
+
+    // 选择 / 取消选择（中文文件名能对上）
+    assert.equal(Wardrobe.selectSkin('薄荷纤细.png').selectedSkin, '薄荷纤细.png');
+    assert.throws(() => Wardrobe.selectSkin('不存在.png'), /没有这件皮肤/);
+    assert.equal(Wardrobe.selectSkin('').selectedSkin, '');
+
+    // 删除：磁盘文件与索引一起清掉，已删除的不能再选中
+    const rm = Wardrobe.removeSkin('薄荷纤细.png');
+    assert.equal(rm.skins.some((s) => s.file === '薄荷纤细.png'), false);
+    assert.equal(fs.existsSync(path.join(Wardrobe.skinsDir(), '薄荷纤细.png')), false);
+    assert.throws(() => Wardrobe.selectSkin('薄荷纤细.png'), /没有这件皮肤/);
+    assert.equal(Wardrobe.removeSkin('不存在.png').skins.length, 3);
+    assert.equal(fs.existsSync(Wardrobe.indexFile()), true);
+    list = Wardrobe.listSkins();
+    assert.equal(list.length, 3);
+  });
+
+  test('导入校验：空路径、不存在、非 PNG、尺寸不对都会报错', () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'nh-bad-'));
+    const txt = path.join(dir, 'fake.png');
+    fs.writeFileSync(txt, 'hello');
+    assert.throws(() => Wardrobe.importSkin({}), /请选择要导入的皮肤/);
+    assert.throws(() => Wardrobe.importSkin({ filePath: path.join(dir, 'none.png') }), /读取皮肤文件失败/);
+    assert.throws(() => Wardrobe.importSkin({ filePath: txt }), /不是有效的 PNG/);
+    const bad = path.join(dir, 'bad.png');
+    fs.writeFileSync(bad, makePng(32, 32));
+    assert.throws(() => Wardrobe.importSkin({ filePath: bad }), /64×64 或 64×32/);
+  });
+
+  test('磁盘同步补入索引与文件名清洗', () => {
+    const dir = Wardrobe.skinsDir();
+    fs.writeFileSync(path.join(dir, '手动放入.png'), makePng(64, 64, { slim: true }));
+    fs.writeFileSync(path.join(dir, '坏图.png'), Buffer.from('not png'));
+    const list = Wardrobe.listSkins();
+    const hit = list.find((s) => s.file === '手动放入.png');
+    assert.ok(hit, '手动放进衣柜的 PNG 应自动补入');
+    assert.equal(hit.variant, 'slim');
+    assert.equal(hit.name, '手动放入');
+    assert.equal(list.some((s) => s.file === '坏图.png'), false, '无效图片不进入衣柜');
+    assert.equal(Wardrobe.safeName('a/b\\c:d*e?f"g<h>i|j', 'x'), 'a_b_c_d_e_f_g_h_i_j');
+    assert.equal(Wardrobe.safeName('..隐藏', 'x'), '隐藏');
+    assert.equal(Wardrobe.safeName('   ', 'fallback'), 'fallback');
+    assert.equal(Wardrobe.safeName('博丽灵梦', 'x'), '博丽灵梦');
+  });
+
+  test('加密 .ysm 明文元数据解析（名称 / 作者）', () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'nh-ysmmeta-'));
+    const enc = path.join(dir, 'Hakurei_Reimu.ysm');
+    fs.writeFileSync(enc, '\uFEFFYSGP\r\n----- [ Metadata ] -----\r\n<name> 博丽灵梦\r\n<author>\r\n  <name> 碎de帆\r\n</author>\r\n<license> CC-BY-NC-SA 4.0 </license>\r\n\u0000\u0001\u0002encrypted-bytes');
+    assert.deepEqual(Wardrobe.parseYsmTextMeta(enc), { name: '博丽灵梦', author: '碎de帆' });
+    const plain = path.join(dir, 'plain.ysm');
+    fs.writeFileSync(plain, 'not ysm at all');
+    assert.equal(Wardrobe.parseYsmTextMeta(plain), null);
+    const noMeta = path.join(dir, 'nometa.ysm');
+    fs.writeFileSync(noMeta, 'YSGP\r\nno metadata here');
+    assert.equal(Wardrobe.parseYsmTextMeta(noMeta), null);
+    assert.equal(Wardrobe.parseYsmTextMeta(path.join(dir, 'missing.ysm')), null);
+  });
+
+  test('YSM 模型扫描：文件夹 / 嵌套文件夹 / .zip / 加密 .ysm', () => {
+    const fx = makeYsmFixture();
+    const models = Wardrobe.listYsmModels(fx.ysmRoot);
+    assert.deepEqual(
+      models.map((m) => m.id).sort(),
+      ['custom/Hero', 'custom/pack/Mage', 'custom/博丽灵梦.ysm', 'custom/星界旅者.zip'].sort()
+    );
+    const hero = models.find((m) => m.id === 'custom/Hero');
+    assert.equal(hero.kind, 'folder');
+    assert.equal(hero.name, '森林游侠');
+    assert.equal(hero.author, '云杉工坊');
+    assert.equal(hero.hasGeometry, true);
+    assert.equal(hero.folder, 'custom');
+    const mage = models.find((m) => m.id === 'custom/pack/Mage');
+    assert.equal(mage.kind, 'folder');
+    assert.equal(mage.name, 'Mage');
+    assert.equal(mage.author, '');
+    assert.equal(mage.hasGeometry, true);
+    const reimu = models.find((m) => m.id === 'custom/博丽灵梦.ysm');
+    assert.equal(reimu.kind, 'ysm');
+    assert.equal(reimu.name, '博丽灵梦');
+    assert.equal(reimu.author, '碎de帆');
+    assert.equal(reimu.encrypted, true);
+    assert.equal(reimu.hasGeometry, false);
+    const star = models.find((m) => m.id === 'custom/星界旅者.zip');
+    assert.equal(star.kind, 'zip');
+    assert.equal(star.name, '星界旅者');
+    assert.equal(star.author, 'Momo');
+    assert.equal(star.prefix, '星界旅者/');
+    assert.equal(star.encrypted, false);
+    // 没有 YSM 目录 / 空目录时返回空列表
+    assert.deepEqual(Wardrobe.listYsmModels(path.join(tmpRoot, 'no-such-ysm')), []);
+  });
+
+  test('YSM 模型数据读取（ysmData）与选择（selectYsm）', () => {
+    const fx = makeYsmFixture();
+    const prevCfg = Store.getConfig();
+    const prevGameDir = prevCfg.gameDir;
+    const prevIso = prevCfg.versionIsolation;
+    Store.setConfig({ gameDir: fx.root, versionIsolation: true });
+    try {
+    const dHero = Wardrobe.ysmData({ versionId: fx.vid, id: 'custom/Hero' });
+    assert.equal(dHero.kind, 'folder');
+    assert.equal(dHero.name, '森林游侠');
+    assert.equal(dHero.author, '云杉工坊');
+    assert.ok(dHero.geometry && Array.isArray(dHero.geometry['minecraft:geometry']));
+    assert.ok(dHero.texture.startsWith('data:image/png;base64,'));
+    assert.equal(dHero.textureWidth, 64);
+    assert.equal(dHero.textureHeight, 64);
+
+    const dMage = Wardrobe.ysmData({ versionId: fx.vid, id: 'custom/pack/Mage' });
+    assert.equal(dMage.kind, 'folder');
+    assert.ok(dMage.geometry, '只有 main.json 的文件夹模型也能读到几何');
+    assert.ok(dMage.texture.startsWith('data:image/png;base64,'), '缺少 ysm.json 时兜底使用目录内 main.png');
+
+    const dStar = Wardrobe.ysmData({ versionId: fx.vid, id: 'custom/星界旅者.zip' });
+    assert.equal(dStar.kind, 'zip');
+    assert.equal(dStar.name, '星界旅者');
+    assert.ok(dStar.geometry && dStar.texture.startsWith('data:image/png;base64,'));
+
+    const dReimu = Wardrobe.ysmData({ versionId: fx.vid, id: 'custom/博丽灵梦.ysm' });
+    assert.deepEqual(dReimu, { id: 'custom/博丽灵梦.ysm', name: '博丽灵梦', author: '碎de帆', kind: 'ysm', unsupported: true });
+    assert.throws(() => Wardrobe.ysmData({ versionId: fx.vid, id: 'custom/nope' }), /找不到这个 YSM 模型/);
+
+    const sel = Wardrobe.selectYsm({ versionId: fx.vid, id: 'custom/Hero' });
+      assert.equal(sel.selectedYsm, 'custom/Hero');
+      assert.equal(sel.models.length, 4);
+      assert.throws(() => Wardrobe.selectYsm({ versionId: fx.vid, id: 'custom/不存在' }), /没有这个 YSM 模型/);
+    } finally {
+      Store.setConfig({ gameDir: prevGameDir, versionIsolation: prevIso });
+    }
+  });
+
+  test('YSM 模型导入：文件夹 / .ysm / .zip，拦截非法压缩包与不支持的文件', () => {
+    const fx = makeYsmFixture();
+    const prevCfg = Store.getConfig();
+    const prevGameDir = prevCfg.gameDir;
+    const prevIso = prevCfg.versionIsolation;
+    Store.setConfig({ gameDir: fx.root, versionIsolation: true });
+    try {
+    const src = fs.mkdtempSync(path.join(tmpRoot, 'nh-ysmsrc-'));
+    // 文件夹
+    const folderSrc = path.join(src, 'NewHero');
+    fs.mkdirSync(folderSrc, { recursive: true });
+    fs.writeFileSync(path.join(folderSrc, 'ysm.json'), JSON.stringify({ metadata: { name: '新英雄', authors: [{ name: '测试员' }] } }));
+    fs.writeFileSync(path.join(folderSrc, 'main.json'), JSON.stringify(GEO_TEST));
+    fs.writeFileSync(path.join(folderSrc, 'main.png'), makePng(64, 64));
+    const r1 = Wardrobe.importYsm({ versionId: fx.vid, paths: [folderSrc] });
+    assert.deepEqual(r1.imported, ['NewHero']);
+    assert.ok(fs.existsSync(path.join(fx.custom, 'NewHero', 'ysm.json')));
+    assert.ok(r1.models.some((m) => m.id === 'custom/NewHero' && m.name === '新英雄' && m.author === '测试员'));
+    // 同名文件夹再导入 → 自动加 -2
+    const r1b = Wardrobe.importYsm({ versionId: fx.vid, paths: [folderSrc] });
+    assert.deepEqual(r1b.imported, ['NewHero-2']);
+
+    // .ysm 文件
+    const ysmSrc = path.join(src, 'Reimu2.ysm');
+    fs.writeFileSync(ysmSrc, '\uFEFFYSGP\r\n----- [ Metadata ] -----\r\n<name> 博丽灵梦\r\n<author>\r\n  <name> 碎de帆\r\n</author>\r\n<license> CC-BY-NC-SA 4.0 </license>\r\n\u0000encrypted');
+    const r2 = Wardrobe.importYsm({ versionId: fx.vid, paths: [ysmSrc] });
+    assert.deepEqual(r2.imported, ['Reimu2.ysm']);
+    assert.ok(fs.existsSync(path.join(fx.custom, 'Reimu2.ysm')));
+    const importedReimu = r2.models.find((m) => m.id === 'custom/Reimu2.ysm');
+    assert.equal(importedReimu.name, '博丽灵梦');
+    assert.equal(importedReimu.author, '碎de帆');
+    assert.equal(importedReimu.encrypted, true);
+    const r2b = Wardrobe.importYsm({ versionId: fx.vid, paths: [ysmSrc] });
+    assert.deepEqual(r2b.imported, ['Reimu2-2.ysm']);
+
+    // 合法的 .zip 模型包
+    const zipSrc = path.join(src, 'GoodPack.zip');
+    const z = new RealAdmZip();
+    z.addFile('GoodPack/ysm.json', Buffer.from(JSON.stringify({
+      metadata: { name: '压缩包英雄', authors: [{ name: '打包员' }] },
+      files: { player: { model: { main: 'main.json' }, texture: ['main.png'] } },
+    })));
+    z.addFile('GoodPack/main.json', Buffer.from(JSON.stringify(GEO_TEST)));
+    z.addFile('GoodPack/main.png', makePng(64, 64));
+    z.writeZip(zipSrc);
+    const r3 = Wardrobe.importYsm({ versionId: fx.vid, paths: [zipSrc], mode: 'file' });
+    assert.deepEqual(r3.imported, ['GoodPack.zip']);
+    assert.ok(r3.models.some((m) => m.id === 'custom/GoodPack.zip' && m.name === '压缩包英雄' && m.author === '打包员'));
+
+    // 没有 ysm.json / main.json 的压缩包被拒绝，且不会落盘
+    const badZip = path.join(src, 'Bad.zip');
+    const zb = new RealAdmZip();
+    zb.addFile('readme.txt', Buffer.from('nothing here'));
+    zb.writeZip(badZip);
+    assert.throws(() => Wardrobe.importYsm({ versionId: fx.vid, paths: [badZip] }), /没有找到 ysm\.json/);
+    assert.equal(fs.existsSync(path.join(fx.custom, 'Bad.zip')), false);
+    // 不支持的文件类型
+    const txt = path.join(src, 'note.txt');
+    fs.writeFileSync(txt, 'x');
+    assert.throws(() => Wardrobe.importYsm({ versionId: fx.vid, paths: [txt] }), /不支持的模型文件/);
+    // 空导入
+      assert.throws(() => Wardrobe.importYsm({ versionId: fx.vid, paths: [] }), /没有导入任何 YSM 模型/);
+    } finally {
+      Store.setConfig({ gameDir: prevGameDir, versionIsolation: prevIso });
+    }
+  });
+
+  test('实例上下文：YSM 实例显示模型、无 YSM 实例恢复正常，模组 jar 也能启用 YSM', () => ({
+    // 用惰性 thenable 推迟到测试链真正轮到自己时再改共享配置，避免与其它异步用例互相干扰
+    then(resolve, reject) {
+      (async () => {
+        const fx = makeYsmFixture();
+        const prevCfg = Store.getConfig();
+        const prevGameDir = prevCfg.gameDir;
+        const prevIso = prevCfg.versionIsolation;
+        Store.setConfig({ gameDir: fx.root, versionIsolation: true });
+        try {
+          const ctx1 = await Wardrobe.context({ versionId: fx.vid });
+      assert.equal(ctx1.ysm.hasYsm, true);
+      assert.equal(ctx1.ysm.dir, fx.ysmRoot);
+      assert.equal(ctx1.ysm.modJar, false);
+      assert.equal(ctx1.ysm.models.length, 4);
+      assert.ok(ctx1.ysm.models.some((m) => m.id === 'custom/Hero'));
+      assert.ok(ctx1.ysm.models.some((m) => m.id === ctx1.ysm.selected), '默认选中的模型应在列表内');
+
+      // 切到没有 YSM 的实例：恢复正常皮肤模式
+      const plainDir = path.join(fx.root, 'versions', 'Steve');
+      fs.mkdirSync(path.join(plainDir, 'mods'), { recursive: true });
+      const ctx2 = await Wardrobe.context({ versionId: 'Steve' });
+      assert.equal(ctx2.ysm.hasYsm, false);
+      assert.equal(ctx2.ysm.modJar, false);
+      assert.deepEqual(ctx2.ysm.models, []);
+      assert.equal(ctx2.ysm.selected, '');
+      assert.equal(Wardrobe.hasYsmMod(plainDir), false);
+      assert.equal(Wardrobe.hasYsmMod(path.join(fx.root, 'versions', fx.vid)), false);
+
+      // 只装了 YesSteveModel 模组 jar、还没有模型文件夹时也算启用 YSM
+      fs.writeFileSync(path.join(plainDir, 'mods', 'YesSteveModel-2.3.0-neoforge.jar'), 'jar');
+      const ctx3 = await Wardrobe.context({ versionId: 'Steve' });
+      assert.equal(ctx3.ysm.hasYsm, true);
+      assert.equal(ctx3.ysm.modJar, true);
+      assert.deepEqual(ctx3.ysm.models, []);
+      assert.equal(Wardrobe.hasYsmMod(plainDir), true);
+      // 其它模组 jar 不会被误判为 YSM
+      fs.rmSync(path.join(plainDir, 'mods', 'YesSteveModel-2.3.0-neoforge.jar'), { force: true });
+          fs.writeFileSync(path.join(plainDir, 'mods', 'sodium-fabric-0.6.0.jar'), 'jar');
+          assert.equal(Wardrobe.hasYsmMod(plainDir), false);
+        } finally {
+          Store.setConfig({ gameDir: prevGameDir, versionIsolation: prevIso });
+        }
+      })().then(resolve, reject);
+    },
+  }));
+
+  test('游玩记录：按天累计、3 秒内忽略与进行中状态', () => {
+    const t0 = new Date(2026, 0, 1, 12, 0, 0).getTime();
+    const t1 = new Date(2026, 0, 2, 9, 30, 0).getTime();
+    PlayLog.active.clear();
+    assert.equal(PlayLog.begin('', t0), false);
+    assert.equal(PlayLog.begin('  ', t0), false);
+    assert.equal(PlayLog.begin('Steve', t0), true);
+    assert.equal(PlayLog.isActive('Steve'), true);
+    assert.equal(PlayLog.isActive('Other'), false);
+    // 同实例重复 begin 不重置开始时间
+    PlayLog.begin('Steve', t0 + 10000);
+    const e1 = PlayLog.end('Steve', t0 + 65000);
+    assert.equal(e1.day, PlayLog.dateKey(t0));
+    assert.equal(e1.day, '2026-01-01');
+    assert.equal(e1.seconds, 65);
+    assert.equal(PlayLog.isActive('Steve'), false);
+    assert.equal(PlayLog.end('Steve', t0 + 70000), null, '已结束后再 end 返回 null');
+    assert.equal(PlayLog.end('', t0), null);
+
+    // 不足 3 秒的游戏不计入
+    PlayLog.begin('YSM-Hero', t1);
+    assert.equal(PlayLog.end('YSM-Hero', t1 + 2000), null);
+    assert.equal(PlayLog.summary().days[PlayLog.dateKey(t1)], undefined);
+
+    // 同一天多次启动累计时长与场次
+    PlayLog.begin('YSM-Hero', t1 + 5000);
+    const e2 = PlayLog.end('YSM-Hero', t1 + 10000);
+    assert.equal(e2.seconds, 5);
+    PlayLog.begin('YSM-Hero', t1 + 20000);
+    const e3 = PlayLog.end('YSM-Hero', t1 + 40000);
+    assert.equal(e3.seconds, 20);
+    const day = PlayLog.summary().days['2026-01-02'];
+    assert.equal(day.seconds, 25);
+    assert.equal(day.sessions.length, 2);
+    assert.equal(day.sessions[0].versionId, 'YSM-Hero');
+    assert.equal(day.sessions[1].versionId, 'YSM-Hero');
+    assert.equal(day.sessions[1].seconds, 20);
+    assert.equal(PlayLog.summary().days['2026-01-01'].seconds, 65);
+    assert.ok(fs.existsSync(PlayLog.file()));
+    assert.equal(PlayLog.dateKey(new Date(2026, 8, 5, 0, 0, 0).getTime()), '2026-09-05');
+  });
+
+  test('3D 玩家模型网格：标准 / 纤细 / 高清 / 64×32 旧版皮肤', () => {
+    const classic = M3I.buildSkinMeshData(false, 64, 64);
+    assert.equal(Object.prototype.toString.call(classic.array), '[object Float32Array]');
+    assert.equal(classic.count, 432);
+    assert.equal(classic.array.length, 432 * 8);
+    assert.ok(Math.abs(classic.bbox.max[1] - 32.55) < 1e-6, '头顶 = 32 + 帽子层 0.55');
+    assert.ok(Math.abs(classic.bbox.min[1] + 0.22) < 1e-6, '腿部第二层外扩 0.22');
+    assert.ok(Math.abs(classic.bbox.min[0] + 8.28) < 1e-6);
+    assert.ok(Math.abs(classic.bbox.max[0] - 8.28) < 1e-6);
+    assert.ok(Math.abs(classic.bbox.max[2] - 4.55) < 1e-6);
+
+    const slim = M3I.buildSkinMeshData(true, 64, 64);
+    assert.equal(slim.count, 432);
+    assert.ok(Math.abs(slim.bbox.max[0] - 7.28) < 1e-6, '纤细手臂宽 3 + 第二层 0.28');
+    assert.ok(Math.abs(slim.bbox.min[0] + 7.28) < 1e-6);
+
+    const hd = M3I.buildSkinMeshData(false, 128, 128);
+    assert.equal(hd.count, 432);
+    let hdMaxU = 0;
+    for (let i = 0; i < hd.array.length; i += 8) hdMaxU = Math.max(hdMaxU, hd.array[i + 6]);
+    assert.ok(hdMaxU > 64 && hdMaxU <= 128, '高清皮肤 UV 应放大到 128 纹理');
+
+    const legacy = M3I.buildSkinMeshData(false, 64, 32);
+    assert.equal(legacy.count, 222, '旧版皮肤没有外套与四肢第二层');
+    let legacyMaxV = 0;
+    for (let i = 0; i < legacy.array.length; i += 8) legacyMaxV = Math.max(legacyMaxV, legacy.array[i + 7]);
+    assert.ok(legacyMaxV <= 32, '旧版皮肤贴图只有 32 行，UV 不应超出：' + legacyMaxV);
+    assert.ok(Math.abs(legacy.bbox.max[1] - 32.55) < 1e-6);
+    assert.equal(legacy.bbox.max[0], 8);
+    assert.equal(legacy.bbox.min[1], 0);
+  });
+
+  test('YSM 基岩几何烘焙：骨骼旋转、多定义挑选与空几何', () => {
+    const mesh = M3I.buildBedrockMeshData(GEO_TEST, 64, 64);
+    assert.ok(mesh);
+    assert.equal(mesh.count, 72, '2 个立方体 × 6 面 × 6 顶点');
+    // 手臂骨骼绕 Z 轴 -90°：原本向上 0..12 的手臂被转到 +X 方向，包围盒超出身体（x 最大到 16）
+    assert.ok(Math.abs(mesh.bbox.max[0] - 16) < 1e-6);
+    assert.ok(Math.abs(mesh.bbox.min[0] + 4) < 1e-6);
+    assert.ok(Math.abs(mesh.bbox.min[1]) < 1e-6);
+    assert.ok(Math.abs(mesh.bbox.max[1] - 12) < 1e-6);
+    // 纹理缩放：声明贴图 64×64、实际贴图 128×128 时 UV 放大 2 倍
+    const scaled = M3I.buildBedrockMeshData(GEO_TEST, 128, 128);
+    let maxU = 0;
+    for (let i = 0; i < scaled.array.length; i += 8) maxU = Math.max(maxU, scaled.array[i + 6]);
+    assert.ok(maxU > 32, '贴图分辨率更高时 UV 应同步放大：' + maxU);
+
+    assert.equal(M3I.buildBedrockMeshData({}, 64, 64), null);
+    assert.equal(M3I.pickGeometryDefs(null).length, 0);
+    assert.equal(M3I.pickGeometryDefs({}).length, 0);
+    assert.equal(M3I.pickGeometryDefs({ geometry: { bones: [{ name: 'x' }] } }).length, 1, '兼容旧版单模型格式');
+    assert.equal(M3I.pickGeometryDefs(GEO_TEST).length, 1);
+  });
+
+  test('源码接线：设置开关 / 添加入口只在衣柜内 / 主页复用单一 WebGL 上下文', () => {
+    const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const appSrc = read('src/renderer/js/app.js');
+    const pagesSrc = read('src/renderer/js/pages.js');
+    const storeSrc = read('src/main/lib/store.js');
+    const m3dSrc = read('src/renderer/js/model3d.js');
+    assert.ok(storeSrc.includes('newHomeMenu: false'), '新式菜单默认关闭');
+    assert.ok(pagesSrc.includes('data-act="nh-change-skin"'));
+    assert.ok(pagesSrc.includes('data-act="nh-open-wardrobe"'));
+    assert.ok(pagesSrc.includes('data-act="toggle-newhome"'), '设置里有新式菜单开关');
+    assert.ok(appSrc.includes("case 'toggle-newhome'"));
+    assert.ok(!pagesSrc.includes('nh-add-wardrobe'), '左侧卡片不再有独立添加按钮');
+    assert.ok(!appSrc.includes("case 'nh-add-wardrobe'"), '不再处理左侧添加按钮事件');
+    assert.ok(appSrc.includes('nhShowFallback'), '3D 无法显示时显示占位卡');
+    assert.ok(appSrc.includes('data-wd-ysm-add'), 'YSM 衣柜内有添加模型入口');
+    assert.ok(appSrc.includes('data-wd-import'), '皮肤衣柜内有添加衣服入口');
+    assert.ok(appSrc.includes('wd-ph-lock'), '加密 YSM 显示锁图标占位');
+    assert.ok(m3dSrc.includes('getMountRenderer') && m3dSrc.includes('isContextLost'), '主页复用同一个 WebGL 上下文');
   });
 });
 
