@@ -85,6 +85,33 @@ function findLoggingFile(chain) {
   return '';
 }
 
+function betaModeError(message, code = 'BETA_MODE') {
+  const e = new Error(message);
+  e.code = code;
+  return e;
+}
+
+// 下载账号当前皮肤（只用于 Beta模式 下给 1.8 以下版本准备 64×32 旧版皮肤）
+async function fetchSkinBuffer(url) {
+  const target = String(url || '').replace(/^http:\/\//i, 'https://');
+  if (!target) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(target, {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': `SpruceLauncher/${require('../../../package.json').version}` },
+    });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length ? buf : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function launch(versionId, account, options = {}, onEvent = () => {}) {
   let hzRoot = M.readVersionJson(versionId);
   if (!hzRoot || !hzRoot.horizon) {
@@ -93,9 +120,13 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
       if (hzMarker && hzMarker.horizon) hzRoot = hzMarker;
     } catch { /* ignore */ }
   }
-  if (hzRoot && hzRoot.horizon) return launchHorizon(versionId, hzRoot, options, onEvent);
-  if (!account) throw new Error('请先登录账号');
   const cfg = getConfig();
+  if (hzRoot && hzRoot.horizon) {
+    // Beta模式只面向 1.8 以下的 Java 版，拒绝启动高版本（含 Horizon）
+    if (cfg.betaMode) throw betaModeError('Beta模式仅支持 1.8 以下的 Java 版，无法启动该版本。请先在「设置 → 更多」关闭 Beta模式后再启动。');
+    return launchHorizon(versionId, hzRoot, options, onEvent);
+  }
+  if (!account) throw new Error('请先登录账号');
   const rootDir = cfg.gameDir;
   const isolated = Boolean(cfg.versionIsolation) && Boolean(versionId);
   const gameDir = isolated ? path.join(rootDir, 'versions', versionId) : rootDir;
@@ -120,15 +151,25 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
     try { await M.repairVanillaJson(versionId); merged = M.resolveMerged(versionId); } catch { /* 离线时继续使用合并过滤结果 */ }
   }
   const chain = M.resolveChain(versionId);
+  // Beta模式：只允许启动正式版 1.8 以下的版本，高版本直接拒绝并提示关闭 Beta模式
+  if (cfg.betaMode && !Legacy.isBelow18Version(versionId, merged)) {
+    throw betaModeError(`Beta模式仅支持 1.8 以下的版本，无法启动 ${versionId}。请先在「设置 → 更多」关闭 Beta模式后再启动。`);
+  }
   // Beta模式：对 1.7 之前版本（Beta / Alpha / Infdev / Classic / 1.0–1.6.x）启用旧版兼容
   const legacy = Legacy.isLegacyVersion(versionId, merged);
   const legacyCompat = legacy && Boolean(cfg.betaMode);
-  const javaMajor = Legacy.effectiveJavaMajor(versionId, merged, 8);
+  let javaMajor = Legacy.effectiveJavaMajor(versionId, merged, 8);
+  // Beta模式：只允许 Java 8 及以下（旧版兼容也只需要 Java 7 / 8）
+  if (cfg.betaMode && javaMajor > 8) javaMajor = 8;
   let javaInfo = null;
   let javaMismatch = null;
   if (options.javaPath) {
     // 复用 Java 版本缓存（文件未变动时不重复执行 java -version），避免每次启动的固定等待
     const preferred = await J.versionOf(options.javaPath);
+    // Beta模式：拒绝 Java 8 以上的 Java，并提示关闭 Beta模式（不再静默换成别的 Java）
+    if (preferred && cfg.betaMode && preferred.major > 8) {
+      throw betaModeError(`Beta模式仅支持 Java 8 及以下，当前选择的 Java ${preferred.major} 不能使用。请先关闭 Beta模式，或改选 Java 8。`, 'BETA_JAVA');
+    }
     // 全局/单版本设置的 Java 可能与当前版本要求不符（例如旧版本自动下载后写入的 Java 17），
     // 此时不能直接使用，否则会出现 Unrecognized option 或 UnsupportedClassVersionError，改按版本要求匹配。
     if (preferred && javaSatisfies(preferred.major, javaMajor)) javaInfo = preferred;
@@ -165,6 +206,32 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
   if (!jar) throw new Error('客户端 jar 缺失，请重新安装该版本');
   const classpath = buildClasspath(merged, P.librariesDir(rootDir), jar.path);
   const loggingFile = findLoggingFile(chain);
+
+  // Beta模式：1.8 以下版本把账号的 64×64 皮肤转换成旧版 64×32 并写入版本 jar 的默认皮肤；
+  // 关闭 Beta模式后再次启动该版本时还原游戏原始默认皮肤。
+  let legacySkinNote = '';
+  if (cfg.betaMode) {
+    try {
+      const skinUrl = account && account.skinUrl ? String(account.skinUrl) : '';
+      const raw = skinUrl ? await fetchSkinBuffer(skinUrl) : null;
+      const conv = raw ? Legacy.convertSkinPngToLegacy(raw) : null;
+      if (conv) {
+        const applied = Legacy.applyLegacySkinToJar({ jarPath: jar.path, versionId, skinBuffer: Buffer.from(conv.buffer) });
+        if (applied.changed) {
+          const from = `${conv.sourceWidth}×${conv.sourceHeight}`;
+          legacySkinNote = `[Beta模式] 旧版皮肤：已把 ${from} 皮肤${conv.converted ? '转换为 64×32' : '（64×32）'}并写入默认皮肤（${applied.entries.join('、')}）\n`;
+        } else if (applied.skipped) {
+          legacySkinNote = `[Beta模式] 旧版皮肤未写入：${applied.skipped}\n`;
+        }
+      } else {
+        legacySkinNote = '[Beta模式] 旧版皮肤：未获取到账号皮肤，已跳过\n';
+      }
+    } catch (err) {
+      legacySkinNote = `[Beta模式] 旧版皮肤处理失败：${err && err.message ? err.message : err}\n`;
+    }
+  } else {
+    try { Legacy.restoreLegacySkinJar({ jarPath: jar.path, versionId }); } catch { /* 还原失败不影响启动 */ }
+  }
 
   // Beta模式：补齐 1.7 之前版本的图标 / 声音 / 语言资源（assets/virtual/<索引> 与实例目录 resources/）
   let legacyAssets = null;
@@ -280,7 +347,7 @@ async function launch(versionId, account, options = {}, onEvent = () => {}) {
   const logDir = P.ensureDir(P.logsDir());
   const logFile = path.join(logDir, `launch-${versionId.replace(/[^\w.-]/g, '_')}-${Date.now()}.log`);
   const logStream = fs.createWriteStream(logFile, { flags: 'a' });
-  logStream.write(`# ${new Date().toISOString()}\n# Java: ${javaInfo.path} (${javaInfo.version})\n# Version: ${versionId}${legacyCompat ? ' [Beta模式]' : ''}\n# Args: ${args.join(' ')}\n${legacyNote}\n`);
+  logStream.write(`# ${new Date().toISOString()}\n# Java: ${javaInfo.path} (${javaInfo.version})\n# Version: ${versionId}${legacyCompat ? ' [Beta模式]' : ''}\n# Args: ${args.join(' ')}\n${legacyNote}${legacySkinNote}\n`);
   onEvent({ type: 'spawn', command: javaInfo.path, args, logFile, java: javaInfo, versionId });
   if (options.dryRun) {
     logStream.write('# DRY RUN - not spawning\n');

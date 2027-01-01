@@ -1166,6 +1166,7 @@ function registerIpc() {
     return { canceled: false, opened, failed };
   });
   handle('bedrock:launch', async (_e, opts = {}) => {
+    if (S.getConfig().betaMode) throw new Error('Beta模式仅支持 1.8 以下的 Java 版，无法启动基岩版。请先在「设置 → 更多」关闭 Beta模式后再启动。');
     const info = await lib('Bedrock').detect();
     return lib('Bedrock').launch(info, opts && opts.edition);
   });
@@ -1200,7 +1201,10 @@ function registerIpc() {
   handle('bedrock-engine:builds', async (_e, opts = {}) => engineGuard().searchBuilds({ force: Boolean(opts && opts.force) }));
   handle('bedrock-engine:install-build', async (_e, payload = {}) => engineGuard().installBuild(payload, engLine('install')));
   handle('bedrock-engine:instances', async () => engineGuard().status());
-  handle('bedrock-engine:launch', async (_e, name) => engineGuard().launch(name));
+  handle('bedrock-engine:launch', async (_e, name) => {
+    if (S.getConfig().betaMode) throw new Error('Beta模式仅支持 1.8 以下的 Java 版，无法启动基岩版实例。请先在「设置 → 更多」关闭 Beta模式后再启动。');
+    return engineGuard().launch(name);
+  });
   handle('bedrock-engine:remove', async (_e, name) => engineGuard().removeInstance(name));
   handle('bedrock-engine:set-default', async (_e, name) => engineGuard().setDefault(name));
   handle('bedrock-engine:mods', async (_e, name) => engineGuard().mods(name));

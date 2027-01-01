@@ -127,6 +127,31 @@
 
   U.isWindows = () => /win/i.test(navigator.platform) || /Windows/i.test(navigator.userAgent);
 
+  // 是否为正式版 1.8 以下的版本（与主进程 legacy.isBelow18Version 规则一致，用于 Beta模式 启动前提示）
+  U.isBelow18Version = function (id, meta) {
+    const vid = String(id || '').trim();
+    const info = meta || {};
+    if (typeof info.below18 === 'boolean') return info.below18;
+    const base = info._spruceBaseVersion;
+    if (base && base !== vid && U.isBelow18Version(base, null)) return true;
+    if (info.inheritsFrom && info.inheritsFrom !== vid && U.isBelow18Version(info.inheritsFrom, null)) return true;
+    const type = String(info.type || '');
+    if (type === 'old_beta' || type === 'old_alpha') return true;
+    const sm = /^(\d{2})w(\d{2})[a-z]$/i.exec(vid);
+    if (sm) return Number(sm[1]) < 14;
+    const m = /^(\d+)\.(\d+)(?:[._-]|$)/.exec(vid);
+    if (m) {
+      const maj = Number(m[1]);
+      const min = Number(m[2]);
+      if (maj === 1) return min < 8;
+      if (maj > 1) return false;
+    }
+    if (/^(?:rd-|c\d|a\d|b\d|inf-\d|infdev|indev|alpha|beta|classic|survival)/i.test(vid)) return true;
+    const rt = Date.parse(info.releaseTime || info._releaseTime || '');
+    if (Number.isFinite(rt) && rt > 0) return rt < Date.parse('2014-09-02T00:00:00Z');
+    return false;
+  };
+
   U.copyText = async function (text) {
     try {
       await navigator.clipboard.writeText(text);

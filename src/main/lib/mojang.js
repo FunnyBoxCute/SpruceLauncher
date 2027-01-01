@@ -776,6 +776,7 @@ function listInstalled() {
       type: json.type || 'release',
       mainClass: json.mainClass || '',
       javaMajor: loader === 'horizon' ? null : Legacy.effectiveJavaMajor(id, json, null),
+      below18: Legacy.isBelow18Version(id, json),
       installed,
       modifiedAt,
       path: path.join(root, id),

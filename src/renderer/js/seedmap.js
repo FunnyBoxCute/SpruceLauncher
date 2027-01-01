@@ -195,12 +195,18 @@
     bedrock: { key: 'bedrock', name: '基岩版', label: '基岩版（最新）', sea: 32, maxHeight: 100 },
   };
   const SIZES = [96, 128, 160];
-  // 2D 区块地图范围：N×N 区块（默认 20×20，由鼠标滚轮缩放动态调整，范围 5×5 至 512×512）；CHUNKS 为历史预设列表（保留导出）
+  // 2D 地图范围：缩放对应视口可见的 N×N 区块（默认 20×20，由鼠标滚轮缩放动态调整，范围 5×5 至 2048×2048）；
+  // 地图世界以原点为中心、2048×2048 区块（方块坐标 ±WORLD_HALF），可向任意方向拖动，拖到未加载区域时只按可见范围按需生成瓦片与结构标记。
+  // CHUNKS 为历史预设列表（保留导出）
   const CHUNK_MIN = 5;
-  const CHUNK_MAX = 512;
+  const CHUNK_MAX = 2048;
   const CHUNK_DEFAULT = 20;
-  const CHUNKS = [5, 10, 20, 50, 100, 256, 512];
+  const CHUNKS = [5, 10, 20, 50, 100, 256, 512, 1024, 2048];
+  const WORLD_HALF = CHUNK_MAX * 8;   // 世界范围半边长（方块）：±1024 区块
+  const WORLD_CHUNKS = CHUNK_MAX / 2; // 世界范围半边长（区块）：区块坐标 -1024..1023
   const DIRECT_CHUNK_LIMIT = 64; // generate() 直接生成整张数组的上限；更大的范围由界面瓦片按需采样
+  const MARKER_CACHE_MAX = 160000; // 2D 结构标记的区域格缓存上限（超出后按插入顺序丢弃最早的一批）
+  const MARKER_LIMIT_2D = 400000;  // 2D 已加载标记上限（长时间大幅拖动时重置为当前视野附近）
   function clampChunks(n) {
     const v = Math.round(Number(n));
     if (!Number.isFinite(v) || v <= 0) return CHUNK_DEFAULT;
@@ -850,6 +856,8 @@
   ];
   const MARKERS_BY_KEY = {};
   MARKERS.forEach((d) => { MARKERS_BY_KEY[d.key] = d; });
+  const MARKER_ORDER = {};
+  MARKERS.forEach((d, i) => { MARKER_ORDER[d.key] = i; });
 
   function markerAvailable(def, mc) {
     if (!def) return false;
@@ -1070,8 +1078,9 @@
   }
 
   /**
-   * 2D 区块地图状态（5×5–512×512 区块）：不生成整张高分辨率数组，而是保留世界采样器；
-   * 界面按缩放级别把地图切成 32×32 像素的瓦片按需查询引擎群系绘制，所以 512×512 区块也能快速打开、流畅缩放。
+   * 2D 区块地图状态（5×5–2048×2048 区块）：不生成整张高分辨率数组，而是保留世界采样器；
+   * 界面按缩放级别把地图切成 32×32 像素的瓦片按需查询引擎群系绘制，结构标记由 collectMarkers
+   * 按当前可见的区块范围按区域格加载（可向任意方向拖动，拖到未加载区域只算看到的部分）。
    */
   function createMap(opts) {
     const o = opts || {};
@@ -1160,7 +1169,10 @@
       is2dMap: true,
       dispose() { if (this.sampler) this.sampler.dispose(); },
     };
-    gen.markers = placeMarkers(gen);
+    // 结构标记不在建图时整幅预计算（2048×2048 区块整幅有二十多万个标记，会卡顿）：
+    // 2D 界面把 gen.markers 指向自己按可见范围加载的数组，用 collectMarkers 增量补齐；
+    // 需要一次性取某个矩形的全部标记时直接调用 collectMarkers(gen, rect)。
+    gen.markers = [];
     return gen;
   }
 
@@ -1519,6 +1531,133 @@
     const order = {};
     MARKERS.forEach((d, i) => { order[d.key] = i; });
     out.sort((a, b) => (order[a.type] - order[b.type]) || (a.row - b.row) || (a.col - b.col));
+    return out;
+  }
+
+  // ---------------- 2D 按需结构标记（拖动 / 缩放到未加载区域时只计算可见范围） ----------------
+
+  // 构造单个结构标记（世界坐标）；def.sub 存在时（村庄等）即时查询群系以给出具体名称
+  function buildMarker(gen, def, wx, wz, extra) {
+    const origin = gen.origin !== undefined ? gen.origin : 0;
+    const table = gen.biomeTable || (gen.sampler && gen.sampler.table) || biomeTable(gen.mc || ENGINE_MC_LATEST);
+    let biome = null;
+    if (def.sub && gen.sampler && typeof gen.sampler.biomeAt === 'function') {
+      const id = gen.sampler.biomeAt(wx, wz) & 0xff;
+      biome = table[id] || BIOME_FALLBACK_DEF;
+    }
+    const m = {
+      type: def.key,
+      name: def.name,
+      color: def.color,
+      shape: def.shape,
+      deep: Boolean(def.deep),
+      col: wx - origin,
+      row: wz - origin,
+      bx: wx,
+      bz: wz,
+      x: wx + 0.5,
+      y: 0.75,
+      z: wz + 0.5,
+      ground: 0,
+      biome: biome ? biome.key : '',
+      biomeName: biome ? biome.name : '',
+      sub: extra && extra.sub !== undefined ? extra.sub : (def.sub && biome ? def.sub(biome) : ''),
+      note: extra && extra.note !== undefined ? extra.note : (def.note || ''),
+      ord: MARKER_ORDER[def.key] || 0,
+    };
+    if (extra && extra.offMap) {
+      m.offMap = true;
+      m.px = extra.px;
+      m.pz = extra.pz;
+    }
+    return m;
+  }
+
+  /**
+   * 收集落在区块矩形 rect（{ cMin, cMax, rMin, rMax }，含端点，单位：区块）内的结构标记。
+   * - 稀疏结构按各自区域尺寸遍历区域格；密集结构（区域尺寸 ≤ 1 区块：矿井 / 紫晶洞 / 埋藏宝藏 / 沙漠水井）
+   *   用 skipDense / denseOnly 控制：缩小时数量太多，由界面决定是否加载；
+   * - opts.cache（Map）跨调用缓存「类型:区域X,区域Z → 标记 | false」，拖动地图时只计算新增区域；
+   * - 世界出生点与要塞落在 rect 内时一并返回；返回结果按目录顺序、行、列排序，稳定可复现。
+   */
+  function collectMarkers(gen, rect, opts) {
+    const eng = ENGINE;
+    const o = opts || {};
+    const out = [];
+    if (!eng || !gen || !gen.sampler || !gen.sampler.ctx || !rect) return out;
+    const mc = gen.mc || gen.sampler.mc || ENGINE_MC_LATEST;
+    const ctx = gen.sampler.ctx;
+    const halves = seedHalves(gen.seedInfo.seed64);
+    const cMin = Math.floor(rect.cMin);
+    const cMax = Math.ceil(rect.cMax);
+    const rMin = Math.floor(rect.rMin);
+    const rMax = Math.ceil(rect.rMax);
+    if (cMax < cMin || rMax < rMin) return out;
+    const bx0 = cMin * 16;
+    const bx1 = (cMax + 1) * 16;
+    const bz0 = rMin * 16;
+    const bz1 = (rMax + 1) * 16;
+    const cache = o.cache || null;
+    const inRect = (m) => m && m.bx >= bx0 && m.bx < bx1 && m.bz >= bz0 && m.bz < bz1;
+
+    MARKERS.forEach((def) => {
+      if (def.special || def.overlay || def.stype === undefined) return;
+      if (!markerAvailable(def, mc)) return;
+      const rs = eng.regionSize(def.stype, mc);
+      if (rs <= 0) return;
+      const dense = rs <= 1;
+      if (dense) { if (o.skipDense) return; } else if (o.denseOnly) return;
+      // 密集结构（每区块一格，区域尺寸 ≤ 1 区块）条目数巨大且随视野移动几乎不重复命中，直接当场计算，不进区域缓存
+      const useCache = Boolean(cache) && !dense;
+      const rx0 = Math.floor(cMin / rs);
+      const rx1 = Math.floor(cMax / rs);
+      const rz0 = Math.floor(rMin / rs);
+      const rz1 = Math.floor(rMax / rs);
+      for (let rz = rz0; rz <= rz1; rz += 1) {
+        for (let rx = rx0; rx <= rx1; rx += 1) {
+          let val;
+          const ck = useCache ? (def.key + ':' + rx + ',' + rz) : '';
+          if (useCache && cache.has(ck)) {
+            val = cache.get(ck);
+          } else {
+            val = false;
+            const pos = eng.structurePos(def.stype, mc, halves.lo, halves.hi, rx, rz);
+            if (pos && eng.viable(ctx, def.stype, pos.x, pos.z)) val = buildMarker(gen, def, pos.x, pos.z);
+            if (useCache) {
+              cache.set(ck, val);
+              if (cache.size > MARKER_CACHE_MAX) {
+                let drop = Math.max(1024, Math.floor(MARKER_CACHE_MAX * 0.2));
+                for (const key of cache.keys()) {
+                  cache.delete(key);
+                  drop -= 1;
+                  if (drop <= 0) break;
+                }
+              }
+            }
+          }
+          if (val && inRect(val)) out.push(val);
+        }
+      }
+    });
+
+    if (!o.denseOnly) {
+      // 世界出生点：落在 rect 内时返回（视野外由界面钉在画面边缘显示方向）
+      if (gen._spawnPos === undefined) gen._spawnPos = eng.spawn(ctx) || false;
+      const sp = gen._spawnPos;
+      if (sp && sp.x >= bx0 && sp.x < bx1 && sp.z >= bz0 && sp.z < bz1) {
+        out.push(buildMarker(gen, MARKERS_BY_KEY.spawn, sp.x, sp.z));
+      }
+      // 要塞：环形分布的 9 座，落在 rect 内时返回（结果按 种子+版本 缓存）
+      const shDef = MARKERS_BY_KEY.stronghold;
+      if (markerAvailable(shDef, mc)) {
+        strongholdsFor(ctx, mc, gen.seedInfo.seed64, 9).forEach((p, k) => {
+          if (p.x < bx0 || p.x >= bx1 || p.z < bz0 || p.z >= bz1) return;
+          out.push(buildMarker(gen, shDef, p.x, p.z, { sub: `第 ${k + 1} 座` }));
+        });
+      }
+    }
+
+    out.sort((a, b) => (a.ord - b.ord) || (a.row - b.row) || (a.col - b.col) || (a.bx - b.bx) || (a.bz - b.bz));
     return out;
   }
 
@@ -2202,10 +2341,10 @@
       if (hintEl) {
         hintEl.textContent = mode3d
           ? '左键拖动旋转 · 滚轮缩放 · 右键拖动平移 · 双击重置 · 悬停/点击图钉查看标记'
-          : '滚轮缩放调整区块范围（放大变少 / 缩小变多）· 双击恢复 20×20 · 悬停/点击图钉查看标记';
+          : '拖动平移地图（拖到未加载区域按需加载）· 滚轮缩放视野（5×5 – 2048×2048 区块）· 双击恢复 20×20 · 悬停/点击图钉查看标记';
       }
       if (modeSeg) setActiveButton(modeSeg, 'data-sm-mode', mode3d ? '3d' : '2d');
-      if (btnReset) btnReset.title = mode3d ? '重置相机视角' : '恢复整图居中显示';
+      if (btnReset) btnReset.title = mode3d ? '重置相机视角' : '恢复默认视图（20×20 区块居中）';
     }
 
     function mapDims2D() {
@@ -2222,30 +2361,25 @@
       return Math.max(64, Math.max(cw, ch));
     }
 
-    // 当前缩放对应的显示范围（世界方块半径）：随缩放反比变化，夹在 5×5 区块（80 方块）与 512×512 区块（8192 方块）之间。
-    // 在 5×5 与 512×512 之间时范围方块正好贴合视口；放大超过 5×5 / 缩小超过 512×512 后范围固定，可继续放大或在方块内拖拽平移。
-    function worldHalf2D(sc) {
-      const span = view2d.span || baseSpan2D();
-      return clamp(span / (2 * Math.max(0.0001, sc)), (CHUNK_MIN * 16) / 2, (CHUNK_MAX * 16) / 2);
-    }
-
-    // 由缩放比例换算区块范围 N（N×N 区块，5..512）：放大 → 范围变小，缩小 → 范围变大
+    // 由缩放比例换算视野区块范围 N（N×N 区块，5..2048）：放大 → 范围变小，缩小 → 范围变大
     function rangeFromScale(sc) {
       const span = view2d.span || baseSpan2D();
       return clamp(Math.round(span / (Math.max(0.0001, sc) * 16)), CHUNK_MIN, CHUNK_MAX);
     }
 
-    // 某个区块范围 N×N 整图贴合视口时的缩放比例
+    // 某个区块范围 N×N 整幅贴合视口时的缩放比例
     function fitScaleForRange(n) {
       const span = view2d.span || baseSpan2D();
       return clamp(span / (clampChunks(n) * 16), view2d.minScale || 0.01, view2d.maxScale || 16);
     }
 
-    // 平移限位：dx/dy 是世界原点 (0,0) 在画布上的位置；范围方块比视口小时居中，否则不允许拖出方块外
+    // 平移限位：dx/dy 是世界原点 (0,0) 在画布上的位置。
+    // 地图世界固定为 ±WORLD_HALF 方块（2048×2048 区块），视口可在世界范围内向任意方向自由拖动，但不允许拖出世界之外；
+    // 缩到最小时整幅世界恰好铺满视口长边，超出世界的那一维自动居中。
     function clampPan2D(sc, dx, dy) {
       if (!current) return [dx, dy];
       const { cw, ch } = mapDims2D();
-      const half = worldHalf2D(sc) * sc;
+      const half = WORLD_HALF * sc;
       if (half * 2 <= cw) dx = cw / 2; else dx = clamp(dx, cw - half, half);
       if (half * 2 <= ch) dy = ch / 2; else dy = clamp(dy, ch - half, half);
       return [dx, dy];
@@ -2258,8 +2392,8 @@
       const fitMin = span / (CHUNK_MIN * 16);
       view2d.span = span;
       view2d.fit = span / (CHUNK_DEFAULT * 16); // 默认 20×20 范围贴合视口时的缩放（基准）
-      // 缩小下限 = 512×512 整幅范围恰好铺满视口长边（任何缩放级别地图都覆盖整块画布，不留黑边）
-      view2d.minScale = Math.max(0.004, fitAll);
+      // 缩小下限 = 2048×2048 整幅世界恰好铺满视口长边（世界始终盖满视口，不留黑边）
+      view2d.minScale = Math.max(0.0005, fitAll);
       view2d.maxScale = Math.max(16, fitMin * 3);
     }
 
@@ -2303,7 +2437,7 @@
       view2d.shown = v;
     }
 
-    // 提交区块范围：按新范围重建标记 / 图例 / 统计（瓦片按世界坐标缓存、采样器不变，无需清空）
+    // 提交视野范围：按新范围更新统计 / 图例 / 区块数（瓦片按世界坐标缓存、采样器不变，无需清空）
     function commitRange2D(n) {
       const v = clamp(Math.round(Number(n)) || CHUNK_DEFAULT, CHUNK_MIN, CHUNK_MAX);
       if (prefs.chunks !== v) { prefs.chunks = v; savePrefs(); }
@@ -2314,6 +2448,9 @@
       disposeCurrent();
       current = createMap({ seed: prefs.seed, version: prefs.version, mc: meta.mc, releaseTime: meta.releaseTime, profile: meta.profile, chunks: v, label: meta.label });
       current.elapsed = ((window.performance && performance.now) ? performance.now() : Date.now()) - t0;
+      // 地图的 origin 随范围变化，已加载标记的 col/row 以新 origin 重新计算；瓦片按世界坐标缓存，不受影响
+      current.markers = markers2d;
+      resetMarkers2D();
       hoverMarker = null;
       selectedMarker = null;
       tipKey = '';
@@ -2345,6 +2482,165 @@
       return set;
     }
 
+    // ---------- 2D 结构标记按需加载（拖动 / 缩放到未加载区域时只计算可见范围） ----------
+    const markers2d = [];              // 已加载的结构标记（current.markers 指向本数组）
+    const markerKeys2d = new Set();    // 去重：类型 + 世界方块坐标
+    const markerCache2d = new Map();   // 区域格缓存：`类型:区域X,区域Z` → 标记 | false
+    let markerRect2d = null;           // 已加载稀疏结构标记的区块矩形
+    let denseRect2d = null;            // 已加载密集结构标记（区域尺寸 ≤ 1 区块）的区块矩形
+    let spawnMarker2d = null;          // 世界出生点标记（每张地图一个）
+    let chipsHtml = '';                // 图例芯片上次渲染的 HTML（内容没变时不重写 DOM，避免拖动地图时闪烁）
+    const markerTasks2d = [];          // 待加载的区块矩形队列（范围很大时切条逐帧加载，避免一次卡住）
+
+    function resetMarkers2D() {
+      markers2d.length = 0;
+      markerKeys2d.clear();
+      markerCache2d.clear();
+      markerTasks2d.length = 0;
+      markerRect2d = null;
+      denseRect2d = null;
+      spawnMarker2d = null;
+    }
+
+    function addMarker2d(m) {
+      const k = m.type + ':' + m.bx + ',' + m.bz;
+      if (markerKeys2d.has(k)) return false;
+      markerKeys2d.add(k);
+      markers2d.push(m);
+      return true;
+    }
+
+    // 世界出生点：每个地图算一次并始终保留，拖到别的区域时钉在画面边缘提示方向
+    function ensureSpawnMarker2d() {
+      if (spawnMarker2d !== null || !current || !current.sampler || !current.sampler.ctx || !ENGINE) return;
+      const sp = ENGINE.spawn(current.sampler.ctx);
+      if (!sp) { spawnMarker2d = false; return; }
+      spawnMarker2d = buildMarker(current, MARKERS_BY_KEY.spawn, sp.x, sp.z);
+      addMarker2d(spawnMarker2d);
+    }
+
+    // 当前视口（裁到世界范围内）覆盖的区块矩形
+    function viewChunkRect2d() {
+      if (!current || !canvas2d) return null;
+      const { cw, ch } = mapDims2D();
+      const sc = Math.max(1e-6, view2d.scale);
+      const bx0 = Math.max(-WORLD_HALF, (0 - view2d.dx) / sc);
+      const bx1 = Math.min(WORLD_HALF, (cw - view2d.dx) / sc);
+      const bz0 = Math.max(-WORLD_HALF, (0 - view2d.dy) / sc);
+      const bz1 = Math.min(WORLD_HALF, (ch - view2d.dy) / sc);
+      if (bx1 <= bx0 || bz1 <= bz0) return null;
+      return {
+        cMin: Math.max(-WORLD_CHUNKS, Math.floor(bx0 / 16)),
+        cMax: Math.min(WORLD_CHUNKS - 1, Math.ceil(bx1 / 16) - 1),
+        rMin: Math.max(-WORLD_CHUNKS, Math.floor(bz0 / 16)),
+        rMax: Math.min(WORLD_CHUNKS - 1, Math.ceil(bz1 / 16) - 1),
+      };
+    }
+
+    // a 中不在 b 内的若干矩形（a、b 均为区块矩形 { cMin, cMax, rMin, rMax }）
+    function rectSubtract2d(a, b) {
+      if (!b) return [a];
+      if (a.cMax < b.cMin || a.cMin > b.cMax || a.rMax < b.rMin || a.rMin > b.rMax) return [a];
+      const out = [];
+      if (a.rMin < b.rMin) out.push({ cMin: a.cMin, cMax: a.cMax, rMin: a.rMin, rMax: Math.min(a.rMax, b.rMin - 1) });
+      if (a.rMax > b.rMax) out.push({ cMin: a.cMin, cMax: a.cMax, rMin: Math.max(a.rMin, b.rMax + 1), rMax: a.rMax });
+      const rMin = Math.max(a.rMin, b.rMin);
+      const rMax = Math.min(a.rMax, b.rMax);
+      if (a.cMin < b.cMin) out.push({ cMin: a.cMin, cMax: Math.min(a.cMax, b.cMin - 1), rMin, rMax });
+      if (a.cMax > b.cMax) out.push({ cMin: Math.max(a.cMin, b.cMax + 1), cMax: a.cMax, rMin, rMax });
+      return out.filter((r) => r.cMin <= r.cMax && r.rMin <= r.rMax);
+    }
+
+    function rectUnion2d(a, b) {
+      if (!a) return { cMin: b.cMin, cMax: b.cMax, rMin: b.rMin, rMax: b.rMax };
+      return {
+        cMin: Math.min(a.cMin, b.cMin), cMax: Math.max(a.cMax, b.cMax),
+        rMin: Math.min(a.rMin, b.rMin), rMax: Math.max(a.rMax, b.rMax),
+      };
+    }
+
+    function loadMarkers2d(rect, which) {
+      let added = 0;
+      const list = collectMarkers(current, rect, {
+        cache: markerCache2d,
+        skipDense: which === 'sparse',
+        denseOnly: which === 'dense',
+      });
+      for (let i = 0; i < list.length; i += 1) {
+        if (addMarker2d(list[i])) added += 1;
+      }
+      return added;
+    }
+
+    // 把需要加载的区块矩形放进队列：范围很大时（例如一次缩到 2048×2048）横向切成条带，逐帧按时间预算加载；
+    // 稀疏结构跨条带重复的区域格由区域缓存命中，密集结构（区域尺寸 ≤ 1 区块）只在放大时加载、面积很小，不再切分
+    function enqueueMarkerRects(rect, which) {
+      const w = rect.cMax - rect.cMin + 1;
+      const h = rect.rMax - rect.rMin + 1;
+      const maxCells = which === 'dense' ? 20000 : 12000;
+      if (w <= 0 || h <= 0) return;
+      const strips = Math.ceil((w * h) / maxCells);
+      if (strips <= 1) { markerTasks2d.push({ rect, which }); return; }
+      const rows = Math.max(1, Math.ceil(h / strips));
+      for (let r = rect.rMin; r <= rect.rMax; r += rows) {
+        markerTasks2d.push({ rect: { cMin: rect.cMin, cMax: rect.cMax, rMin: r, rMax: Math.min(rect.rMax, r + rows - 1) }, which });
+      }
+    }
+
+    // 补齐当前可见范围内尚未加载的结构标记：稀疏结构随拖动加载；密集结构（区域尺寸 ≤ 1 区块）仅在放大到能看清区块网格时加载。
+    // 单次调用最多花约 10ms 计算标记，剩余任务留给接下来的帧（draw2D 会继续 request2D），拖拽 / 缩放动画不卡顿。
+    function ensureMarkersForView() {
+      if (!current || mode3d || !current.sampler || !current.sampler.ctx || !ENGINE) return false;
+      const rect = viewChunkRect2d();
+      if (!rect) return false;
+      const need = {
+        cMin: clamp(rect.cMin - 1, -WORLD_CHUNKS, WORLD_CHUNKS - 1),
+        cMax: clamp(rect.cMax + 1, -WORLD_CHUNKS, WORLD_CHUNKS - 1),
+        rMin: clamp(rect.rMin - 1, -WORLD_CHUNKS, WORLD_CHUNKS - 1),
+        rMax: clamp(rect.rMax + 1, -WORLD_CHUNKS, WORLD_CHUNKS - 1),
+      };
+      const outside = (box) => !box || need.cMin < box.cMin || need.cMax > box.cMax || need.rMin < box.rMin || need.rMax > box.rMax;
+      const wantDense = view2d.scale * 16 >= 14;
+      let added = 0;
+      if (outside(markerRect2d)) {
+        const parts = rectSubtract2d(need, markerRect2d);
+        for (let i = 0; i < parts.length; i += 1) enqueueMarkerRects(parts[i], 'sparse');
+        markerRect2d = rectUnion2d(markerRect2d, need);
+      }
+      if (wantDense && outside(denseRect2d)) {
+        const parts = rectSubtract2d(need, denseRect2d);
+        for (let i = 0; i < parts.length; i += 1) enqueueMarkerRects(parts[i], 'dense');
+        denseRect2d = rectUnion2d(denseRect2d, need);
+      }
+      if (markerTasks2d.length) {
+        const nowFn = () => ((window.performance && performance.now) ? performance.now() : Date.now());
+        const t0 = nowFn();
+        while (markerTasks2d.length) {
+          const task = markerTasks2d.shift();
+          added += loadMarkers2d(task.rect, task.which);
+          if (nowFn() - t0 > 10 && markerTasks2d.length) break;
+        }
+      }
+      if (!markerTasks2d.length && markers2d.length > MARKER_LIMIT_2D) {
+        // 保护：长时间大幅拖动后只保留当前视野附近（区域格缓存保留最近结果，拖回看过的区域仍然很快）
+        const keep = spawnMarker2d;
+        markers2d.length = 0;
+        markerKeys2d.clear();
+        if (keep) addMarker2d(keep);
+        enqueueMarkerRects(need, 'sparse');
+        if (wantDense) enqueueMarkerRects(need, 'dense');
+        markerRect2d = rectUnion2d(null, need);
+        denseRect2d = wantDense ? rectUnion2d(null, need) : null;
+        added += 1;
+      }
+      if (added > 0) {
+        markers2d.sort((a, b) => (a.ord - b.ord) || (a.row - b.row) || (a.col - b.col) || (a.bx - b.bx) || (a.bz - b.bz));
+        visibleMarkers = markers2d.filter((m) => !hiddenSet.has(m.type));
+        renderChips();
+      }
+      return added > 0;
+    }
+
     // 标记的世界坐标（地图中心为世界原点）；offMap 的出生点用钳制到地图边缘的显示坐标 px/pz
     function markerWorldX(m) { return m.px !== undefined ? m.px : m.x; }
     function markerWorldZ(m) { return m.pz !== undefined ? m.pz : m.z; }
@@ -2353,13 +2649,18 @@
       if (!current || !canvas2d) return null;
       let x = view2d.dx + markerWorldX(m) * view2d.scale;
       let y = view2d.dy + markerWorldZ(m) * view2d.scale;
-      if (m.offMap) {
-        // 出生点在地图范围外：钉在画面可见边缘（而不是地图方块边缘，后者在宽屏下可能被裁到画布外看不到）
+      // 出生点（以及范围外标记）：在画面外时钉在可见边缘提示方向（而不是钉在地图方块边缘）
+      if (m.offMap || m.type === 'spawn') {
         const pad = 18;
         const cw = view2d.cw || canvas2d.clientWidth || 0;
         const ch = view2d.ch || canvas2d.clientHeight || 0;
-        if (cw > pad * 2) x = clamp(x, pad, cw - pad);
-        if (ch > pad * 2) y = clamp(y, pad, ch - pad);
+        const px = cw > pad * 2 ? clamp(x, pad, cw - pad) : x;
+        const py = ch > pad * 2 ? clamp(y, pad, ch - pad) : y;
+        m._off = Math.abs(px - x) > 0.5 || Math.abs(py - y) > 0.5;
+        x = px;
+        y = py;
+      } else if (m._off) {
+        m._off = false;
       }
       return { x, y };
     }
@@ -2407,7 +2708,7 @@
 
     // 生成一块瓦片：以世界方块坐标 (tx·band, tz·band) 为左上角的 band×band 方块区域，32×32 像素，
     // 每个像素直接按「群系纯色」上色（Chunkbase 风格：不做高程明暗、不做颜色平均），颜色取自引擎的真实群系。
-    // 细档位用引擎按 4 方块精度批量生成群系后取像素内多数；粗档位对像素中心做单点查询，512×512 区块也能快速铺满。
+    // 细档位用引擎按 4 方块精度批量生成群系后取像素内多数；粗档位对像素中心做单点查询，2048×2048 区块也能快速铺满。
     function buildTile2D(g, band, tx, tz) {
       if (typeof document === 'undefined') return null;
       const eng = ENGINE;
@@ -2579,23 +2880,26 @@
       const scale = view2d.scale;
       const ox = view2d.dx;             // 世界原点 (0,0) 在画布上的位置
       const oy = view2d.dy;
-      const half = worldHalf2D(scale);  // 当前显示范围的世界方块半径（由缩放决定，5×5–512×512 区块）
-      const S = half * 2;
-      const x0 = ox - half * scale;
-      const y0 = oy - half * scale;
+      const W = WORLD_HALF;             // 世界范围半边长（方块）：±CHUNK_MAX/2 区块，拖到未加载区域时按可见范围按需生成瓦片与标记
+      const S = W * 2;
+      const x0 = ox - W * scale;
+      const y0 = oy - W * scale;
       const side = S * scale;
       view2d.cw = cw;
       view2d.ch = ch;
+      // 按当前可见范围补齐结构标记（未加载区域只算看到的部分）
+      ensureSpawnMarker2d();
+      ensureMarkersForView();
       ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
       ctx.fillRect(x0 - 1, y0 - 1, side + 2, side + 2);
       ctx.save();
       ctx.beginPath();
       ctx.rect(x0, y0, side, side);
       ctx.clip();
-      const visL = Math.max(-half, (0 - ox) / scale);
-      const visT = Math.max(-half, (0 - oy) / scale);
-      const visR = Math.min(half, (cw - ox) / scale);
-      const visB = Math.min(half, (ch - oy) / scale);
+      const visL = Math.max(-W, (0 - ox) / scale);
+      const visT = Math.max(-W, (0 - oy) / scale);
+      const visR = Math.min(W, (cw - ox) / scale);
+      const visB = Math.min(W, (ch - oy) / scale);
       if (S > 0 && visR > visL && visB > visT) {
         const band = pickBand2D(scale);
         // 瓦片按世界方块坐标分块：屏幕位置取整到 CSS 像素 + 关闭插值，相邻瓦片严丝合缝，像素风格清晰不糊
@@ -2661,10 +2965,10 @@
       // 区块网格（每 16 方块 = 1 区块），放大到每区块 ≥ 14 像素才显示
       if (scale * 16 >= 14) {
         // 区块边界对齐世界坐标的 16 方块网格（缩放 / 换范围时网格位置保持稳定）
-        const cA = Math.max(Math.ceil(-half / 16), Math.floor(visL / 16)) * 16;
-        const cB = Math.min(Math.floor(half / 16), Math.ceil(visR / 16)) * 16;
-        const rA = Math.max(Math.ceil(-half / 16), Math.floor(visT / 16)) * 16;
-        const rB = Math.min(Math.floor(half / 16), Math.ceil(visB / 16)) * 16;
+        const cA = Math.max(Math.ceil(-W / 16), Math.floor(visL / 16)) * 16;
+        const cB = Math.min(Math.floor(W / 16), Math.ceil(visR / 16)) * 16;
+        const rA = Math.max(Math.ceil(-W / 16), Math.floor(visT / 16)) * 16;
+        const rB = Math.min(Math.floor(W / 16), Math.ceil(visB / 16)) * 16;
         ctx.save();
         ctx.beginPath();
         ctx.lineWidth = 1;
@@ -2724,7 +3028,8 @@
       }
       ctx.restore();
       frames += 1;
-      if (pending2d > 0) request2D();
+      // 瓦片或结构标记还没加载完时继续下一帧（结构标记按每帧约 10ms 预算分批补齐）
+      if (pending2d > 0 || markerTasks2d.length > 0) request2D();
       return pending2d;
     }
 
@@ -2966,11 +3271,20 @@
       // 只列出当前所选版本真实存在的结构（例如 1.12 不会出现废弃传送门 / 试炼密室）
       const mc = current ? current.mc : mcForVersion(prefs.version);
       const list = ENGINE ? availableMarkers(mc) : MARKERS;
-      chipsEl.innerHTML = list.map((d) => {
+      // 2D 地图的稀疏结构只统计已加载（看过）的视野范围；密集结构仅在放大到加载后显示数量，缩小时显示占位
+      const denseSet = (!mode3d && current) ? denseTypesOf(current) : null;
+      const denseOn = view2d.scale * 16 >= 14;
+      const html = list.map((d) => {
         const n = d.overlay ? (current ? (current.chunks ? current.slimeChunks : current.slimeCount) : 0) : (counts[d.key] || 0);
+        const densePending = Boolean(denseSet && denseSet.has(d.key) && !denseOn);
         const on = !hiddenSet.has(d.key);
-        return `<button type="button" class="sm-mchip${on ? '' : ' off'}${n ? '' : ' zero'}" data-mk="${d.key}" title="${escap(d.name)}：${escap(d.note || '')}"><img class="sm-mchip-ico" src="assets/markers/${d.key}.png" alt="" draggable="false"><span>${escap(d.name)}</span><em>${n}</em></button>`;
+        const zeroCls = (!densePending && !n) ? ' zero' : '';
+        return `<button type="button" class="sm-mchip${on ? '' : ' off'}${zeroCls}" data-mk="${d.key}" title="${escap(d.name)}：${escap(d.note || '')}"><img class="sm-mchip-ico" src="assets/markers/${d.key}.png" alt="" draggable="false"><span>${escap(d.name)}</span><em>${densePending ? '—' : n}</em></button>`;
       }).join('');
+      if (html !== chipsHtml) {
+        chipsHtml = html;
+        chipsEl.innerHTML = html;
+      }
     }
 
     function persistHidden() {
@@ -3044,6 +3358,8 @@
         const def = MARKERS_BY_KEY[m.type];
         if (!subText && def && def.sub) subText = def.sub(b);
       }
+      // 2D 地图可自由拖动：出生点被钉在画面边缘时提示它在当前视野外（3D 的 offMap 文案由 placeMarkers 给出）
+      if (!subText && m.type === 'spawn' && m._off) subText = '出生点在当前视野外';
       const kind = m.deep ? '地下结构' : (m.type === 'spawn' ? '出生点' : '地表结构');
       const sub = subText ? (biomeName ? `${subText} · ${biomeName}` : subText) : biomeName;
       const bx = m.bx !== undefined ? m.bx : Math.round(m.x);
@@ -3067,7 +3383,7 @@
         return;
       }
       const pinned = Boolean(selectedMarker && m === selectedMarker && m !== hoverMarker);
-      const key = `${m.type}|${m.col}|${m.row}|${pinned ? 1 : 0}`;
+      const key = `${m.type}|${m.col}|${m.row}|${pinned ? 1 : 0}|${m._off ? 1 : 0}`;
       if (force || key !== tipKey) {
         tipKey = key;
         tipEl.innerHTML = tipHtml(m, pinned);
@@ -3304,6 +3620,10 @@
         slimeChunkMemo.clear();
         tileClock = 0;
         current.elapsed = ((window.performance && performance.now) ? performance.now() : Date.now()) - t0;
+        // 换种子 / 换版本 / 切回 2D：清空已加载的结构标记，随后由 draw2D 按当前可见范围重新加载
+        current.markers = markers2d;
+        resetMarkers2D();
+        current._spawnPos = undefined;
         snapViewToRange2D(prefs.chunks);
         syncRangeLabel(prefs.chunks);
         rebuildMarkers();
@@ -3633,9 +3953,9 @@
       };
       on(canvas2d, 'pointerup', endDrag2d);
       on(canvas2d, 'pointercancel', endDrag2d);
-      // 滚轮平滑缩放，同时就是区块范围的调节方式：缩小（滚轮向下）→ 范围变大，最多 512×512；
+      // 滚轮平滑缩放，同时决定视野区块范围：缩小（滚轮向下）→ 范围变大，最多 2048×2048；
       // 放大（滚轮向上）→ 范围变小，最少 5×5。滚轮只更新目标缩放（以鼠标位置为锚），实际缩放逐帧缓动到位，
-      // 动画停下后由 settle2D() 提交范围并刷新标记 / 图例 / 统计。
+      // 动画停下后由 settle2D() 提交范围并刷新统计 / 图例。
       on(canvas2d, 'wheel', (e) => {
         if (mode3d || !current) return;
         e.preventDefault();
@@ -3645,13 +3965,13 @@
         const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? (view2d.ch || 480) : 1);
         const dy = e.deltaY * unit;
         if (!dy) return;
-        const minS = view2d.minScale || 0.004;
+        const minS = view2d.minScale || 0.0005;
         const maxS = view2d.maxScale || 16;
         const cur = view2d.tScale || view2d.scale;
         const next = clamp(cur * Math.exp(-dy * 0.0016), minS, maxS);
         if (Math.abs(next - cur) <= cur * 1e-5) return;
         // 以鼠标位置为锚：保持指针下的方块在缩放前后不动（相对当前目标状态计算）；
-        // 处在 5×5–512×512 自由区间时范围方块自动贴合视口、居中显示，clampPan2D 会把它夹回中心
+        // 地图可在世界范围内（±WORLD_HALF 方块）自由平移，clampPan2D 只把它限制在世界范围内
         const bx = (mx - view2d.tdx) / cur;
         const by = (my - view2d.tdy) / cur;
         const p = clampPan2D(next, mx - bx * next, my - by * next);
@@ -3873,9 +4193,14 @@
               tiles: tiles.size,
               pending: pending2d,
               span: view2d.span,
-              half: Math.round(worldHalf2D(view2d.scale) * 10) / 10,
+              half: Math.round((view2d.span || 0) / (2 * Math.max(1e-6, view2d.scale)) * 10) / 10,
+              worldHalf: WORLD_HALF,
               range: rangeFromScale(view2d.tScale || view2d.scale),
               shown: view2d.shown,
+              markerRect: markerRect2d ? Object.assign({}, markerRect2d) : null,
+              denseRect: denseRect2d ? Object.assign({}, denseRect2d) : null,
+              markersLoaded: markers2d.length,
+              markerCache: markerCache2d.size,
             };
             return v;
           })(),
@@ -3953,6 +4278,10 @@
   SM.MARKERS = MARKERS;
   SM.isSlimeChunk = isSlimeChunk;
   SM.placeMarkers = placeMarkers;
+  SM.buildMarker = buildMarker;
+  SM.collectMarkers = collectMarkers;
+  SM.WORLD_HALF = WORLD_HALF;
+  SM.WORLD_CHUNKS = WORLD_CHUNKS;
   SM.markerScreen = function markerScreen(type) {
     return (active && typeof active.markerScreen === 'function') ? active.markerScreen(type) : null;
   };
