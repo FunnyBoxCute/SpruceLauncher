@@ -110,45 +110,106 @@
 
   // ---------------- 玩家皮肤模型 ----------------
 
-  function buildSkinMeshData(slim, texW, texH) {
+  function buildSkinMeshData(slim, texW, texH, opts = {}) {
     const w0 = texW || 64;
     const h0 = texH || 64;
     const legacy = h0 < 64;
     const s = w0 / 64; // 高清皮肤缩放
+    const layers3d = Boolean(opts && opts.layers3d);
+    const alphaAt = opts && typeof opts.alphaAt === 'function' ? opts.alphaAt : null;
     const boxes = [];
-    const add = (x0, x1, y0, y1, z0, z1, u, v, inflate, opts = {}) => {
+    const vox = []; // 3D 皮肤层：按不透明像素凸起的面片顶点（8 floats / 顶点，与 buildBoxes 输出一致）
+    const layerBox = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+    const trackLayer = (p) => {
+      for (let k = 0; k < 3; k += 1) {
+        if (p[k] < layerBox.min[k]) layerBox.min[k] = p[k];
+        if (p[k] > layerBox.max[k]) layerBox.max[k] = p[k];
+      }
+    };
+    const add = (x0, x1, y0, y1, z0, z1, u, v, inflate, addOpts = {}) => {
       const w = x1 - x0; const h = y1 - y0; const d = z1 - z0;
       const raw = faceRects(u, v, w, h, d);
       const faces = {};
       for (const k of Object.keys(raw)) faces[k] = { u: raw[k].u * s, v: raw[k].v * s, w: raw[k].w * s, h: raw[k].h * s };
       const inf = inflate || 0;
       const box = { x0: x0 - inf, x1: x1 + inf, y0: y0 - inf, y1: y1 + inf, z0: z0 - inf, z1: z1 + inf, faces };
-      if (opts.skipBottom && legacy) box.skipFaces = ['ny'];
+      if (addOpts.skipBottom && legacy) box.skipFaces = ['ny'];
       boxes.push(box);
+    };
+    // 3D 皮肤层：外层每个不透明像素向外凸起 depth，生成外表面 + 四周侧壁（类似 3D Skin Layers）
+    const addPixelLayer = (x0, x1, y0, y1, z0, z1, u, v, depth) => {
+      const w = x1 - x0; const h = y1 - y0; const d = z1 - z0;
+      const raw = faceRects(u, v, w, h, d);
+      const outer = FACE_CORNERS(x0 - depth, x1 + depth, y0 - depth, y1 + depth, z0 - depth, z1 + depth);
+      const base = FACE_CORNERS(x0, x1, y0, y1, z0, z1);
+      const ptOn = (c, a, b) => [
+        c[0][0] + (c[1][0] - c[0][0]) * a + (c[3][0] - c[0][0]) * b,
+        c[0][1] + (c[1][1] - c[0][1]) * a + (c[3][1] - c[0][1]) * b,
+        c[0][2] + (c[1][2] - c[0][2]) * a + (c[3][2] - c[0][2]) * b,
+      ];
+      for (const face of ['pz', 'nz', 'nx', 'px', 'py', 'ny']) {
+        const r = raw[face];
+        if (!r || !r.w || !r.h) continue;
+        const oc = outer[face].pts; const bc = base[face].pts; const n = outer[face].n;
+        const fw = r.w; const fh = r.h; // 模型像素网格列 / 行数
+        for (let j = 0; j < fh; j += 1) {
+          for (let i = 0; i < fw; i += 1) {
+            const sx = Math.floor((r.u + ((i + 0.5) * r.w) / fw) * s);
+            const sy = Math.floor((r.v + ((j + 0.5) * r.h) / fh) * s);
+            const alpha = alphaAt ? alphaAt(sx, sy) : 255;
+            if (!(alpha > 20)) continue;
+            const a0 = i / fw; const a1 = (i + 1) / fw;
+            const b0 = j / fh; const b1 = (j + 1) / fh;
+            const o00 = ptOn(oc, a0, b0); const o10 = ptOn(oc, a1, b0); const o11 = ptOn(oc, a1, b1); const o01 = ptOn(oc, a0, b1);
+            const g00 = ptOn(bc, a0, b0); const g10 = ptOn(bc, a1, b0); const g11 = ptOn(bc, a1, b1); const g01 = ptOn(bc, a0, b1);
+            trackLayer(o00); trackLayer(o10); trackLayer(o11); trackLayer(o01);
+            const tu0 = (r.u + a0 * r.w) * s; const tu1 = (r.u + a1 * r.w) * s;
+            const tv0 = (r.v + b0 * r.h) * s; const tv1 = (r.v + b1 * r.h) * s;
+            const uv = [[tu0, tv0], [tu1, tv0], [tu1, tv1], [tu0, tv1]];
+            pushQuad(vox, o00, o10, o11, o01, uv, n);
+            pushQuad(vox, o00, o10, g10, g00, uv, n);
+            pushQuad(vox, o01, g01, g11, o11, uv, n);
+            pushQuad(vox, o00, g00, g01, o01, uv, n);
+            pushQuad(vox, o10, o11, g11, g10, uv, n);
+          }
+        }
+      }
+    };
+    const addOuter = (x0, x1, y0, y1, z0, z1, u, v, inflate) => {
+      if (layers3d && alphaAt && !legacy) addPixelLayer(x0, x1, y0, y1, z0, z1, u, v, inflate || 0.5);
+      else add(x0, x1, y0, y1, z0, z1, u, v, inflate);
     };
     const armW = slim ? 3 : 4;
     // 头 + 帽子
     add(-4, 4, 24, 32, -4, 4, 0, 0, 0);
-    add(-4, 4, 24, 32, -4, 4, 32, 0, 0.55);
+    addOuter(-4, 4, 24, 32, -4, 4, 32, 0, 0.55);
     // 身体 + 外套
     add(-4, 4, 12, 24, -2, 2, 16, 16, 0, { skipBottom: true });
-    if (!legacy) add(-4, 4, 12, 24, -2, 2, 16, 32, 0.28);
+    if (!legacy) addOuter(-4, 4, 12, 24, -2, 2, 16, 32, 0.28);
     // 右手臂（-X 侧）
     const raX0 = slim ? -4 - armW - 0.0 : -8;
     add(raX0, -4, 12, 24, -2, 2, 40, 16, 0, { skipBottom: true });
-    if (!legacy) add(raX0, -4, 12, 24, -2, 2, 40, 32, 0.28);
+    if (!legacy) addOuter(raX0, -4, 12, 24, -2, 2, 40, 32, 0.28);
     // 左手臂（+X 侧）；64×32 旧版贴图没有独立的左臂区域，复用右臂贴图（原版为镜像取样）
     add(4, 4 + armW, 12, 24, -2, 2, legacy ? 40 : 32, legacy ? 16 : 48, 0, { skipBottom: true });
-    if (!legacy) add(4, 4 + armW, 12, 24, -2, 2, 48, 48, 0.28);
+    if (!legacy) addOuter(4, 4 + armW, 12, 24, -2, 2, 48, 48, 0.28);
     // 右腿
     add(-4, 0, 0, 12, -2, 2, 0, 16, 0, { skipBottom: true });
-    if (!legacy) add(-4, 0, 0, 12, -2, 2, 0, 32, 0.22);
+    if (!legacy) addOuter(-4, 0, 0, 12, -2, 2, 0, 32, 0.22);
     // 左腿（旧版同样复用右腿区域）
     add(0, 4, 0, 12, -2, 2, legacy ? 0 : 16, legacy ? 16 : 48, 0, { skipBottom: true });
-    if (!legacy) add(0, 4, 0, 12, -2, 2, 0, 48, 0.22);
-    return buildBoxes(boxes);
+    if (!legacy) addOuter(0, 4, 0, 12, -2, 2, 0, 48, 0.22);
+    const built = buildBoxes(boxes);
+    if (!vox.length) return built;
+    const merged = new Float32Array(built.array.length + vox.length);
+    merged.set(built.array, 0);
+    merged.set(vox, built.array.length);
+    const bbox = {
+      min: built.bbox.min.map((v, k) => Math.min(v, layerBox.min[k])),
+      max: built.bbox.max.map((v, k) => Math.max(v, layerBox.max[k])),
+    };
+    return { array: merged, count: merged.length / 8, bbox };
   }
-
   // ---------------- 基岩版几何模型（YSM） ----------------
 
   function pickGeometryDefs(geometry) {
@@ -410,7 +471,7 @@
       } catch { /* ignore */ }
     }
 
-    return { setMesh, draw, destroy };
+    return { setMesh, draw, destroy, isLost() { try { return Boolean(gl.isContextLost && gl.isContextLost()); } catch { return true; } } };
   }
 
   // 主页挂载只保留一个 WebGL 上下文：
@@ -419,7 +480,7 @@
   let mountRenderer = null;
   let mountCanvas = null;
   function getMountRenderer(canvas) {
-    if (mountRenderer && mountCanvas === canvas) return mountRenderer;
+    if (mountRenderer && mountCanvas === canvas && !(mountRenderer.isLost && mountRenderer.isLost())) return mountRenderer;
     if (mountRenderer) { try { mountRenderer.destroy(); } catch { /* ignore */ } mountRenderer = null; mountCanvas = null; }
     const r = createRenderer(canvas);
     if (!r) return null;
@@ -440,6 +501,25 @@
     });
   }
 
+  // 读取皮肤贴图每个像素的 alpha（3D 皮肤层按不透明像素生成凸起）
+  let alphaScratch = null;
+  function makeAlphaReader(img) {
+    try {
+      const w = img.naturalWidth || img.width || 64;
+      const h = img.naturalHeight || img.height || 64;
+      if (!alphaScratch) alphaScratch = document.createElement('canvas');
+      alphaScratch.width = w;
+      alphaScratch.height = h;
+      const g = alphaScratch.getContext('2d', { willReadFrequently: true });
+      if (!g) return null;
+      g.clearRect(0, 0, w, h);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(img, 0, 0, w, h);
+      const px = g.getImageData(0, 0, w, h).data;
+      return (x, y) => (x >= 0 && y >= 0 && x < w && y < h ? px[(y * w + x) * 4 + 3] : 0);
+    } catch { return null; }
+  }
+
   async function buildMeshForSpec(spec) {
     if (!spec || !spec.texture) return null;
     const img = await loadImage(spec.texture);
@@ -450,7 +530,9 @@
       data = buildBedrockMeshData(spec.geometry, texW, texH);
       if (!data || !data.count) return null;
     } else if (spec.kind === 'skin') {
-      data = buildSkinMeshData(Boolean(spec.slim), texW, texH);
+      const alphaAt = spec.layers3d ? makeAlphaReader(img) : null;
+      data = buildSkinMeshData(Boolean(spec.slim), texW, texH, { layers3d: Boolean(spec.layers3d), alphaAt });
+      if (!data || !data.count) return null;
     } else {
       return null;
     }
@@ -558,7 +640,8 @@
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
-        try { if (renderer) renderer.destroy(); } catch { /* ignore */ }
+        // 不移交/不销毁 WebGL 上下文：主页同一块 canvas 上切换皮肤或 YSM 模型时复用共享渲染器（见 getMountRenderer），
+        // 只有页面重绘换了新 canvas 或上下文真的丢失时才释放旧上下文；在这里 loseContext 会让新挂载的模型整块变白。
         renderer = null; mesh = null;
       },
     };
@@ -578,6 +661,7 @@
         if (!thumbCanvas) thumbCanvas = document.createElement('canvas');
         thumbCanvas.width = Math.max(8, w);
         thumbCanvas.height = Math.max(8, h);
+        if (thumbRenderer && thumbRenderer.isLost && thumbRenderer.isLost()) thumbRenderer = null;
         if (!thumbRenderer) thumbRenderer = createRenderer(thumbCanvas);
         if (!thumbRenderer) return '';
         thumbRenderer.setMesh(m);

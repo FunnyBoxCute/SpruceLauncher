@@ -287,7 +287,10 @@ async function installBuild(opts = {}, onLine) {
   if (!/^[0-9][0-9A-Za-z._-]*$/.test(version)) throw new Error('版本号无效');
   const args = ['install', version, '--json', '--yes', '--no-input'];
   if (opts.name && String(opts.name).trim()) args.push('--name', validateName(opts.name));
-  if (opts.loader) args.push('--loader');
+  const buildType = String(opts.type || '').toLowerCase();
+  if (buildType === 'gdk' || buildType === 'uwp') args.push('--type', buildType);
+  // UWP 版本不支持 LeviLamina（引擎只允许 GDK 安装 --loader）
+  if (opts.loader && buildType !== 'uwp') args.push('--loader');
   if (opts.isolation === false) args.push('--shared-data');
   if (opts.mirror && /^https?:\/\//i.test(String(opts.mirror))) args.push('--mirror', String(opts.mirror));
   const res = await cli(args, { timeout: 45 * 60 * 1000, onLine });

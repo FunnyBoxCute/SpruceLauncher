@@ -777,13 +777,16 @@
     const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
     const page = Math.min(Math.max(1, Math.floor(Number(es.buildPage) || 1)), totalPages);
     const shown = list.slice((page - 1) * pageSize, page * pageSize);
-    const installing = es.installing && es.installing.version;
+    const installingKey = es.installing ? `${es.installing.version}|${es.installing.type || ''}` : '';
     const rows = shown.map((b) => {
       const hasLoader = Array.isArray(b.loaderVersions) && b.loaderVersions.length > 0;
       const ch = b.channel === 'preview' ? '预览版' : (b.channel === 'beta' ? 'Beta' : '正式版');
       const date = String(b.released || '').slice(0, 10);
+      const btype = String(b.type || '').toLowerCase();
+      const rowKey = `${b.version}|${btype}`;
       const tags = [
-        `<span class="bde-tag">${esc(String(b.type || '').toUpperCase())}</span>`,
+        `<span class="bde-tag">${esc(btype.toUpperCase())}</span>`,
+        btype === 'uwp' ? '<span class="bde-tag ok" title="UWP 版本无需登录微软账号">无需登录</span>' : '<span class="bde-tag" title="由引擎校验正版微软账号">需登录正版</span>',
         `<span class="bde-tag">${esc(ch)}</span>`,
         hasLoader ? `<span class="bde-tag ok" title="可自动安装 LeviLamina；最新版本 ${attr(b.loaderVersions[0] || '')}">支持 LeviLamina</span>` : '',
         (b.installedAs && b.installedAs.length) ? `<span class="bde-tag">已装：${esc(b.installedAs.join('、'))}</span>` : '',
@@ -795,7 +798,7 @@
           <div class="bde-item-sub">${date ? `发布于 ${esc(date)}` : ''}${hasLoader ? ` · LeviLamina ${esc(b.loaderVersions.slice(0, 3).join(' / '))}${b.loaderVersions.length > 3 ? ` 等 ${b.loaderVersions.length} 个版本` : ''}` : ''}</div>
         </div>
         <div class="bde-item-acts">
-          <button class="btn btn-primary btn-sm" data-act="bd-eng-build-install" data-version="${attr(b.version)}" ${installing ? 'disabled' : ''}>${installing === b.version ? '安装中…' : '安装'}</button>
+          <button class="btn btn-primary btn-sm" data-act="bd-eng-build-install" data-version="${attr(b.version)}" data-type="${attr(btype)}" ${installingKey ? 'disabled' : ''}>${installingKey === rowKey ? '安装中…' : '安装'}</button>
         </div>
       </div>`;
     }).join('');
@@ -836,7 +839,7 @@
     if (eng.installed) {
       const acc = account || {};
       engBody = `<div class="bde-account-row">
-        <span class="bde-acc-status">微软账号：${acc.signedIn ? `已登录 <b>${esc(acc.gamertag || '')}</b>` : '未登录（安装 / 启动 GDK 版本需要登录拥有基岩版的正版微软账号）'}</span>
+        <span class="bde-acc-status">微软账号：${acc.signedIn ? `已登录 <b>${esc(acc.gamertag || '')}</b>` : '未登录（不再强制拦截：可直接尝试安装；GDK 版本仍由引擎要求登录正版账号，UWP 版本无需登录）'}</span>
         <div class="bde-item-acts">
           ${acc.signedIn ? '' : `<button class="btn btn-primary btn-sm" data-act="bd-eng-login" ${es.loggingIn ? 'disabled' : ''}>${es.loggingIn ? '请在系统弹窗中登录…' : '登录微软账号'}</button>`}
           <button class="btn btn-ghost btn-sm" data-act="bd-eng-refresh" ${es.loading ? 'disabled' : ''}>${es.loading ? '刷新中…' : '刷新状态'}</button>
@@ -875,7 +878,7 @@
       </div>
       <div class="bde-progress" id="bdEngOpWrap" ${busyOp ? '' : 'hidden'}><div class="bde-progress-text" id="bdEngOpStatus">${esc(busyOp ? busyOp.label : '')}</div></div>
       <div id="bdEngBuildList" class="bde-list">${P.bedrockEngineBuildRows(app)}</div>
-      <div class="bedrock-path">安装时由引擎从 Xbox CDN 下载对应版本（GDK / UWP）并创建独立实例（版本隔离），同一版本可装多份、多个版本可共存。安装 GDK 版本需要先登录拥有基岩版的正版微软账号；标注「支持 LeviLamina」的版本可自动安装加载器。</div>
+      <div class="bedrock-path">安装时由引擎从 Xbox CDN 下载对应版本（GDK / UWP）并创建独立实例（版本隔离），同一版本可装多份、多个版本可共存。前端不再因未登录而拦截安装：UWP 版本无需登录微软账号（可在搜索框输入 uwp 筛选），GDK 版本由引擎校验是否登录了拥有基岩版的正版微软账号，未登录时引擎会提示需要登录。标注「支持 LeviLamina」的版本可自动安装加载器（UWP 不支持）。</div>
     </div>`;
 
     const instRows = instances.length ? instances.map((it) => `<div class="bde-item">
@@ -1210,7 +1213,7 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">种子地图</h1>
-          <p class="page-sub">输入世界种子并选择游戏版本（Java 全部版本 / 基岩版最新），默认以 2D 地图显示 20×20 区块（400 个区块）的真实群系与结构标记（村庄、神殿、要塞、矿井等，按所选版本的世界生成算法计算），滚动鼠标滚轮缩放地图即可调整区块范围（放大范围变小、缩小范围变大，5×5 至 512×512），也可以直接打开本地存档查询。</p>
+          <p class="page-sub">输入世界种子并选择游戏版本（Java 全部版本 / 基岩版最新），默认以 2D 地图显示 20×20 区块（400 个区块）的真实群系与结构标记（村庄、神殿、要塞、矿井等，按所选版本的世界生成算法计算），滚动鼠标滚轮缩放地图即可调整区块范围（放大范围变小、缩小范围变大，最小 5×5、缩小无上限），也可以直接打开本地存档查询。</p>
         </div>
         <div class="page-head-actions">
           <button class="btn btn-ghost btn-sm" data-sm="random">随机种子</button>
@@ -1222,7 +1225,7 @@
           <button type="button" data-sm-mode="2d" class="${mode3d ? '' : 'active'}">2D 地图</button>
           ${allow3d ? `<button type="button" data-sm-mode="3d" class="${mode3d ? 'active' : ''}">3D 地形</button>` : ''}
         </div>
-        <span class="sm-mode-tip">${allow3d ? '2D 区块地图（默认 20×20 区块，滚轮缩放调整范围 5×5–512×512）· 3D 地形预览已开启（默认仍为 2D）' : '默认 2D 区块地图 · 20×20 区块默认范围 · 滚轮平滑缩放并调整区块范围（5×5–512×512）'}</span>
+        <span class="sm-mode-tip">${allow3d ? '2D 区块地图（默认 20×20 区块，滚轮缩放调整范围：最小 5×5、缩小无上限）· 3D 地形预览已开启（默认仍为 2D）' : '默认 2D 区块地图 · 20×20 区块默认范围 · 滚轮平滑缩放并调整区块范围（最小 5×5、缩小无上限）'}</span>
       </div>
       <div class="sm-controls">
         <div class="sm-field sm-field-seed">
@@ -1258,7 +1261,7 @@
           <button type="button" class="sm-chip-btn" data-sm="save" title="把当前画面保存为 PNG 图片">保存图片</button>
         </div>
         <div class="sm-legend" id="smLegend"></div>
-        <div class="sm-hint">${mode3d ? '左键拖动旋转 · 滚轮缩放 · 右键拖动平移 · 双击重置 · 悬停/点击图钉查看标记' : '滚轮缩放调整区块范围（放大变少 / 缩小变多）· 双击恢复 20×20 · 悬停/点击图钉查看标记'}</div>
+        <div class="sm-hint">${mode3d ? '左键拖动旋转 · 滚轮缩放 · 右键拖动平移 · 双击重置 · 悬停/点击图钉查看标记' : '拖动平移地图（拖到未加载区域按需加载）· 滚轮缩放视野（最小 5×5，缩小无上限）· 双击恢复 20×20 · 悬停/点击图钉查看标记'}</div>
         <div class="sm-notice" id="smNotice" hidden></div>
         <div class="sm-tip" id="smTip" hidden></div>
       </div>
@@ -1644,6 +1647,8 @@
     const sm3dOn = Boolean(s.settings && s.settings.seedmap3d);
     const vinylSize = Number.isFinite(Number(s.settings && s.settings.vinylSize)) ? Math.max(40, Math.min(160, Math.round(Number(s.settings.vinylSize)))) : 68;
     const newHomeOn = Boolean(s.settings && s.settings.newHomeMenu);
+    const layers3dOn = Boolean(s.settings && s.settings.skinLayers3d);
+    const ysmStyleOn = Boolean(s.settings && s.settings.ysmStyle);
     // 节日彩蛋：文案与贴图来自 festivals.js 注册表（如 4 月 1 日 → 标题「惊喜！」/ 卡片贴图）
     const festival = (() => { try { return (window.SpruceFestivals && window.SpruceFestivals.getActive()) || null; } catch { return null; } })();
     const expTitle = (festival && festival.experimentalTitle) || '实验性';
@@ -1652,14 +1657,28 @@
       <div class="settings-head"><span class="settings-title">${expTitle}</span><span class="settings-sub">节省内存</span></div>
       ${expImg ? `<div class="festival-deco"><img src="${attr(expImg)}" alt=""></div>` : ''}
       <div class="setting-row">
-        <div class="setting-label">新式菜单<div class="setting-desc">${newHomeOn ? '已开启：主菜单改为可旋转的 3D 玩家模型、日历与游玩记录、衣柜（可导入皮肤 PNG）。当前实例装有 YesSteveModel 时显示 YSM 模型，切到没有 YSM 的实例会恢复普通皮肤。' : '实验性：把主菜单换成新式主页——可旋转的 3D 玩家模型、日历与游玩记录、衣柜；实例装了 YesSteveModel 时显示 YSM 模型。'}</div></div>
+        <div class="setting-label">新式菜单</div>
         <div class="setting-control" style="justify-content:flex-end">
           <span class="setting-value">${newHomeOn ? '开启 · 3D 玩家模型 / 日历 / 衣柜' : '关闭（默认）'}</span>
           <button type="button" class="toggle ${newHomeOn ? 'on' : ''}" data-act="toggle-newhome" aria-label="新式菜单"></button>
         </div>
       </div>
       <div class="setting-row">
-        <div class="setting-label">Beta模式<div class="setting-desc">${betaOn ? '已开启：只允许启动 1.8 以下版本与使用 Java 8 及以下（更高版本已隐藏并被拒绝）；旧版本会把 64×64 皮肤转换成 64×32。' : '远古版本兼容；开启后只允许启动 1.8 以下版本、只使用 Java 8 及以下，旧版本会把 64×64 皮肤转换成 64×32。'}</div></div>
+        <div class="setting-label">3D皮肤层样式</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${layers3dOn ? '开启 · 外层皮肤按像素凸起为 3D 皮肤层' : '关闭（默认）'}</span>
+          <button type="button" class="toggle ${layers3dOn ? 'on' : ''}" data-act="toggle-skin-layers3d" aria-label="3D皮肤层样式"></button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">YSM样式</div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${ysmStyleOn ? '开启 · 衣柜与主页显示 YSM 模型（无需实例内安装）' : '关闭（默认）'}</span>
+          <button type="button" class="toggle ${ysmStyleOn ? 'on' : ''}" data-act="toggle-ysm-style" aria-label="YSM样式"></button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">Beta模式</div>
         <div class="setting-control" style="justify-content:flex-end">
           <span class="setting-value">${betaOn ? '开启 · 仅 1.8 以下版本 / Java 8 及以下' : '关闭（默认）'}</span>
           <button type="button" class="toggle ${betaOn ? 'on' : ''}" data-act="toggle-beta" aria-label="Beta模式"></button>
@@ -1701,7 +1720,7 @@
         </div>
       </div>
       <div class="setting-row">
-        <div class="setting-label">种子地图 3D 预览<div class="setting-desc">${sm3dOn ? '已开启：种子地图页可在 2D 地图与 3D 地形之间切换（默认仍是 2D）。' : '实验性功能，默认隐藏 3D；开启后种子地图页才会出现「2D 地图 / 3D 地形」切换。'}</div></div>
+        <div class="setting-label">种子地图 3D 预览</div>
         <div class="setting-control" style="justify-content:flex-end">
           <span class="setting-value">${sm3dOn ? '开启 · 可切换到 3D 地形' : '关闭（默认）· 仅 2D 区块地图'}</span>
           <button type="button" class="toggle ${sm3dOn ? 'on' : ''}" data-act="toggle-seedmap-3d" aria-label="种子地图 3D 预览"></button>
@@ -2133,7 +2152,7 @@
     // 添加衣服 / 模型只能从衣柜里进行，这里只保留更换皮肤与打开衣柜
     return `<button type="button" class="btn btn-soft nh-action" data-act="nh-change-skin"><span data-icon="shirt" data-icon-size="15"></span><span>更换皮肤</span></button>
         <button type="button" class="btn btn-ghost nh-action" data-act="nh-open-wardrobe"><span data-icon="hanger" data-icon-size="15"></span><span>打开衣柜${count ? `（${count}）` : ''}</span></button>
-        ${ysm ? `<div class="nh-ysm-note">当前实例已安装 YesSteveModel：衣柜显示 YSM 模型，添加模型请点「打开衣柜」里的「添加 YSM 模型」。</div>` : (count ? `<div class="nh-ysm-note nh-ysm-off">衣柜里已有 ${count} 件皮肤，点「打开衣柜」切换或继续添加。</div>` : '<div class="nh-ysm-note nh-ysm-off">还没有衣柜衣服？点「打开衣柜」，在衣柜里点「添加衣柜衣服」导入皮肤 PNG（64×64 或 64×32）。</div>')}`;
+        ${ysm ? `<div class="nh-ysm-note">${nh.ctx.ysm.launcherStyle ? '已开启 YSM 样式（实验性）：衣柜与主页显示 YSM 模型，模型保存在启动器数据目录，不需要实例内安装 YesSteveModel。' : '当前实例已安装 YesSteveModel：衣柜显示 YSM 模型，添加模型请点「打开衣柜」里的「添加 YSM 模型」。'}</div>` : (count ? `<div class="nh-ysm-note nh-ysm-off">衣柜里已有 ${count} 件皮肤，点「打开衣柜」切换或继续添加。</div>` : '<div class="nh-ysm-note nh-ysm-off">还没有衣柜衣服？点「打开衣柜」，在衣柜里点「添加衣柜衣服」导入皮肤 PNG（64×64 或 64×32）。</div>')}`;
   };
 
   P.newHome = function (app) {
@@ -2141,6 +2160,7 @@
     const nh = (s.newHome = s.newHome || {});
     const acc = s.accounts && s.accounts.active;
     const ysm = Boolean(nh.ctx && nh.ctx.ysm && nh.ctx.ysm.hasYsm);
+    const rotateOn = !s.settings || s.settings.nhAutoRotate !== false;
     const name = (acc && acc.name) || (nh.ctx && nh.ctx.accountName) || (s.selectedVersion || '玩家');
     let sub = '正在读取玩家模型…';
     if (nh.ctx) {
@@ -2169,7 +2189,10 @@
             <div class="nh-player-name" id="nhPlayerName">${esc(name)}</div>
             <div class="nh-player-sub" id="nhPlayerSub">${esc(sub)}</div>
           </div>
-          <div class="nh-drag-hint"><span data-icon="refresh" data-icon-size="13"></span>按住拖动旋转模型</div>
+          <div class="nh-drag-hint">
+            <button type="button" class="nh-rotate-btn" id="nhRotateBtn" data-act="nh-toggle-rotate" aria-pressed="${rotateOn}" title="点击切换皮肤是否自动旋转"><span class="nh-rotate-ic" data-icon="refresh" data-icon-size="13"></span><span id="nhRotateLabel">自动旋转：${rotateOn ? '开' : '关'}</span></button>
+            <span class="nh-drag-tip">按住拖动旋转模型</span>
+          </div>
         </div>
       </div>
     </section>`;

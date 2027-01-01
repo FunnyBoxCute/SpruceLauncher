@@ -167,6 +167,8 @@ function readIndex() {
         width: Number(s.width) || 64,
         height: Number(s.height) || 64,
         addedAt: Number(s.addedAt) || 0,
+        account: Boolean(s.account),
+        accountName: String(s.accountName || '').slice(0, 60),
       })) : [],
     };
   } catch {
@@ -201,6 +203,8 @@ function readSkinEntry(entry) {
       height: info ? info.height : 64,
       legacy: Boolean(info && info.height < 64),
       addedAt: entry.addedAt || 0,
+      account: Boolean(entry.account),
+      accountName: entry.accountName || '',
       dataUrl: `data:image/png;base64,${buf.toString('base64')}`,
     };
   } catch {
@@ -292,6 +296,41 @@ function removeSkin(file) {
 }
 
 // ---------------- 账号当前皮肤（下载并按 URL 缓存） ----------------
+
+function isPremiumAccount(account) {
+  return Boolean(account && (account.type === 'microsoft' || account.type === 'authlib'));
+}
+
+// 正版 / 皮肤站账号的当前皮肤自动加入衣柜（文件名按账号固定，换皮肤时覆盖更新，不改变用户已选中的衣柜皮肤）
+function syncAccountSkin(account, skin) {
+  if (!skin || !skin.dataUrl) return null;
+  const base = safeName(account && (account.name || account.id) || 'player', 'player').slice(0, 40) || 'player';
+  const file = `账号皮肤-${base}.png`;
+  const buf = Buffer.from(String(skin.dataUrl).replace(/^data:image\/png;base64,/, ''), 'base64');
+  if (!buf.length || !pngInfo(buf)) return null;
+  P.ensureDir(skinsDir());
+  const dest = path.join(skinsDir(), file);
+  let changed = true;
+  try { changed = !fs.readFileSync(dest).equals(buf); } catch { changed = true; }
+  if (changed) { try { fs.writeFileSync(dest, buf); } catch { return null; } }
+  const idx = readIndex();
+  const existing = idx.skins.find((x) => x.file === file) || null;
+  const now = Date.now();
+  const entry = {
+    file,
+    name: '账号当前皮肤',
+    variant: skin.variant === 'slim' ? 'slim' : 'classic',
+    width: Number(skin.width) || 64,
+    height: Number(skin.height) || 64,
+    addedAt: existing && existing.addedAt ? existing.addedAt : now,
+    account: true,
+    accountName: String((account && account.name) || '').slice(0, 60),
+  };
+  if (existing) idx.skins[idx.skins.indexOf(existing)] = entry;
+  else idx.skins.push(entry);
+  writeIndex(idx);
+  return { ...skin, name: '账号当前皮肤', source: 'account', file, accountName: entry.accountName };
+}
 
 async function fetchAccountSkin(skinUrl, cacheDir) {
   const url = String(skinUrl || '').trim();
@@ -507,36 +546,63 @@ function listYsmModels(ysmRoot) {
   return out;
 }
 
+function ysmStyleEnabled() {
+  try { return Boolean(S.getConfig().ysmStyle); } catch { return false; }
+}
+
+// 实验性 YSM 样式：模型放在启动器数据目录（wardrobe/ysm），不依赖任何实例里的 YesSteveModel
+function launcherYsmRoot() {
+  return path.join(wardrobeDir(), 'ysm');
+}
+
 function resolveYsmRoot(versionId) {
+  if (ysmStyleEnabled()) return launcherYsmRoot();
   return platformRoot(versionId || '').ysmRoot;
 }
 
 async function context({ versionId = '', account = null } = {}) {
   const idx = readIndex();
-  const skins = listSkins();
+  let skins = listSkins();
   const selectedSkin = idx.selectedSkin && skins.some((s) => s.file === idx.selectedSkin) ? idx.selectedSkin : '';
   let accountSkin = null;
   if (account && account.skinUrl) {
     const acc = await fetchAccountSkin(account.skinUrl);
-    if (acc) accountSkin = { ...acc, name: account.name || '账号皮肤', source: 'account', file: '' };
+    if (acc) {
+      if (isPremiumAccount(account)) {
+        // 正版 / 皮肤站皮肤：自动加入衣柜并排在第一位
+        const synced = syncAccountSkin(account, acc);
+        if (synced) {
+          accountSkin = synced;
+          skins = listSkins();
+          skins.sort((a, b) => (b.file === accountSkin.file ? 1 : 0) - (a.file === accountSkin.file ? 1 : 0));
+        }
+      }
+      if (!accountSkin) accountSkin = { ...acc, name: account.name || '账号皮肤', source: 'account', file: '' };
+    }
   }
   let currentSkin = null;
   if (selectedSkin) {
     const sel = skins.find((s) => s.file === selectedSkin);
-    if (sel) currentSkin = { dataUrl: sel.dataUrl, variant: sel.variant, name: sel.name, source: 'wardrobe', file: sel.file, legacy: sel.legacy };
+    if (accountSkin && accountSkin.file && selectedSkin === accountSkin.file) {
+      currentSkin = { ...accountSkin, legacy: Boolean(sel && sel.legacy) };
+    } else if (sel) {
+      currentSkin = { dataUrl: sel.dataUrl, variant: sel.variant, name: sel.name, source: 'wardrobe', file: sel.file, legacy: sel.legacy };
+    }
   } else if (accountSkin) {
     currentSkin = accountSkin;
   }
 
-  const { gameDir, ysmRoot } = platformRoot(versionId);
+  const ysmStyle = ysmStyleEnabled();
+  const { gameDir, ysmRoot: instYsmRoot } = platformRoot(versionId);
+  const ysmRoot = ysmStyle ? launcherYsmRoot() : instYsmRoot;
   const modJar = hasYsmMod(gameDir);
   const dirExists = fs.existsSync(ysmRoot);
-  const hasYsm = modJar || dirExists;
-  let ysm = { hasYsm: false, dir: ysmRoot, modJar: false, models: [], selected: '' };
+  const hasYsm = ysmStyle || modJar || dirExists;
+  let ysm = { hasYsm: false, dir: ysmRoot, modJar, launcherStyle: ysmStyle, models: [], selected: '' };
   if (hasYsm) {
     const models = listYsmModels(ysmRoot);
     const selected = idx.selectedYsm && models.some((m) => m.id === idx.selectedYsm) ? idx.selectedYsm : (models[0] ? models[0].id : '');
-    ysm = { hasYsm: true, dir: ysmRoot, modJar, models, selected };
+    ysm = { hasYsm: true, dir: ysmRoot, modJar, launcherStyle: ysmStyle, models, selected };
   }
   return {
     versionId,
@@ -546,6 +612,7 @@ async function context({ versionId = '', account = null } = {}) {
     currentSkin,
     accountSkin,
     accountName: account ? (account.name || '') : '',
+    ysmStyle,
     ysm,
   };
 }
@@ -706,7 +773,8 @@ function importYsm({ versionId = '', paths = [], mode = 'file' } = {}) {
 
 module.exports = {
   wardrobeDir, skinsDir, indexFile, listSkins, importSkin, selectSkin, removeSkin,
-  fetchAccountSkin, context, listYsmModels, ysmData, selectYsm, importYsm,
+  fetchAccountSkin, syncAccountSkin, isPremiumAccount, context, listYsmModels, ysmData, selectYsm, importYsm,
+  launcherYsmRoot, ysmStyleEnabled,
   platformRoot, hasYsmMod, detectVariant, pngInfo, validSkinSize, decodePng, parseYsmTextMeta,
   safeName, uniquePath,
 };
