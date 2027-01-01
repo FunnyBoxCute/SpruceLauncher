@@ -26,6 +26,36 @@ const INDEX_URL = 'https://horizon-rust.github.io/horizon-mods/index.json';
 const GAME_BASE = '26.4.1';
 const VERSION_PREFIX = 'Rust-';
 
+// GitHub 加速镜像：与自动更新（selfupdate.js）共用同一组默认前缀；设置项 updateProxy 非空时优先自定义前缀。
+const MIRROR_PREFIXES = [
+  'https://hk.gh-proxy.com/',
+  'https://cdn.gh-proxy.com/',
+  'https://edgeone.gh-proxy.com/',
+  'https://gh-proxy.com/',
+  'https://ghfast.top/',
+];
+
+function mirrorPrefix() {
+  const cfg = getConfig() || {};
+  const s = String(cfg.updateProxy || '').trim();
+  if (!/^https?:\/\//i.test(s)) return '';
+  return s.endsWith('/') ? s : `${s}/`;
+}
+
+/** 下载候选地址：GitHub 资源走自定义前缀或内置镜像，最后回退官方直连；其它域名原样返回 */
+function mirrorCandidates(url) {
+  const src = String(url || '');
+  if (!src) return [];
+  if (!/^https:\/\/(?:github\.com|objects\.githubusercontent\.com|raw\.githubusercontent\.com)\//i.test(src)) return [src];
+  const out = [];
+  const push = (u) => { if (u && !out.includes(u)) out.push(u); };
+  const custom = mirrorPrefix();
+  if (custom) push(`${custom}${src}`);
+  else for (const prefix of MIRROR_PREFIXES) push(`${prefix}${src}`);
+  push(src);
+  return out;
+}
+
 const KIND_LABELS = {
   mod: '模组', 'native-mod': '原生模组', shader: '光影', shaderpack: '光影',
   resourcepack: '资源包', modpack: '整合包', datapack: '数据包',
@@ -119,7 +149,7 @@ async function fetchJsonWithRetry(url, { attempts = 5, timeout = 15000 } = {}) {
  * 下载文件：写到 <dest>.part，失败自动重试并断点续传（GitHub Release 资产支持 Range），
  * 全部收完再原子改名为 dest。返回 { size }。
  */
-async function downloadFile(url, dest, { onProgress, timeout = 900000, attempts = 5 } = {}) {
+async function downloadFile(url, dest, { onProgress, timeout = 900000, attempts = 5, label = 'Horizon 运行时' } = {}) {
   P.ensureDir(path.dirname(dest));
   const tmp = `${dest}.part`;
   let lastErr = null;
@@ -187,7 +217,55 @@ async function downloadFile(url, dest, { onProgress, timeout = 900000, attempts 
       clearTimeout(timer);
     }
   }
-  throw new Error(`下载 Horizon 运行时失败：${(lastErr && lastErr.message) || lastErr || '未知错误'}`);
+  throw new Error(`下载${label}失败：${(lastErr && lastErr.message) || lastErr || '未知错误'}`);
+}
+
+/** 依次尝试镜像 / 自定义前缀 / 官方直连读取文本（SHA256SUMS 等小文件） */
+async function fetchTextWithMirrors(url, { timeout = 20000, attempts = 2 } = {}) {
+  for (const cand of mirrorCandidates(url)) {
+    for (let i = 0; i < attempts; i += 1) {
+      Cancel.check();
+      try {
+        const res = await rawFetch(cand, { timeout });
+        if (res && res.ok) {
+          const text = await res.text();
+          if (text && text.trim()) return text;
+        }
+      } catch (err) {
+        if (Cancel.isCancelError && Cancel.isCancelError(err)) throw err;
+      }
+    }
+  }
+  return '';
+}
+
+/**
+ * 通过镜像候选依次下载到 dest：每个候选校验 SHA-256（若提供），失败/内容不对就换下一个镜像，
+ * 最后回退 GitHub 官方直连。返回 { size, mirror }。
+ */
+async function downloadWithMirrors(url, dest, { expectedSha = '', onProgress, label = 'Horizon 运行时', attempts = 2, timeout = 900000 } = {}) {
+  const candidates = mirrorCandidates(url);
+  let lastErr = null;
+  for (const cand of candidates) {
+    Cancel.check();
+    try {
+      await downloadFile(cand, dest, { onProgress, attempts, timeout, label });
+      if (expectedSha) {
+        const actual = sha256File(dest);
+        if (actual !== expectedSha) {
+          throw new Error(`SHA-256 校验失败（期望 ${expectedSha.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…）`);
+        }
+      }
+      const size = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
+      return { size, mirror: cand !== url };
+    } catch (err) {
+      if (Cancel.isCancelError && Cancel.isCancelError(err)) throw err;
+      lastErr = err;
+      try { fs.rmSync(`${dest}.part`, { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(dest, { force: true }); } catch { /* ignore */ }
+    }
+  }
+  throw lastErr || new Error(`下载${label}失败`);
 }
 
 // ---------------- 运行时（官方 horizon-launcher） ----------------
@@ -273,25 +351,26 @@ async function ensureRuntime(onProgress) {
     if (!fileAsset) throw new Error(`Horizon 官方启动器没有提供当前平台的包（${asset.name}）`);
     let expectedSha = '';
     if (sumsAsset) {
-      try {
-        const res = await rawFetch(sumsAsset.browser_download_url, { timeout: 30000 });
-        if (res.ok) {
-          const text = await res.text();
-          const line = text.split(/\r?\n/).find((l) => l.trim().endsWith(asset.name));
-          if (line) expectedSha = line.trim().split(/\s+/)[0].toLowerCase();
-        }
-      } catch { /* 校验清单下载失败时仍继续，仅在校验值和实际不一致时报错 */ }
+      const text = await fetchTextWithMirrors(sumsAsset.browser_download_url, { timeout: 20000, attempts: 2 }).catch(() => '');
+      if (text) {
+        const line = text.split(/\r?\n/).find((l) => l.trim().endsWith(asset.name));
+        if (line) expectedSha = line.trim().split(/\s+/)[0].toLowerCase();
+      }
     }
     const dlDir = P.ensureDir(path.join(runtimeRoot(), 'download'));
     const archive = path.join(dlDir, asset.name);
     if (onProgress) onProgress({ stage: 'download', received: 0, total: Number(fileAsset.size) || 0, message: '下载 Horizon 运行时…' });
     if (!fs.existsSync(archive) || (expectedSha && sha256File(archive) !== expectedSha)) {
-      await downloadFile(fileAsset.browser_download_url, archive, {
-        timeout: 900000,
+      const dl = await downloadWithMirrors(fileAsset.browser_download_url, archive, {
+        expectedSha,
+        label: ' Horizon 运行时',
+        timeout: 600000,
+        attempts: 2,
         onProgress: (p) => { if (onProgress) onProgress({ stage: 'download', received: p.received, total: p.total || Number(fileAsset.size) || 0, message: `下载 Horizon 运行时 ${mb(p.received)} / ${mb(p.total || fileAsset.size)} MB` }); },
       });
-    }
-    if (expectedSha) {
+      const finalTotal = dl.size || Number(fileAsset.size) || 0;
+      if (onProgress) onProgress({ stage: 'download', received: finalTotal, total: finalTotal, message: `Horizon 运行时下载完成${dl.mirror ? '（镜像加速）' : ''}` });
+    } else if (expectedSha) {
       const actual = sha256File(archive);
       if (actual !== expectedSha) throw new Error(`Horizon 运行时校验失败（SHA-256 不一致：期望 ${expectedSha.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…）`);
     }
@@ -718,6 +797,65 @@ async function getProject(projectId) {
 
 // ---------------- 模组 / 光影安装 ----------------
 
+function packKindOf(proj) {
+  const k = proj && proj.kind;
+  if (k === 'shader' || k === 'shaderpack') return 'shader';
+  if (k === 'resourcepack') return 'resource';
+  return '';
+}
+
+/**
+ * 光影 / 资源包：自己通过镜像候选下载（GitHub 资源走加速前缀并校验 SHA-256），
+ * 再用官方 CLI 的 `packs add` 本地安装并启用，绕开官方 CLI 直连 GitHub Releases 的不稳定。
+ */
+async function installPackViaMirror(proj, target, report) {
+  const packKind = packKindOf(proj);
+  if (!packKind) return null;
+  const ver = latestVersionOf(proj);
+  const f = ver && ver.file;
+  if (!f || !f.url || !f.name) return null;
+  const title = proj.name || proj.id || '';
+  const safe = String(f.name).replace(/[^\w.\-+@]/g, '_');
+  const dir = path.join(P.cacheDir(), 'horizon', 'packs');
+  P.ensureDir(dir);
+  const dest = path.join(dir, safe);
+  const total = Number(f.size) || 0;
+  const hasMirror = mirrorCandidates(f.url).length > 1;
+  report({ phase: 'fetch', percent: 6, name: title, message: `下载 ${f.name}${hasMirror ? '（镜像优先）' : ''}…` });
+  const got = await downloadWithMirrors(f.url, dest, {
+    expectedSha: String(f.sha256 || '').toLowerCase(),
+    label: ` ${title}`,
+    timeout: 600000,
+    attempts: 2,
+    onProgress: (p) => {
+      const tot = p.total || total || 0;
+      const pct = tot ? 6 + Math.floor((p.received / tot) * 60) : 20;
+      report({ phase: 'fetch', percent: Math.min(70, pct), name: title, message: `下载 ${f.name} ${mb(p.received)} / ${mb(tot)} MB${hasMirror ? '（镜像优先）' : ''}` });
+    },
+  });
+  Cancel.check();
+  report({ phase: 'install', percent: 76, name: title, message: '安装到 Horizon 实例…' });
+  const add = await runCli(['packs', 'add', dest, '--instance', target.instance, '--json'], { timeout: 180000 });
+  try { fs.rmSync(dest, { force: true }); } catch { /* ignore */ }
+  if (add.code !== 0) throw new Error(cleanCliError(add.stderr, add.stdout) || `安装失败（退出码 ${add.code}）`);
+  const parsed = parseJsonLoose(add.stdout);
+  const arr = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+  const items = [];
+  const enabled = [];
+  for (const it of arr) {
+    const file = String((it && it.file) || f.name).replace(/\\/g, '/');
+    const kind = it && it.kind === 'resource' ? 'resource' : (it && it.kind === 'shader' ? 'shader' : packKind);
+    const itemTitle = (it && it.title) || title;
+    const full = `${kind === 'shader' ? 'shaderpacks' : 'resourcepacks'}/${file}`;
+    items.push({ file: full, title: itemTitle, kind, version: (ver && ver.version) || '', mirror: Boolean(got.mirror) });
+    report({ phase: 'enable', percent: 88, name: title, message: kind === 'shader' ? '启用光影包…' : '启用资源包…' });
+    const on = await runCli(['packs', 'on', file, '--kind', kind, '--instance', target.instance, '--json'], { timeout: 120000 });
+    enabled.push({ file: full, kind, ok: on.code === 0, title: itemTitle });
+  }
+  if (!items.length) throw new Error('Horizon 没有返回安装结果');
+  return { items, enabled, mirror: Boolean(got.mirror), version: (ver && ver.version) || '' };
+}
+
 async function installMod({ projectId, versionId } = {}, { onProgress } = {}) {
   const report = (p) => { if (onProgress) onProgress(p); };
   const target = targetOf(versionId);
@@ -730,6 +868,20 @@ async function installMod({ projectId, versionId } = {}, { onProgress } = {}) {
     proj = idx.projects.find((x) => x.id === projectId) || null;
   } catch { /* 索引取不到也让官方 CLI 自己尝试 */ }
   const title = proj ? (proj.name || projectId) : projectId;
+  // 光影 / 资源包：镜像下载 + 本地 packs add 优先；失败再回退官方 CLI
+  if (packKindOf(proj)) {
+    try {
+      report({ phase: 'fetch', percent: 4, name: title, message: '准备下载…' });
+      const viaMirror = await installPackViaMirror(proj, target, report);
+      if (viaMirror) {
+        report({ phase: 'done', percent: 100, name: title, message: '安装完成' });
+        return { projectId, title, target, items: viaMirror.items, enabled: viaMirror.enabled, mirror: viaMirror.mirror, version: viaMirror.version };
+      }
+    } catch (err) {
+      if (Cancel.isCancelError && Cancel.isCancelError(err)) throw err;
+      report({ phase: 'fetch', percent: 5, name: title, message: '镜像下载未成功，改由 Horizon 官方 CLI 尝试…' });
+    }
+  }
   report({ phase: 'fetch', percent: 5, name: title, message: '向 Horizon 官方目录请求下载…' });
   Cancel.check();
   const r = await runCli(['mods', 'install', projectId, '--instance', target.instance, '--source', 'horizon', '--json'], { timeout: 3600000 });
@@ -763,7 +915,7 @@ async function installed(versionId) {
 }
 
 module.exports = {
-  GAME_BASE, VERSION_PREFIX, INDEX_URL,
+  GAME_BASE, VERSION_PREFIX, INDEX_URL, MIRROR_PREFIXES, mirrorPrefix, mirrorCandidates,
   platformAsset, runtimeRoot, runtimeExePath, runtimeInfo, ensureRuntime,
   listVersions, installVersion, horizonVersionId, targets, targetOf, ensureInstance,
   accountStatus, buildLaunchSpec, runCli, cliJson,

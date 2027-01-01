@@ -539,13 +539,15 @@
     const installedDates = new Set(targets.map((t) => t.date));
     const installing = s.install && s.install.active && s.install.loader === 'horizon';
     const rt = st.runtime || {};
-    const acc = st.account || {};
+    const acc = st.account || null;
     const runtimeText = rt.ready
       ? `运行时已就绪${rt.version ? ` · horizon-launcher ${esc(rt.version)}` : ''}`
-      : (rt.loading ? '正在准备运行时…' : '安装版本时会自动下载官方 Horizon 运行时（约 30MB，校验 SHA-256）');
-    const accountText = acc.signedIn
-      ? `已登录正版账号：${esc(acc.name || '')}`
-      : '尚未登录正版账号：首次启动时会在启动日志里给出登录链接与验证码，按提示在浏览器完成登录后再点一次启动即可。';
+      : (st.runtimeChecking ? '正在检查运行时…' : '安装版本时会自动下载官方 Horizon 运行时（约 30MB，校验 SHA-256）');
+    let accountText;
+    if (st.accountChecking || !acc) accountText = '正在检查 Horizon 账号登录状态…';
+    else if (acc.error) accountText = `无法读取 Horizon 账号状态：${esc(String(acc.error))}（可点「刷新列表」重试）`;
+    else if (acc.signedIn) accountText = `已登录正版账号：${esc(acc.name || '')}`;
+    else accountText = '尚未登录 Horizon 正版账号：首次启动时会在启动日志里给出登录链接与验证码，按提示在浏览器完成登录后再点一次启动即可。';
     let body = '';
     if (st.loading && !list.length) body = window.Components.loading('正在获取 Horizon 版本列表…');
     else if (st.error && !list.length) {
@@ -1830,7 +1832,7 @@
         </div>
 
         <div class="settings-card">
-          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.2.0'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
+          <div class="settings-head"><span class="settings-title">关于</span><span class="settings-sub">${esc((() => { const raw = String(s.info ? s.info.version : '1.2.1'); return /^v/i.test(raw) ? raw : (/^\d/.test(raw) ? `v${raw}` : raw); })())}</span></div>
           <div class="setting-row">
             <div class="setting-label">自动检查更新</div>
             <div class="setting-control" style="justify-content:flex-end">

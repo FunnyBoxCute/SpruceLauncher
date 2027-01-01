@@ -44,7 +44,7 @@
     hzMods: { items: [], total: 0, offset: 0, page: 1, limit: 20, loading: false, error: '' },
     hzTargets: [],
     hzTarget: '',
-    hzRust: { loading: false, error: '', list: [], runtime: {}, account: {} },
+    hzRust: { loading: false, error: '', list: [], runtime: {}, account: null, runtimeChecking: false, accountChecking: false },
     cfEditing: false,
     installedMods: [],
     bedrock: null,
@@ -2768,23 +2768,37 @@
     })();
   }
 
+  // 运行时 / 账号状态单独并行读取：不被较慢的版本列表请求阻塞，避免列表加载中或失败时误显示「未登录」
+  App.refreshRustStatus = function () {
+    const st = State.hzRust;
+    if (!st) return Promise.resolve();
+    const repaint = () => { if (State.page === 'downloads' && State.downloadTab === 'rust') renderDownloadPanel(); };
+    st.runtimeChecking = true;
+    st.accountChecking = true;
+    repaint();
+    const pr = (api.horizon && api.horizon.runtime ? api.horizon.runtime() : Promise.resolve({ ready: false }))
+      .then((r) => { st.runtime = r || {}; })
+      .catch(() => { st.runtime = { ready: false, error: true }; })
+      .then(() => { st.runtimeChecking = false; repaint(); });
+    const pa = (api.horizon && api.horizon.account ? api.horizon.account() : Promise.resolve({ signedIn: false, name: '' }))
+      .then((a) => { st.account = (a && typeof a === 'object') ? a : { signedIn: false, name: '' }; })
+      .catch((err) => { st.account = { error: String((err && err.message) || err || '账号状态读取失败') }; })
+      .then(() => { st.accountChecking = false; repaint(); });
+    return Promise.all([pr, pa]);
+  };
+
   App.loadRustPanel = async function (force = false) {
     const st = State.hzRust;
     if (!st) return;
+    const statusPromise = App.refreshRustStatus();
     if (st.loading) return;
-    if (!force && Array.isArray(st.list) && st.list.length) return;
+    if (!force && Array.isArray(st.list) && st.list.length) { await statusPromise; return; }
     st.loading = true;
     st.error = '';
     if (State.page === 'downloads' && State.downloadTab === 'rust') renderDownloadPanel();
     try {
-      const [list, runtime, account] = await Promise.all([
-        api.loaders.versions('26.4.1', 'horizon'),
-        api.horizon && api.horizon.runtime ? api.horizon.runtime().catch(() => ({})) : Promise.resolve({}),
-        api.horizon && api.horizon.account ? api.horizon.account().catch(() => ({ signedIn: false, name: '' })) : Promise.resolve({ signedIn: false, name: '' }),
-      ]);
+      const list = await api.loaders.versions('26.4.1', 'horizon');
       st.list = Array.isArray(list) ? list : [];
-      st.runtime = runtime || {};
-      st.account = account || {};
       st.error = '';
     } catch (err) {
       st.error = window.U.errText ? window.U.errText(err) : String((err && err.message) || err);
