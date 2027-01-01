@@ -3891,6 +3891,7 @@ html.ui-solid.tc-white:not(.theme-active) .sidebar-drop-overlay { background: #1
   gap: 7px;
   padding: 18px 0 8px;
 }
+.list-pagination { padding: 12px 0 4px; }
 .pg-btn {
   min-width: 34px;
   height: 34px;

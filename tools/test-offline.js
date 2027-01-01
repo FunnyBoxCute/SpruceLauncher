@@ -1774,6 +1774,135 @@ group('Beta模式：1.7 之前版本识别与旧版资源展开', () => {
   });
 });
 
+// ---------------- Beta模式：1.8 以下版本限制与旧版皮肤（1.2.4） ----------------
+group('Beta模式：1.8 以下版本判断与 64×64 → 64×32 旧版皮肤', () => {
+  const Legacy = require(path.join(ROOT, 'src', 'main', 'lib', 'legacy'));
+  test('isBelow18Version 识别 1.0–1.7.10 / 远古版本 / 旧快照 / 分支', () => {
+    for (const id of ['1.0', '1.2.5', '1.5.2', '1.6.4', '1.7.2', '1.7.10', '1.7.10-Forge10.13.4.1614', '1.7.10-Forge_14.23.5.2847', 'b1.7.3', 'a1.2.6', 'inf-20100618', 'c0.30_01c', 'rd-132211', '13w36a', '12w50a', '1.7.10 LiteLoader']) {
+      assert.equal(Legacy.isBelow18Version(id), true, id + ' 应视为 1.8 以下');
+    }
+    assert.equal(Legacy.isBelow18Version('b1.7.3', { type: 'old_beta' }), true);
+    assert.equal(Legacy.isBelow18Version('我的旧版', { _spruceBaseVersion: '1.7.10' }), true);
+    assert.equal(Legacy.isBelow18Version('我的整合', { inheritsFrom: '1.6.4' }), true);
+    assert.equal(Legacy.isBelow18Version('我的旧版', { releaseTime: '2013-09-19T00:00:00+00:00' }), true);
+  });
+  test('isBelow18Version 不误判 1.8 及以上版本', () => {
+    for (const id of ['1.8', '1.8.9', '1.8.9-Forge', '1.9', '1.12.2', '1.16.5', '1.20.1', '1.21.11-Fabric', '26.1.2', '14w02a', '14w03a', '23w31a']) {
+      assert.equal(Legacy.isBelow18Version(id), false, id + ' 不应视为 1.8 以下');
+    }
+    assert.equal(Legacy.isBelow18Version('我的现代整合', { _spruceBaseVersion: '1.20.1' }), false);
+    assert.equal(Legacy.isBelow18Version('我的现代整合', { releaseTime: '2023-06-12T13:25:51+00:00' }), false);
+    assert.equal(Legacy.isBelow18Version('Bedrock'), false);
+    assert.equal(Legacy.isBelow18Version(''), false);
+  });
+  test('cropSkinToLegacy 取 64×64 皮肤上半部分得到 64×32，HD 皮肤按比例采样', () => {
+    // 每个像素写入 (x, y, 255, 255) 便于核对取样位置
+    const make = (w, h) => {
+      const buf = Buffer.alloc(w * h * 4);
+      for (let y = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+          const i = (y * w + x) * 4;
+          buf[i] = x & 255;
+          buf[i + 1] = y & 255;
+          buf[i + 2] = 0xab;
+          buf[i + 3] = 0xff;
+        }
+      }
+      return buf;
+    };
+    const s64 = make(64, 64);
+    const out = Legacy.cropSkinToLegacy({ width: 64, height: 64, data: s64 });
+    assert.equal(out.width, 64);
+    assert.equal(out.height, 32);
+    assert.equal(out.data.length, 64 * 32 * 4);
+    assert.deepEqual(out.data, s64.subarray(0, 64 * 32 * 4), '64×64 的上半部分应与旧版 64×32 布局一致');
+    // 128×128（2 倍 HD）：每个像素取源 (2x, 2y)，且只取上半部分（y < 64）
+    const s128 = make(128, 128);
+    const hd = Legacy.cropSkinToLegacy({ width: 128, height: 128, data: s128 });
+    assert.equal(hd.width, 64);
+    assert.equal(hd.height, 32);
+    const px = (buf, w, x, y) => { const i = (y * w + x) * 4; return [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]; };
+    assert.deepEqual(px(hd.data, 64, 10, 5), px(s128, 128, 20, 10));
+    assert.deepEqual(px(hd.data, 64, 63, 31), px(s128, 128, 126, 62));
+    // 非法尺寸
+    assert.equal(Legacy.cropSkinToLegacy({ width: 32, height: 32, data: Buffer.alloc(32 * 32 * 4) }), null);
+    assert.equal(Legacy.cropSkinToLegacy(null), null);
+    // 无 Electron 环境下 convertSkinPngToLegacy 安全返回 null
+    assert.equal(Legacy.convertSkinPngToLegacy(Buffer.from([1, 2, 3])), null);
+  });
+  test('applyLegacySkinToJar / restoreLegacySkinJar 写入旧版默认皮肤并可还原', () => {
+    const AdmZip = require('adm-zip');
+    const root = fs.mkdtempSync(path.join(tmpRoot, 'legacy-skin-'));
+    const jarPath = path.join(root, '1.7.10.jar');
+    const backupRoot = path.join(root, 'backup');
+    const origSteve = Buffer.from('ORIGINAL-STEVE');
+    const origAlex = Buffer.from('ORIGINAL-ALEX');
+    const origChar = Buffer.from('ORIGINAL-CHAR');
+    const z = new AdmZip();
+    z.addFile('assets/minecraft/textures/entity/steve.png', origSteve);
+    z.addFile('assets/minecraft/textures/entity/alex.png', origAlex);
+    z.addFile('char.png', origChar);
+    z.addFile('net/minecraft/client/Minecraft.class', Buffer.from('CLASS'));
+    z.writeZip(jarPath);
+    const skin1 = Buffer.from('LEGACY-SKIN-64x32-ONE');
+    const r1 = Legacy.applyLegacySkinToJar({ jarPath, versionId: '1.7.10', skinBuffer: skin1, backupRoot });
+    assert.equal(r1.changed, 3);
+    assert.deepEqual(r1.entries.sort(), ['assets/minecraft/textures/entity/alex.png', 'assets/minecraft/textures/entity/steve.png', 'char.png']);
+    let zz = new AdmZip(jarPath);
+    assert.deepEqual(zz.getEntry('assets/minecraft/textures/entity/steve.png').getData(), skin1);
+    assert.deepEqual(zz.getEntry('assets/minecraft/textures/entity/alex.png').getData(), skin1);
+    assert.deepEqual(zz.getEntry('char.png').getData(), skin1);
+    assert.equal(zz.getEntry('net/minecraft/client/Minecraft.class').getData().toString(), 'CLASS', '其它条目不受影响');
+    const backupFile = Legacy.legacySkinBackupFile('1.7.10', backupRoot);
+    assert.ok(fs.existsSync(backupFile), '应保存原始皮肤备份');
+    // 再次写入新皮肤：备份仍保留最初的原皮肤
+    const skin2 = Buffer.from('LEGACY-SKIN-64x32-TWO');
+    const r2 = Legacy.applyLegacySkinToJar({ jarPath, versionId: '1.7.10', skinBuffer: skin2, backupRoot });
+    assert.equal(r2.changed, 3);
+    zz = new AdmZip(jarPath);
+    assert.deepEqual(zz.getEntry('assets/minecraft/textures/entity/steve.png').getData(), skin2);
+    const backup = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
+    assert.equal(Buffer.from(backup.entries['assets/minecraft/textures/entity/steve.png'], 'base64').toString(), 'ORIGINAL-STEVE');
+    // 还原
+    const rr = Legacy.restoreLegacySkinJar({ jarPath, versionId: '1.7.10', backupRoot });
+    assert.equal(rr.restored, 3);
+    zz = new AdmZip(jarPath);
+    assert.deepEqual(zz.getEntry('assets/minecraft/textures/entity/steve.png').getData(), origSteve);
+    assert.deepEqual(zz.getEntry('assets/minecraft/textures/entity/alex.png').getData(), origAlex);
+    assert.deepEqual(zz.getEntry('char.png').getData(), origChar);
+    assert.equal(fs.existsSync(backupFile), false, '还原后删除备份');
+    assert.equal(Legacy.restoreLegacySkinJar({ jarPath, versionId: '1.7.10', backupRoot }).restored, 0, '再次还原无操作');
+    // 没有默认皮肤条目的 jar：跳过且不写备份
+    const jar2 = path.join(root, 'bedrock-only.jar');
+    const z2 = new AdmZip();
+    z2.addFile('other.txt', Buffer.from('x'));
+    z2.writeZip(jar2);
+    const r3 = Legacy.applyLegacySkinToJar({ jarPath: jar2, versionId: '1.7.10', skinBuffer: skin1, backupRoot });
+    assert.equal(r3.changed, 0);
+    assert.ok(r3.skipped);
+    assert.equal(fs.existsSync(backupFile), false);
+    // 文件不存在时不抛错
+    const r4 = Legacy.applyLegacySkinToJar({ jarPath: path.join(root, 'nope.jar'), versionId: '1.7.10', skinBuffer: skin1, backupRoot });
+    assert.equal(r4.changed, 0);
+  });
+  test('启动链路：Beta模式 拦截高版本 / 高版本 Java，关闭 Beta模式 还原旧版皮肤', () => {
+    const launchSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'lib', 'launch.js'), 'utf8');
+    assert.ok(launchSrc.includes('isBelow18Version(versionId, merged)'), '启动前应按 1.8 限制版本');
+    assert.ok(launchSrc.includes('BETA_JAVA') && /preferred\.major > 8/.test(launchSrc), '应拒绝 Java 8 以上的 Java');
+    assert.ok(launchSrc.includes('applyLegacySkinToJar') && launchSrc.includes('convertSkinPngToLegacy'), 'Beta模式 下应转换并写入旧版皮肤');
+    assert.ok(launchSrc.includes('restoreLegacySkinJar'), '关闭 Beta模式 应还原旧版皮肤');
+    assert.ok(launchSrc.includes('请先在「设置 → 更多」关闭 Beta模式后再启动'), '拒绝提示应引导关闭 Beta模式');
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes("handle('bedrock:launch'") && mainSrc.includes("handle('bedrock-engine:launch'"), '基岩版启动入口存在');
+    assert.ok((mainSrc.match(/betaMode\) throw new Error/g) || []).length >= 2, '基岩版 Ja 启动应在 Beta模式 下拒绝并提示');
+    const pagesSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'pages.js'), 'utf8');
+    assert.ok(pagesSrc.includes('javasAll.filter((j) => Number(j.major) <= 8)'), 'Beta模式 应隐藏 Java 8 以上的 Java');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'app.js'), 'utf8');
+    assert.ok(appSrc.includes('需要关闭 Beta 模式'), '渲染层应提示关闭 Beta模式');
+    assert.ok(appSrc.includes('betaVersionBlockMessage') && appSrc.includes('betaJavaBlockMessage'), '渲染层应有版本与 Java 拦截');
+  });
+});
+
 group('主题包音效与音乐盒（Sfx 渲染层配置）', () => {
   require(path.join(ROOT, 'src', 'renderer', 'js', 'sound.js'));
   const Sfx = globalThis.Sfx;
@@ -2067,11 +2196,13 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
 
   test('结构标记：1.12.2 不出现后续版本结构，1.21.4 结构齐全且与真实坐标一致', async () => {
     await ready;
+    const square = (n) => ({ cMin: -n / 2, cMax: n / 2 - 1, rMin: -n / 2, rMax: n / 2 - 1 });
     // 1.12.2：只有 1.12 及以前的结构
     const m12 = SM.createMap({ seed: '云杉', version: 'java:1.12.2', chunks: 512 });
     assert.equal(m12.mc, 15);
+    const k12 = SM.collectMarkers(m12, square(512), { cache: new Map() });
     const t12 = {};
-    for (const m of m12.markers) t12[m.type] = (t12[m.type] || 0) + 1;
+    for (const m of k12) t12[m.type] = (t12[m.type] || 0) + 1;
     for (const k of ['outpost', 'ocean_ruins', 'shipwreck', 'buried_treasure', 'ruined_portal', 'desert_well', 'trail_ruins', 'trial_chambers', 'ancient_city', 'amethyst_geode']) {
       assert.equal(t12[k], undefined, `1.12.2 地图上不应出现 ${k}`);
     }
@@ -2084,8 +2215,9 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     // 同一份 1.21.4：新旧结构齐全
     const m28 = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 512 });
     assert.equal(m28.mc, 28);
+    const k28 = SM.collectMarkers(m28, square(512), { cache: new Map() });
     const t28 = {};
-    for (const m of m28.markers) t28[m.type] = (t28[m.type] || 0) + 1;
+    for (const m of k28) t28[m.type] = (t28[m.type] || 0) + 1;
     assert.equal(t28.spawn, 1);
     assert.equal(t28.slime, undefined, '史莱姆区块由独立覆盖层绘制，不进入图钉列表');
     assert.ok(t28.village >= 5 && t28.outpost >= 3 && t28.monument >= 3, '1.21.4 地面结构数量异常');
@@ -2093,7 +2225,7 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     assert.ok(t28.trail_ruins >= 1 && t28.desert_well >= 1 && t28.trial_chambers >= 10 && t28.ancient_city >= 1 && t28.amethyst_geode >= 100, '1.21.4 新结构数量异常');
     assert.ok(t28.stronghold >= 3 && t28.mineshaft >= 10, '1.21.4 要塞 / 矿井数量异常');
     const keys = new Set(SM.MARKERS.map((m) => m.key));
-    for (const m of m28.markers) {
+    for (const m of k28) {
       assert.ok(keys.has(m.type), `未知标记类型 ${m.type}`);
       assert.ok(Number.isInteger(m.col) && m.col >= 0 && m.col < m28.size, `${m.type} col 越界 ${m.col}`);
       assert.ok(Number.isInteger(m.row) && m.row >= 0 && m.row < m28.size, `${m.type} row 越界 ${m.row}`);
@@ -2107,25 +2239,28 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     }
     // 同格同类型不重复（出生点除外）
     const seen = new Set();
-    for (const m of m28.markers) {
+    for (const m of k28) {
       if (m.type === 'spawn') continue;
       const k = `${m.type}:${m.col}:${m.row}`;
       assert.ok(!seen.has(k), `同格出现重复标记 ${k}`);
       seen.add(k);
     }
     // 排序稳定：按目录顺序、行、列
-    for (let i = 1; i < m28.markers.length; i += 1) {
-      const a = m28.markers[i - 1];
-      const b = m28.markers[i];
-      const ia = SM.MARKERS.findIndex((x) => x.key === a.type);
-      const ib = SM.MARKERS.findIndex((x) => x.key === b.type);
-      assert.ok(ia < ib || (ia === ib && (a.row < b.row || (a.row === b.row && a.col <= b.col))), '标记排序不稳定');
+    for (let i = 1; i < k28.length; i += 1) {
+      const a = k28[i - 1];
+      const b = k28[i];
+      assert.equal(a.ord, SM.MARKERS.findIndex((x) => x.key === a.type), '标记应带目录顺序 ord');
+      assert.ok(a.ord < b.ord || (a.ord === b.ord && (a.row < b.row || (a.row === b.row && a.col <= b.col))), '标记排序不稳定');
     }
+    // 一次性整体计算（placeMarkers，3D 地形用）与按矩形加载（collectMarkers，2D 地图用）结果一致
+    const oldCount = {};
+    for (const m of SM.placeMarkers(m28)) oldCount[m.type] = (oldCount[m.type] || 0) + 1;
+    assert.deepEqual(t28, oldCount, 'collectMarkers 与 placeMarkers 结果应一致');
     m28.dispose();
 
     // 出生点：与游戏真实出生点算法一致（seed 0）
     const s12 = SM.createMap({ seed: '0', version: 'java:1.12.2', chunks: 50 });
-    const sp12 = s12.markers.filter((m) => m.type === 'spawn');
+    const sp12 = SM.collectMarkers(s12, square(50), {}).filter((m) => m.type === 'spawn');
     assert.equal(sp12.length, 1);
     assert.equal(sp12[0].bx, 44);
     assert.equal(sp12[0].bz, 176);
@@ -2133,10 +2268,13 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     assert.equal(sp12[0].row, 176 - s12.origin);
     s12.dispose();
     const s28 = SM.createMap({ seed: '0', version: 'java:1.21.4', chunks: 20 });
-    const sp28 = s28.markers.filter((m) => m.type === 'spawn');
+    const sp28 = SM.collectMarkers(s28, square(20), {}).filter((m) => m.type === 'spawn');
     assert.equal(sp28.length, 1);
     assert.equal(sp28[0].bx, -32);
     assert.equal(sp28[0].bz, 0);
+    // 视野拖到不含出生点的远处时，collectMarkers 不会硬塞出生点（由界面钉在画面边缘提示方向）
+    const farSpawn = SM.collectMarkers(s28, { cMin: 100, cMax: 110, rMin: 100, rMax: 110 }, {});
+    assert.equal(farSpawn.filter((m) => m.type === 'spawn').length, 0);
     s28.dispose();
   });
 
@@ -2333,16 +2471,19 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     assert.equal(SM.buildSlimeMesh(SM.generate({ seed: '云杉', profile: 'beta', size: 64 })).length % 18, 0);
   });
 
-  test('区块范围常量：默认 20×20、最小 5×5、最大 512×512', async () => {
+  test('区块范围常量：默认 20×20、最小 5×5、最大 2048×2048', async () => {
     await ready;
     assert.equal(SM.CHUNK_MIN, 5);
-    assert.equal(SM.CHUNK_MAX, 512);
+    assert.equal(SM.CHUNK_MAX, 2048);
     assert.equal(SM.CHUNK_DEFAULT, 20);
-    assert.deepEqual(SM.CHUNKS, [5, 10, 20, 50, 100, 256, 512]);
+    assert.deepEqual(SM.CHUNKS, [5, 10, 20, 50, 100, 256, 512, 1024, 2048]);
     assert.ok(SM.CHUNKS.every((n) => n >= SM.CHUNK_MIN && n <= SM.CHUNK_MAX));
+    // 2D 地图世界：以原点为中心、2048×2048 区块（±16384 方块），可向任意方向拖动到未加载区域按需加载
+    assert.equal(SM.WORLD_HALF, 16384);
+    assert.equal(SM.WORLD_CHUNKS, 1024);
     assert.equal(SM.clampChunks(20), 20);
     assert.equal(SM.clampChunks('1'), 5);
-    assert.equal(SM.clampChunks(9999), 512);
+    assert.equal(SM.clampChunks(9999), 2048);
     assert.equal(SM.clampChunks('abc'), 20);
     assert.equal(SM.clampChunks(-3), 20);
     assert.equal(SM.clampChunks(63.6), 64);
@@ -2351,9 +2492,9 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     assert.equal(prefs.mode, '2d');
   });
 
-  test('createMap：5×5 到 512×512 快速生成，同一世界方块跨范围一致', async () => {
+  test('createMap：5×5 到 2048×2048 快速建图、同一世界方块跨范围一致', async () => {
     await ready;
-    for (const n of [5, 20, 128, 512]) {
+    for (const n of [5, 20, 128, 512, 2048]) {
       const t0 = Date.now();
       const m = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: n });
       const ms = Date.now() - t0;
@@ -2362,15 +2503,8 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
       assert.equal(m.size, n * 16);
       assert.equal(m.origin, -Math.floor(m.size / 2));
       assert.equal(m.heights, null, '2D 地图不应生成整张高度数组');
-      assert.ok(ms < 5000, `createMap ${n}×${n} 耗时过长 ${ms}ms`);
-      for (const k of m.markers) {
-        assert.ok(k.col >= 0 && k.col < m.size && k.row >= 0 && k.row < m.size, `${k.type} 越界`);
-        assert.ok(Number.isFinite(k.x) && Number.isFinite(k.z));
-        assert.ok(k.col === k.bx - m.origin && k.row === k.bz - m.origin, '标记格坐标应与世界坐标一致');
-      }
-      const byType = {};
-      for (const k of m.markers) byType[k.type] = (byType[k.type] || 0) + 1;
-      assert.equal(byType.spawn, 1, '出生点应恰好 1 个');
+      assert.deepEqual(m.markers, [], '建图时不预计算整幅标记（由 collectMarkers 按可见范围加载）');
+      assert.ok(ms < 2000, `createMap ${n}×${n} 耗时过长 ${ms}ms`);
       assert.ok(m.legend.length >= 1 && m.stats.biomeCount === m.legend.length);
       const pctSum = m.legend.reduce((s, b) => s + b.pct, 0);
       assert.ok(Math.abs(pctSum - 100) < 2.5, `图例占比之和应约等于 100，实际 ${pctSum}`);
@@ -2379,17 +2513,17 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
       if (n >= 20) assert.ok(m.slimeChunks > 0, `史莱姆区块数异常 ${m.slimeChunks}`);
       m.dispose();
     }
-    // 同一世界方块 (0,0) 在 20×20、512×512 与采样器中应得到完全相同的群系与高度
+    // 同一世界方块 (0,0) 在 20×20、2048×2048 与采样器中应得到完全相同的群系与高度
     const a = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 20 });
-    const b = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 512 });
+    const b = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 2048 });
     const smp = SM.makeSampler({ seed: '云杉', version: 'java:1.21.4' });
-    assert.equal(a.sampleAt(160, 160), b.sampleAt(4096, 4096));
+    assert.equal(a.sampleAt(160, 160), b.sampleAt(16384, 16384));
     assert.equal(a.sampleAt(160, 160), smp.sample(0, 0));
     const tiny = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 5 });
     assert.equal(tiny.sampleAt(40, 40), smp.sample(0, 0));
-    // 越界输入按 5..512 夹取
+    // 越界输入按 5..2048 夹取
     assert.equal(SM.createMap({ seed: '云杉', chunks: 1 }).chunks, 5);
-    assert.equal(SM.createMap({ seed: '云杉', chunks: 9999 }).chunks, 512);
+    assert.equal(SM.createMap({ seed: '云杉', chunks: 9999 }).chunks, 2048);
     // 采样值打包格式：(群系 << 8) | 高度；群系 id 来自真实生成
     const pk = smp.sample(0, 0);
     assert.ok((pk & 255) >= 2 && (pk & 255) <= SM.PROFILES.modern.maxHeight);
@@ -2398,6 +2532,60 @@ group('种子地图（Cubiomes 真实世界生成、结构标记与 level.dat �
     b.dispose();
     tiny.dispose();
     smp.dispose();
+  });
+
+  test('collectMarkers：按区块矩形按需收集结构标记（拖动到未加载区域只算看到的部分）', async () => {
+    await ready;
+    const m = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 20 });
+    const cache = new Map();
+    // 小矩形：只返回落在矩形内的标记
+    const rect = { cMin: -10, cMax: 9, rMin: -10, rMax: 9 };
+    const got = SM.collectMarkers(m, rect, { cache });
+    assert.ok(got.length > 0, '20×20 范围内应有结构标记');
+    for (const k of got) {
+      assert.ok(k.bx >= -160 && k.bx < 160 && k.bz >= -160 && k.bz < 160, `${k.type} 越界 ${k.bx},${k.bz}`);
+      assert.equal(k.col, k.bx - m.origin);
+      assert.equal(k.row, k.bz - m.origin);
+    }
+    assert.ok(cache.size > 0, '稀疏结构应写入区域缓存');
+    // 远处未加载的矩形单独加载：只含该范围的标记、去重、有序
+    const farRect = { cMin: 300, cMax: 320, rMin: 300, rMax: 320 };
+    const far = SM.collectMarkers(m, farRect, { cache });
+    assert.ok(far.length > 0, '远处区域应能按需加载到标记');
+    for (const k of far) assert.ok(k.bx >= 4800 && k.bx < 5136 && k.bz >= 4800 && k.bz < 5136, `${k.type} 不在请求范围内`);
+    const farKeys = new Set(far.map((k) => `${k.type}:${k.bx},${k.bz}`));
+    assert.equal(farKeys.size, far.length, '同一矩形内不应有重复标记');
+    for (let i = 1; i < far.length; i += 1) {
+      const x = far[i - 1];
+      const y = far[i];
+      assert.ok(x.ord < y.ord || (x.ord === y.ord && (x.bz < y.bz || (x.bz === y.bz && x.bx <= y.bx))), '标记排序不稳定');
+    }
+    // 缓存命中后结果一致且很快
+    const t0 = Date.now();
+    const again = SM.collectMarkers(m, farRect, { cache });
+    assert.equal(again.length, far.length);
+    assert.ok(Date.now() - t0 < 300, '命中区域缓存后应很快返回');
+    // 密集结构（区域尺寸 ≤ 1 区块）可按 skipDense / denseOnly 分开加载：缩小时界面不加载密集结构
+    const noDense = SM.collectMarkers(m, rect, { skipDense: true });
+    const onlyDense = SM.collectMarkers(m, rect, { denseOnly: true });
+    const all = SM.collectMarkers(m, rect, {});
+    assert.equal(noDense.length + onlyDense.length, all.length, 'skipDense 与 denseOnly 合并应等于全部标记');
+    const denseKeys = ['mineshaft', 'amethyst_geode', 'buried_treasure', 'desert_well'];
+    assert.ok(noDense.every((k) => !denseKeys.includes(k.type)), 'skipDense 不应包含密集结构');
+    assert.ok(onlyDense.every((k) => denseKeys.includes(k.type)), 'denseOnly 只应包含密集结构');
+    // 2048×2048 整幅世界：稀疏结构按需算出（密集结构在缩小时不加载）
+    const big = SM.createMap({ seed: '云杉', version: 'java:1.21.4', chunks: 2048 });
+    const t1 = Date.now();
+    const sparse = SM.collectMarkers(big, { cMin: -1024, cMax: 1023, rMin: -1024, rMax: 1023 }, { skipDense: true, cache: new Map() });
+    const cost = Date.now() - t1;
+    assert.ok(sparse.length > 5000, `2048 范围稀疏标记数量异常 ${sparse.length}`);
+    assert.ok(cost < 8000, `2048 范围稀疏标记耗时过长 ${cost}ms`);
+    assert.ok(sparse.every((k) => k.bx >= -16384 && k.bx < 16384 && k.bz >= -16384 && k.bz < 16384), '标记应落在世界范围内');
+    // 空矩形 / 无地图参数容错
+    assert.deepEqual(SM.collectMarkers(m, { cMin: 5, cMax: 4, rMin: 0, rMax: 0 }, {}), []);
+    assert.deepEqual(SM.collectMarkers(null, rect, {}), []);
+    big.dispose();
+    m.dispose();
   });
 
   test('generate({chunks})：2D 区块模式史莱姆按 16×16 方块整块铺设', async () => {
@@ -2912,6 +3100,63 @@ group('Horizon（Rust版MC）接入', () => {
       Store.setConfig({ bedrockAsVersion: prev });
       try { Bedrock.writeStatusCache({ installed: false }); } catch { /* ignore */ }
     }
+  });
+});
+
+// ---------------- 基岩版多版本引擎（LeviLauncher CLI，实验性） ----------------
+group('基岩版多版本引擎（LeviLauncher CLI）', () => {
+  const BL = require(path.join(ROOT, 'src/main/lib/bedrocklevi'));
+
+  test('默认关闭：bedrockEngine 默认 false，引擎未下载时 status 返回未安装', async () => {
+    const prev = Store.getConfig().bedrockEngine;
+    try {
+      assert.equal(Store.DEFAULT_CONFIG.bedrockEngine, false);
+      Store.setConfig({ bedrockEngine: false });
+      assert.equal(BL.isEnabled(), false);
+      const st = await BL.status();
+      assert.equal(st.engine.installed, false);
+      assert.deepEqual(st.instances, []);
+      assert.equal(st.account, null);
+    } finally {
+      Store.setConfig({ bedrockEngine: prev });
+    }
+  });
+
+  test('引擎来源：官方仓库、固定标签、SHA-256 校验与镜像候选', () => {
+    assert.equal(BL.ENGINE_REPO, 'LiteLDev/LeviLauncher');
+    assert.match(BL.ENGINE_URL, /^https:\/\/github\.com\/LiteLDev\/LeviLauncher\/releases\/download\/v[0-9.]+\/LeviLauncher\.exe$/);
+    assert.match(BL.ENGINE_SHA, /^[0-9a-f]{64}$/);
+    assert.ok(BL.ENGINE_SIZE > 30 * 1024 * 1024);
+    assert.ok(HZ.mirrorCandidates(BL.ENGINE_URL).length >= 2, 'GitHub 资源应有镜像候选');
+    assert.ok(BL.enginePath().endsWith(path.join('bedrock-engine', 'LeviLauncher.exe')));
+  });
+
+  test('实例名称校验：拒绝空、过长与非法字符', () => {
+    assert.equal(BL._validateName('  1.21.60-生存  '), '1.21.60-生存');
+    assert.throws(() => BL._validateName(''), /请输入实例名称/);
+    assert.throws(() => BL._validateName('a'.repeat(49)), /48/);
+    assert.throws(() => BL._validateName('a/b'), /不能包含/);
+    assert.throws(() => BL._validateName('-abc'), /不能包含/);
+    assert.throws(() => BL._validateName('abc.'), /不能包含/);
+  });
+
+  test('错误解析：stderr JSON error.message + hint，无 JSON 时取最后一行并清理 ANSI', () => {
+    const esc = String.fromCharCode(27);
+    const pe = BL._parseErrorPayload(`${esc}[31m{"error":{"code":"ERR_INSTANCE_NOT_FOUND","message":"instance not found","hint":"check name"}}${esc}[0m\n`, '');
+    assert.equal(pe.code, 'ERR_INSTANCE_NOT_FOUND');
+    assert.equal(pe.message, 'instance not found（check name）');
+    const pe2 = BL._parseErrorPayload('first line\nlast line\n', '');
+    assert.equal(pe2.message, 'last line');
+    assert.equal(pe2.code, '');
+  });
+
+  test('参数校验：安装版本号 / 模组标识 / 模组操作在调用引擎前拦截', async () => {
+    await assert.rejects(() => BL.installBuild({ version: 'bad version' }), /版本号无效/);
+    await assert.rejects(() => BL.installMod({ instance: 'x', pkg: 'not a pkg' }), /模组标识无效/);
+    await assert.rejects(() => BL.modAction({ instance: 'x', ref: 'r', action: 'boom' }), /不支持的模组操作/);
+    await assert.rejects(() => BL.modAction({ instance: 'x', ref: '-i', action: 'remove' }), /参数无效/);
+    await assert.rejects(() => BL.importFiles({ instance: 'x', files: [] }), /没有可导入的文件/);
+    await assert.rejects(() => BL.launch('bad/name'), /不能包含/);
   });
 });
 

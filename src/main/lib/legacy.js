@@ -222,5 +222,186 @@ async function prepareLegacyAssets({ rootDir, gameDir, merged, versionId, onEven
   };
 }
 
+// ---------------- Beta模式：1.8 以下版本限制与旧版皮肤 ----------------
+
+// 正式版 1.8 的发布日：无法从名称判断年代的第三方档案按它兜底
+const PRE_18_RELEASE_TIME = Date.parse('2014-09-02T00:00:00Z');
+
+// 是否为「正式版 1.8 以下」的版本
+// （1.0–1.7.10、Beta / Alpha / Infdev / Classic、2013 年及更早快照、基于它们的分支与整合）
+function isBelow18Version(versionId, data) {
+  const id = String(versionId || '').trim();
+  const json = data || {};
+  const base = json._spruceBaseVersion;
+  if (base && base !== id && isBelow18Version(base, null)) return true;
+  if (json.inheritsFrom && json.inheritsFrom !== id && isBelow18Version(json.inheritsFrom, null)) return true;
+  const type = String(json.type || json._type || '');
+  if (type === 'old_beta' || type === 'old_alpha') return true;
+  // 快照：1.8 的首个快照是 14w02a（2014 年）；2014 年及以后的快照都属于 1.8 及以后
+  const sm = /^(\d{2})w(\d{2})[a-z]$/i.exec(id);
+  if (sm) return Number(sm[1]) < 14;
+  // 版本号：1.0 ~ 1.7.x 为 1.8 以下；1.8+ 与现代 26.x 直接排除
+  const m = /^(\d+)\.(\d+)(?:[._-]|$)/.exec(id);
+  if (m) {
+    const maj = Number(m[1]);
+    const min = Number(m[2]);
+    if (maj === 1) return min < 8;
+    if (maj > 1) return false;
+  }
+  // 旧命名：rd-132211、c0.30_01c、b1.7.3、a1.2.6、inf-20100618、Infdev 20100313…
+  if (/^(?:rd-|c\d|a\d|b\d|inf-\d|infdev|indev|alpha|beta|classic|survival)/i.test(id)) return true;
+  const rt = Date.parse(json._releaseTime || json.releaseTime || '');
+  if (Number.isFinite(rt) && rt > 0) return rt < PRE_18_RELEASE_TIME;
+  return false;
+}
+
+// 版本 jar 中可能出现默认皮肤的位置：
+//  - 1.6–1.7.x：assets/minecraft/textures/entity/steve.png、alex.png
+//  - 1.5 及更早（含 Beta / Alpha）：jar 根目录的 char.png、mob/char.png
+const LEGACY_SKIN_ENTRIES = [
+  'char.png',
+  'mob/char.png',
+  'assets/minecraft/textures/entity/steve.png',
+  'assets/minecraft/textures/entity/alex.png',
+];
+
+// 把 64×64（或更高分辨率，如 128×128）皮肤的像素裁成旧版 64×32 布局：
+// 1.8 的 64×64 格式是在旧版 64×32 布局基础上向右下扩展的，左上 64×32 区域与原 64×32 皮肤完全一致
+// （头部与帽子层位于 (0,0)-(64,16)，身体 / 右臂 / 右腿布局相同；左臂、左腿与各部位外层只在 64×64 下半部分，旧版无法显示）。
+// 输入 data 为每像素 4 字节的位图（RGBA / BGRA 均可，原样搬运通道）。
+function cropSkinToLegacy(input) {
+  const width = Number(input && input.width) || 0;
+  const height = Number(input && input.height) || 0;
+  const data = input && input.data;
+  if (!data || width < 64 || height < 32) return null;
+  const stride = 4;
+  const scale = Math.max(1, Math.floor(width / 64));
+  const out = Buffer.alloc(64 * 32 * stride);
+  for (let y = 0; y < 32; y += 1) {
+    const sy = Math.min(height - 1, y * scale);
+    for (let x = 0; x < 64; x += 1) {
+      const sx = Math.min(width - 1, x * scale);
+      const si = (sy * width + sx) * stride;
+      const di = (y * 64 + x) * stride;
+      if (si + stride <= data.length) {
+        out[di] = data[si];
+        out[di + 1] = data[si + 1];
+        out[di + 2] = data[si + 2];
+        out[di + 3] = data[si + 3];
+      }
+    }
+  }
+  return { width: 64, height: 32, data: out };
+}
+
+// 用 Electron nativeImage 解码 PNG → 裁剪为旧版 64×32 → 重新编码为 PNG
+function convertSkinPngToLegacy(pngBuffer) {
+  if (!pngBuffer || !pngBuffer.length) return null;
+  let nativeImage;
+  try { ({ nativeImage } = require('electron')); } catch { return null; }
+  if (!nativeImage || typeof nativeImage.createFromBuffer !== 'function') return null;
+  let img;
+  try { img = nativeImage.createFromBuffer(pngBuffer); } catch { return null; }
+  if (!img || img.isEmpty()) return null;
+  const size = img.getSize();
+  if (!size || size.width < 64 || size.height < 32) return null;
+  // 已经是旧版 64×32：原样使用
+  if (size.width === 64 && size.height === 32) {
+    return { buffer: pngBuffer, converted: false, sourceWidth: 64, sourceHeight: 32 };
+  }
+  const bmp = img.toBitmap();
+  const legacy = cropSkinToLegacy({ width: size.width, height: size.height, data: bmp });
+  if (!legacy) return null;
+  let out;
+  try {
+    out = nativeImage.createFromBitmap(legacy.data, { width: legacy.width, height: legacy.height }).toPNG();
+  } catch { return null; }
+  if (!out || !out.length) return null;
+  return { buffer: out, converted: true, sourceWidth: size.width, sourceHeight: size.height };
+}
+
+function legacySkinBackupFile(versionId, backupRoot) {
+  const base = backupRoot || path.join(P.dataRoot(), 'legacy-skin');
+  const safe = encodeURIComponent(String(versionId || 'legacy')).replace(/[^\w.-]/g, '_');
+  return path.join(base, `${safe}.json`);
+}
+
+// 把转换后的旧版皮肤写入版本 jar 的默认皮肤条目（先备份原条目到数据目录，关闭 Beta模式后可还原）
+function applyLegacySkinToJar({ jarPath, versionId, skinBuffer, backupRoot } = {}) {
+  if (!jarPath || !skinBuffer || !skinBuffer.length) return { changed: 0, entries: [], skipped: '皮肤为空' };
+  if (!fs.existsSync(jarPath)) return { changed: 0, entries: [], skipped: '找不到版本 jar' };
+  let AdmZip;
+  try { AdmZip = require('adm-zip'); } catch { return { changed: 0, entries: [], skipped: '缺少 adm-zip' }; }
+  let zip;
+  try { zip = new AdmZip(jarPath); } catch (err) { return { changed: 0, entries: [], skipped: `无法读取版本 jar：${err.message}` }; }
+  const entries = LEGACY_SKIN_ENTRIES.filter((name) => {
+    try { return Boolean(zip.getEntry(name)); } catch { return false; }
+  });
+  if (!entries.length) return { changed: 0, entries: [], skipped: '版本 jar 中没有默认皮肤文件' };
+  const backupFile = legacySkinBackupFile(versionId, backupRoot);
+  let backup = null;
+  try { backup = JSON.parse(fs.readFileSync(backupFile, 'utf8')); } catch { backup = null; }
+  if (!backup || !backup.entries) {
+    backup = { versionId, entries: {} };
+    for (const name of entries) {
+      try {
+        const entry = zip.getEntry(name);
+        if (entry) backup.entries[name] = entry.getData().toString('base64');
+      } catch { /* ignore */ }
+    }
+    try {
+      fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+      fs.writeFileSync(backupFile, JSON.stringify(backup));
+    } catch {
+      // 备份写不进去就不改 jar，避免原皮肤丢失后无法还原
+      return { changed: 0, entries: [], skipped: '无法写入皮肤备份' };
+    }
+  }
+  let changed = 0;
+  for (const name of entries) {
+    try {
+      zip.updateFile(name, skinBuffer);
+      changed += 1;
+    } catch { /* 单个条目失败不影响其它条目 */ }
+  }
+  if (!changed) return { changed: 0, entries: [], skipped: '写入皮肤条目失败' };
+  try {
+    zip.writeZip(jarPath);
+  } catch (err) {
+    return { changed: 0, entries: [], skipped: `写入版本 jar 失败：${err.message}` };
+  }
+  return { changed, entries };
+}
+
+// 还原版本 jar 中被替换成旧版皮肤的默认皮肤条目
+function restoreLegacySkinJar({ jarPath, versionId, backupRoot } = {}) {
+  const backupFile = legacySkinBackupFile(versionId, backupRoot);
+  let backup = null;
+  try { backup = JSON.parse(fs.readFileSync(backupFile, 'utf8')); } catch { return { restored: 0 }; }
+  if (!backup || !backup.entries || !jarPath || !fs.existsSync(jarPath)) return { restored: 0 };
+  let AdmZip;
+  try { AdmZip = require('adm-zip'); } catch { return { restored: 0 }; }
+  let zip;
+  try { zip = new AdmZip(jarPath); } catch { return { restored: 0 }; }
+  let restored = 0;
+  for (const [name, b64] of Object.entries(backup.entries)) {
+    try {
+      const buf = Buffer.from(String(b64 || ''), 'base64');
+      if (!buf.length || !zip.getEntry(name)) continue;
+      zip.updateFile(name, buf);
+      restored += 1;
+    } catch { /* ignore */ }
+  }
+  if (restored) {
+    try {
+      zip.writeZip(jarPath);
+      fs.unlinkSync(backupFile);
+    } catch { /* 下次启动会再尝试还原 */ }
+  }
+  return { restored };
+}
+
 module.exports = {
-  effectiveJavaMajor, isLegacyVersion, prepareLegacyAssets, materializeTree, ensureObjects, inferLegacyIndexId, PRE_17_TIME };
+  effectiveJavaMajor, isLegacyVersion, prepareLegacyAssets, materializeTree, ensureObjects, inferLegacyIndexId, PRE_17_TIME,
+  isBelow18Version, PRE_18_RELEASE_TIME, LEGACY_SKIN_ENTRIES, cropSkinToLegacy, convertSkinPngToLegacy,
+  applyLegacySkinToJar, restoreLegacySkinJar, legacySkinBackupFile };

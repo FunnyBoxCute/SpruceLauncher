@@ -27,6 +27,7 @@
     versionQuery: '',
     versionFilter: 'release',
     versionLimit: 40,
+    versionPage: 1,
     baseVersion: '',
     loaderVersions: {},
     loaderChoice: {},
@@ -457,6 +458,7 @@
         search.addEventListener('input', window.U.debounce(() => {
           State.versionQuery = search.value;
           State.versionLimit = 40;
+          State.versionPage = 1;
           updateVersionList();
         }, 120));
       }
@@ -3164,7 +3166,7 @@
         status: null, engine: null, account: null, instances: [],
         engineDownloading: false, engineProgress: null, engineError: '',
         builds: [], buildsLoading: false, buildsError: '', buildsLoaded: false,
-        buildQuery: '', buildOnlyLoader: false, buildLimit: 40,
+        buildQuery: '', buildOnlyLoader: false, buildLimit: 40, buildPage: 1,
         installForm: { name: '', loader: true, isolation: true },
         installing: null, op: null, loggingIn: false, busyLaunch: '',
         activeInstance: '', mods: [], modsLoading: false, modsError: '',
@@ -3218,6 +3220,7 @@
       const list = await api.bedrockEngine.builds({ force });
       es.builds = Array.isArray(list) ? list : [];
       es.buildsLoaded = true;
+      es.buildPage = 1;
     } catch (err) {
       es.buildsError = window.U.errText(err);
     } finally {
@@ -3310,6 +3313,8 @@
   App.launchBedrockInstance = async function (name) {
     const es = bdeState();
     if (!name || es.busyLaunch) return;
+    const betaMsg = betaVersionBlockMessage('bedrock', '');
+    if (betaMsg) { showBetaBlock(betaMsg); return; }
     es.busyLaunch = name;
     try {
       await api.bedrockEngine.launch(name);
@@ -3488,9 +3493,9 @@
     const es = bdeState();
     const refreshBuilds = () => { const box = $('#bdEngBuildList'); if (box) box.innerHTML = window.Pages.bedrockEngineBuildRows(App); };
     const bs = $('#bdEngBuildSearch');
-    if (bs) bs.addEventListener('input', window.U.debounce(() => { es.buildQuery = bs.value; refreshBuilds(); }, 150));
+    if (bs) bs.addEventListener('input', window.U.debounce(() => { es.buildQuery = bs.value; es.buildPage = 1; refreshBuilds(); }, 150));
     const ol = $('#bdEngOnlyLoader');
-    if (ol) ol.addEventListener('change', () => { es.buildOnlyLoader = ol.checked; refreshBuilds(); });
+    if (ol) ol.addEventListener('change', () => { es.buildOnlyLoader = ol.checked; es.buildPage = 1; refreshBuilds(); });
     const nm = $('#bdEngInstName');
     if (nm) nm.addEventListener('input', () => { es.installForm.name = nm.value; });
     const lc = $('#bdEngLoaderChk');
@@ -4057,10 +4062,36 @@
     return Number(State.settings.memoryMb) || 2048;
   }
 
+  // Beta模式：只允许启动正式版 1.8 以下的 Java 版，只允许使用 Java 8 及以下；不满足时提示关闭 Beta模式
+  function betaVersionBlockMessage(kind, id) {
+    if (!(State.settings && State.settings.betaMode)) return '';
+    if (kind === 'bedrock') return 'Beta模式仅支持 1.8 以下的 Java 版，无法启动基岩版。请先在「设置 → 更多」关闭 Beta模式后再启动。';
+    const known = (State.versions || []).find((v) => v && v.id === id) || null;
+    if (window.U.isBelow18Version(id, known)) return '';
+    return `Beta模式仅支持 1.8 以下的版本，无法启动 ${id}。请先在「设置 → 更多」关闭 Beta模式后再启动。`;
+  }
+  function betaJavaBlockMessage(javaPath) {
+    if (!(State.settings && State.settings.betaMode) || !javaPath) return '';
+    const hit = (State.java || []).find((j) => j && j.path && String(j.path).toLowerCase() === String(javaPath).toLowerCase());
+    if (hit && Number(hit.major) > 8) return `Beta模式仅支持 Java 8 及以下，当前选择的 Java ${hit.major} 不能使用。请先关闭 Beta模式，或改选 Java 8。`;
+    return '';
+  }
+  function showBetaBlock(text) {
+    window.Components.toast({ type: 'error', title: '需要关闭 Beta 模式', text, duration: 6000 });
+  }
+
   App.launchVersion = async function (id) {
     if (!id) {
       App.navigate('downloads');
       return;
+    }
+    // Beta模式：拒绝启动 1.8 及以上版本、基岩版；所选 Java 高于 8 时也拒绝
+    const betaVerMsg = /^Bedrock(?:Pre)?(?:[-_ ]|$)/i.test(String(id)) ? betaVersionBlockMessage('bedrock', id) : betaVersionBlockMessage('java', id);
+    if (betaVerMsg) { showBetaBlock(betaVerMsg); return; }
+    if (State.settings && State.settings.betaMode) {
+      const vmBeta = App.versionMeta(id);
+      const betaJavaMsg = betaJavaBlockMessage(vmBeta.javaPath || (State.settings && State.settings.javaPath));
+      if (betaJavaMsg) { showBetaBlock(betaJavaMsg); return; }
     }
     if (/^Bedrock(?:Pre)?(?:[-_ ]|$)/i.test(String(id))) {
       await App.launchBedrock();
@@ -4163,6 +4194,13 @@
       window.Components.toast({ type: 'info', title: '请先登录账号', text: '支持微软正版、Authlib 外置和离线账号。' });
       App.openAccountModal('microsoft');
       return;
+    }
+    const betaVerMsg = betaVersionBlockMessage('java', id);
+    if (betaVerMsg) { showBetaBlock(betaVerMsg); return; }
+    if (State.settings && State.settings.betaMode) {
+      const vmBeta = App.versionMeta(id);
+      const betaJavaMsg = betaJavaBlockMessage(vmBeta.javaPath || (State.settings && State.settings.javaPath));
+      if (betaJavaMsg) { showBetaBlock(betaJavaMsg); return; }
     }
     if (State.launching) return;
     State.launching = true;
@@ -5009,6 +5047,8 @@
   }
 
   App.launchBedrock = async function launchBedrock() {
+    const betaMsg = betaVersionBlockMessage('bedrock', '');
+    if (betaMsg) { showBetaBlock(betaMsg); return; }
     try {
       const selId = String(State.selectedVersion || '');
       const wantPreview = /^BedrockPre(?:[-_ ]|$)/i.test(selId);
@@ -6229,15 +6269,22 @@
       case 'version-filter':
         State.versionFilter = el.dataset.filter;
         State.versionLimit = 40;
+        State.versionPage = 1;
         $$('[data-act="version-filter"]').forEach((b) => b.classList.toggle('active', b === el));
         updateVersionList();
         break;
-      case 'versions-more':
-        State.versionLimit = (State.versionLimit || 40) + 60;
+      case 'versions-page': {
+        const p = Number(el.dataset.page);
+        if (!Number.isFinite(p)) break;
+        State.versionPage = Math.max(1, Math.floor(p));
         updateVersionList();
+        const wrap = $('#versionListWrap');
+        if (wrap && wrap.getBoundingClientRect().top < 0) { try { wrap.scrollIntoView({ block: 'start' }); } catch { /* ignore */ } }
         break;
+      }
       case 'versions-refresh': {
         window.Components.toast({ type: 'info', title: '正在刷新版本列表' });
+        State.versionPage = 1;
         await App.loadVersions(true);
         if (State.page === 'downloads' && State.downloadTab === 'versions') updateVersionList();
         window.Components.toast({ type: 'success', title: '版本列表已更新' });
@@ -6489,11 +6536,16 @@
       case 'bd-eng-refresh': await App.loadBedrockEngine(true); window.Components.toast({ type: 'success', title: '状态已刷新' }); break;
       case 'bd-eng-login': await App.bedrockEngineLogin(); break;
       case 'bd-eng-reload-builds': await App.loadBedrockEngineBuilds(true); break;
-      case 'bd-eng-more-builds': {
+      case 'bd-eng-builds-page': {
         const es = bdeState();
-        es.buildLimit = (Number(es.buildLimit) || 40) + 60;
+        const p = Number(el.dataset.page);
+        if (!Number.isFinite(p)) break;
+        es.buildPage = Math.max(1, Math.floor(p));
         const box = $('#bdEngBuildList');
-        if (box) box.innerHTML = window.Pages.bedrockEngineBuildRows(App);
+        if (box) {
+          box.innerHTML = window.Pages.bedrockEngineBuildRows(App);
+          if (box.getBoundingClientRect().top < 0) { try { box.scrollIntoView({ block: 'start' }); } catch { /* ignore */ } }
+        }
         break;
       }
       case 'bd-eng-build-install': await App.installBedrockBuild(el.dataset.version || ''); break;
@@ -6522,6 +6574,17 @@
         try {
           State.settings = await api.settings.set({ betaMode: next });
           App.applyBrand(State.settings);
+          // 开启 Beta模式 时，如果当前全局 Java 高于 8，自动改回自动选择（列表中也已隐藏这些 Java）
+          if (next) {
+            const curSel = String((State.settings && State.settings.javaPath) || '').toLowerCase();
+            const curJava = (State.java || []).find((j) => j && j.path && String(j.path).toLowerCase() === curSel);
+            if (curJava && Number(curJava.major) > 8) {
+              try {
+                State.settings = await api.settings.set({ javaPath: '' });
+                window.Components.toast({ type: 'info', title: '已改回自动选择 Java', text: `Beta模式仅支持 Java 8 及以下，原来的 Java ${curJava.major} 不能使用。` });
+              } catch { /* ignore */ }
+            }
+          }
           if (State.page === 'more') renderPage();
         } catch (err) {
           showError(err, '保存设置失败');
@@ -6557,6 +6620,12 @@
           if (toast) { try { toast.close(); } catch { /* ignore */ } }
           if (off) { try { off(); } catch { /* ignore */ } }
         }
+        window.Components.toast({
+          type: 'info',
+          title: 'Beta模式已开启',
+          text: '只允许启动 1.8 以下版本、只使用 Java 8 及以下；旧版本会把 64×64 皮肤转换成 64×32。',
+          duration: 6000,
+        });
         break;
       }
       case 'toggle-seedmap-3d': {
@@ -7192,12 +7261,20 @@
         if (!file) break;
         const v = await api.java.version(file);
         if (!v) { window.Components.toast({ type: 'error', title: '不是有效的 Java', text: file }); break; }
+        if (State.settings && State.settings.betaMode && Number(v.major) > 8) {
+          showBetaBlock(`Beta模式仅支持 Java 8 及以下，不能选择 Java ${v.major}。请先关闭 Beta模式后再选择。`);
+          break;
+        }
         State.settings = await api.settings.set({ javaPath: file });
         await refreshJava(true);
         window.Components.toast({ type: 'success', title: `已选择 Java ${v.major}`, text: file });
         break;
       }
       case 'java-download':
+        if (State.settings && State.settings.betaMode && Number(el.dataset.major) > 8) {
+          showBetaBlock(`Beta模式仅支持 Java 8 及以下，不能下载 Java ${el.dataset.major}。请先关闭 Beta模式后再下载。`);
+          break;
+        }
         await downloadJava(Number(el.dataset.major));
         break;
       case 'account-open':

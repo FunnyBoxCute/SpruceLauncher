@@ -137,14 +137,17 @@
   P.versionListWrap = function (app) {
     const s = app.state;
     const rows = app.filteredVersions();
-    const shown = rows.slice(0, s.versionLimit || 40);
+    const pageSize = Math.max(10, Number(s.versionLimit) || 40);
+    const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+    const page = Math.min(Math.max(1, Math.floor(Number(s.versionPage) || 1)), totalPages);
+    const shown = rows.slice((page - 1) * pageSize, page * pageSize);
     const gridCls = s.settings && s.settings.versionLayout === 'grid' ? ' version-list-grid' : '';
     return `
       <div class="section-title">Java 版本 <span class="count">${rows.length}</span></div>
       <div class="version-list${gridCls}">
         ${shown.length ? shown.map((v) => P.versionRow(app, v)).join('') : window.Components.empty('search', '没有匹配的版本', '换一个关键词或筛选条件试试。')}
       </div>
-      ${rows.length > shown.length ? `<div class="list-more"><button class="btn btn-ghost" data-act="versions-more">加载更多（还有 ${rows.length - shown.length} 个）</button></div>` : ''}
+      ${P.pager({ action: 'versions-page', page, totalPages, cls: 'list-pagination', label: 'Java 版本列表分页' })}
     `;
   };
 
@@ -593,6 +596,43 @@
       </div>`;
   };
 
+  // ---------------- 通用分页栏（上一页 1 2 3 … N 下一页） ----------------
+  // opts: { action: 点击分页按钮的 data-act, page: 当前页（从 1 开始）, totalPages, id?, cls?, label?, pageAttr? }
+  // 渲染出的每个页码按钮带 data-act 与 data-page，由 app.js 对应 action 处理翻页。
+  P.pager = function (opts) {
+    const o = opts || {};
+    const totalPages = Math.max(0, Math.floor(Number(o.totalPages) || 0));
+    if (totalPages <= 1) return '';
+    const cur = Math.min(Math.max(1, Math.floor(Number(o.page) || 1)), totalPages);
+    const nums = [];
+    if (totalPages <= 9) {
+      for (let i = 1; i <= totalPages; i += 1) nums.push(i);
+    } else {
+      let start = Math.max(1, cur - 3);
+      let end = Math.min(totalPages, start + 6);
+      start = Math.max(1, end - 6);
+      if (start > 1) {
+        nums.push(1);
+        if (start > 2) nums.push('…');
+      }
+      for (let i = start; i <= end; i += 1) nums.push(i);
+      if (end < totalPages) {
+        if (end < totalPages - 1) nums.push('…');
+        nums.push(totalPages);
+      }
+    }
+    const act = attr(o.action || '');
+    const cls = o.cls ? ` ${attr(o.cls)}` : '';
+    const pid = o.id ? ` id="${attr(o.id)}"` : '';
+    return `<nav class="mod-pagination${cls}"${pid} aria-label="${attr(o.label || '分页')}">
+        <button type="button" class="pg-btn pg-nav" data-act="${act}" data-page="${cur - 1}" ${cur <= 1 ? 'disabled' : ''}>上一页</button>
+        ${nums.map((p) => (p === '…'
+          ? '<span class="pg-ellipsis">…</span>'
+          : `<button type="button" class="pg-btn ${p === cur ? 'active' : ''}" data-act="${act}" data-page="${p}" ${p === cur ? 'aria-current="page"' : ''}>${p}</button>`)).join('')}
+        <button type="button" class="pg-btn pg-nav" data-act="${act}" data-page="${cur + 1}" ${cur >= totalPages ? 'disabled' : ''}>下一页</button>
+      </nav>`;
+  };
+
   P.modResults = function (app) {
     const s = app.state;
     const isCf = s.modProvider === 'curseforge';
@@ -608,30 +648,7 @@
     let pagination = '';
     if (totalPages > 1) {
       const cur = Math.min(Math.max(1, m.page || Math.floor((m.offset || 0) / limit) + 1), totalPages);
-      const nums = [];
-      if (totalPages <= 9) {
-        for (let i = 1; i <= totalPages; i += 1) nums.push(i);
-      } else {
-        let start = Math.max(1, cur - 3);
-        let end = Math.min(totalPages, start + 6);
-        start = Math.max(1, end - 6);
-        if (start > 1) {
-          nums.push(1);
-          if (start > 2) nums.push('…');
-        }
-        for (let i = start; i <= end; i += 1) nums.push(i);
-        if (end < totalPages) {
-          if (end < totalPages - 1) nums.push('…');
-          nums.push(totalPages);
-        }
-      }
-      pagination = `<nav class="mod-pagination" id="modPagination" aria-label="搜索结果分页">
-        <button class="pg-btn pg-nav" data-act="mod-page" data-page="${cur - 1}" ${cur <= 1 ? 'disabled' : ''}>上一页</button>
-        ${nums.map((p) => (p === '…'
-          ? '<span class="pg-ellipsis">…</span>'
-          : `<button class="pg-btn ${p === cur ? 'active' : ''}" data-act="mod-page" data-page="${p}" ${p === cur ? 'aria-current="page"' : ''}>${p}</button>`)).join('')}
-        <button class="pg-btn pg-nav" data-act="mod-page" data-page="${cur + 1}" ${cur >= totalPages ? 'disabled' : ''}>下一页</button>
-      </nav>`;
+      pagination = P.pager({ action: 'mod-page', page: cur, totalPages, id: 'modPagination', label: '搜索结果分页' });
     }
     return `<div class="mod-grid">
       ${items.map((mod) => P.modCard(mod)).join('')}
@@ -755,8 +772,10 @@
       if (es.buildsError) return `<div class="bde-error">获取版本列表失败：${esc(es.buildsError)}</div>`;
       return `<div class="bde-empty">${builds.length ? '没有匹配的版本' : '暂无可安装的版本'}</div>`;
     }
-    const limit = Math.max(20, Number(es.buildLimit) || 40);
-    const shown = list.slice(0, limit);
+    const pageSize = Math.max(10, Number(es.buildLimit) || 40);
+    const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+    const page = Math.min(Math.max(1, Math.floor(Number(es.buildPage) || 1)), totalPages);
+    const shown = list.slice((page - 1) * pageSize, page * pageSize);
     const installing = es.installing && es.installing.version;
     const rows = shown.map((b) => {
       const hasLoader = Array.isArray(b.loaderVersions) && b.loaderVersions.length > 0;
@@ -779,8 +798,8 @@
         </div>
       </div>`;
     }).join('');
-    const more = list.length > limit ? `<div class="bde-more"><button class="btn btn-ghost btn-sm" data-act="bd-eng-more-builds">显示更多（还有 ${list.length - limit} 个）</button></div>` : '';
-    return rows + more;
+    const pager = P.pager({ action: 'bd-eng-builds-page', page, totalPages, cls: 'list-pagination', label: '基岩版版本分页' });
+    return rows + pager;
   };
 
   P.bedrockEngineModResults = function (app) {
@@ -1631,9 +1650,9 @@
       <div class="settings-head"><span class="settings-title">${expTitle}</span><span class="settings-sub">节省内存</span></div>
       ${expImg ? `<div class="festival-deco"><img src="${attr(expImg)}" alt=""></div>` : ''}
       <div class="setting-row">
-        <div class="setting-label">Beta模式</div>
+        <div class="setting-label">Beta模式<div class="setting-desc">${betaOn ? '已开启：只允许启动 1.8 以下版本与使用 Java 8 及以下（更高版本已隐藏并被拒绝）；旧版本会把 64×64 皮肤转换成 64×32。' : '远古版本兼容；开启后只允许启动 1.8 以下版本、只使用 Java 8 及以下，旧版本会把 64×64 皮肤转换成 64×32。'}</div></div>
         <div class="setting-control" style="justify-content:flex-end">
-          <span class="setting-value">${betaOn ? '开启 · 远古版本兼容' : '关闭（默认）'}</span>
+          <span class="setting-value">${betaOn ? '开启 · 仅 1.8 以下版本 / Java 8 及以下' : '关闭（默认）'}</span>
           <button type="button" class="toggle ${betaOn ? 'on' : ''}" data-act="toggle-beta" aria-label="Beta模式"></button>
         </div>
       </div>
@@ -1717,8 +1736,13 @@
   P.settings = function (app) {
     const s = app.state;
     const cfg = s.settings || {};
-    const javas = s.java || [];
+    const betaOn = Boolean(cfg.betaMode);
+    const javasAll = s.java || [];
+    // Beta模式：隐藏 Java 8 以上的 Java，只显示 Java 8 及以下
+    const javas = betaOn ? javasAll.filter((j) => Number(j.major) <= 8) : javasAll;
     const selectedJava = cfg.javaPath || '';
+    const selectedJavaHit = javasAll.find((j) => j && j.path && selectedJava && String(j.path).toLowerCase() === String(selectedJava).toLowerCase()) || null;
+    const javaBlocked = betaOn && selectedJavaHit && Number(selectedJavaHit.major) > 8;
     const memGb = ((cfg.memoryMb || 4096) / 1024).toFixed(1);
     const bgColor = /^#[0-9a-fA-F]{6}$/.test(cfg.bgColor || '') ? cfg.bgColor.toLowerCase() : '#ced0b8';
     const bgOpacity = Number.isFinite(Number(cfg.bgOpacity)) ? Math.max(25, Math.min(85, Math.round(Number(cfg.bgOpacity)))) : 58;
@@ -1772,6 +1796,7 @@
           <div class="setting-row" style="align-items:flex-start">
             <div class="setting-label">选择 Java</div>
             <div class="setting-control" style="flex-direction:column;align-items:stretch;gap:6px">
+              ${betaOn ? `<div class="setting-desc" id="betaJavaHint">Beta模式已开启：只显示 Java 8 及以下的 Java，更高的版本已隐藏（启动时会被拒绝并提示关闭 Beta模式）。${javaBlocked ? ` 当前选择的 Java ${selectedJavaHit.major} 不能用于 Beta模式，请改选 Java 8 或关闭 Beta模式。` : ''}</div>` : ''}
               <div class="java-list">
                 <div class="java-row ${!selectedJava ? 'selected' : ''}" data-act="select-java" data-path="">
                   <span class="java-radio"></span>
@@ -1783,15 +1808,15 @@
                   <span class="java-path" title="${attr(j.path)}">${esc(j.path)}</span>
                   <span class="java-ver">Java ${j.major} · ${esc(j.vendor || '')}</span>
                 </div>`).join('')}
-                ${!javas.length ? `<div class="java-path" style="padding:8px 2px;color:var(--ink-3)">没有检测到 Java。可以下载一个，或手动选择 java.exe。</div>` : ''}
+                ${!javas.length ? `<div class="java-path" style="padding:8px 2px;color:var(--ink-3)">${betaOn ? 'Beta模式已开启：没有检测到 Java 8 及以下的 Java，可以点击下方「下载 Java 8」。' : '没有检测到 Java。可以下载一个，或手动选择 java.exe。'}</div>` : ''}
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px">
                 <button class="btn btn-ghost btn-sm" data-act="java-refresh">重新检测</button>
                 <button class="btn btn-ghost btn-sm" data-act="java-browse">手动选择</button>
-                <button class="btn btn-soft btn-sm" data-act="java-download" data-major="25">下载 Java 25</button>
+                ${betaOn ? '' : `<button class="btn btn-soft btn-sm" data-act="java-download" data-major="25">下载 Java 25</button>
                 <button class="btn btn-ghost btn-sm" data-act="java-download" data-major="21">下载 Java 21</button>
                 <button class="btn btn-ghost btn-sm" data-act="java-download" data-major="17">下载 Java 17</button>
-                <button class="btn btn-ghost btn-sm" data-act="java-download" data-major="8">下载 Java 8</button>
+                `}<button class="btn btn-ghost btn-sm" data-act="java-download" data-major="8">下载 Java 8</button>
               </div>
             </div>
           </div>
