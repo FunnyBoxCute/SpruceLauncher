@@ -1,6 +1,6 @@
 # 第三方许可与素材声明 · Third-Party Notices
 
-适用版本：云杉启动器（Spruce Launcher）1.1.7
+适用版本：云杉启动器（Spruce Launcher）1.2.0
 
 本启动器自身源代码以 **GNU GPL-3.0-only** 授权，完整许可证见仓库根目录 [LICENSE](LICENSE)。
 以下列出随程序分发或由程序调用的第三方组件、工具与品牌素材及其许可归属。安装程序会在安装目录附带本声明的纯文本版 `THIRD-PARTY-NOTICES.txt`。
@@ -31,7 +31,7 @@
 - 许可：BSD 3-Clause License
 - 版权：Copyright (c) 2009 The Go Authors. All rights reserved.
 - 项目：https://go.dev/LICENSE
-- 分发形式：仅用于编译 `tools/launcher-sfx` 自解压启动壳（`Spruce Launcher 1.1.7.exe`），静态链接进二进制；不单独附带源文件。
+- 分发形式：仅用于编译 `tools/launcher-sfx` 自解压启动壳（`Spruce Launcher 1.2.0.exe`），静态链接进二进制；不单独附带源文件。
 
 ---
 
@@ -58,6 +58,7 @@
 | Forge / NeoForge 官方安装器 | 各自官方许可（Forge 安装器含 LGPL-2.1 等组件，NeoForge 以项目声明为准） | 安装对应加载器时从官方服务器下载并执行，其随附组件的许可文件由安装器自身携带 |
 | OptiFine 官方安装包 | 闭源免费软件（OptiFine 自有许可，不允许再分发） | 仅在用户选择安装 OptiFine 时由程序从 BMCLAPI 镜像下载到用户数据目录，并以本项目自研的无头入口（`tools/SpruceOptiFineInstaller.java` 编译为 `optifine-headless.jar`）调用其官方安装器为原版客户端打补丁；不随安装包分发 |
 | LiteLoader 官方核心与依赖 | 闭源（未声明开源许可，版权归原作者 Mumfrey 所有） | 仅在用户选择安装 LiteLoader 时由程序从官方 / BMCLAPI 镜像下载官方核心 jar 与 Maven 依赖到用户游戏目录；不随本程序打包或再分发 |
+| Horizon（Rust版MC）官方启动器与客户端 | LGPL-3.0（horizon-rust/horizon） | 仅在用户安装 Rust版MC 时由程序从官方 GitHub Releases 下载官方启动器运行时并原样调用其命令行（install / play / mods / packs / instance）下载并启动 Rust 客户端；模组 / 光影从 Horizon 官方模组目录索引（horizon-rust.github.io/horizon-mods）下载；均不随本程序打包，本项目未修改其代码 |
 | Cleanroom 官方安装器 | CleanroomMC License Version 1.0（visible-source / source-available；非 OSI 开源许可，禁止未经书面许可公开再分发） | 仅在用户选择安装 Cleanroom 时由程序从官方 GitHub Releases 下载官方安装器到用户数据目录，并以无头子命令（`client -d <游戏目录> --version <版本> --no-gui -y`）运行它完成安装；不随本程序打包或分发任何 Cleanroom 文件，不反编译、不修改其代码 |
 | Java 运行时 | 各自官方许可 | 使用系统已安装 Java，或由程序从 Mojang / Adoptium 官方渠道下载对应 JRE |
 
@@ -229,17 +230,18 @@
 
 ---
 
-## 六、许可合规自查结论（1.1.7）
+## 六、许可合规自查结论（1.2.0）
 
 | 检查项 | 结论 |
 |---|---|
-| 启动器自身源代码 | GNU GPL-3.0-only；每个发布包同时附带完整源码包（`spruce-launcher-1.1.7/`）与 `LICENSE`，符合 GPL 系列许可要求 |
+| 启动器自身源代码 | GNU GPL-3.0-only；每个发布包同时附带完整源码包（`spruce-launcher-1.2.0/`）与 `LICENSE`，符合 GPL 系列许可要求 |
 | 随包分发的第三方二进制 / 代码 | Electron（MIT）、adm-zip（MIT）、7z-wasm（LGPL-2.1-or-later + unRAR restriction，许可原文随包附带，对应源码可从官方项目获取，未修改其代码）、Go 标准库构建的轻量启动入口（BSD-3-Clause）、Inno Setup 生成的安装程序存根（其许可允许再分发） |
 | 构建工具 | Inno Setup 5.6.1（免费许可）、rcedit（MIT）等仅在构建期使用，不随成品分发 |
-| 运行时下载的第三方组件 | authlib-injector（AGPL-3.0）、Fabric / Quilt / Forge / NeoForge / OptiFine / LiteLoader / Cleanroom 的安装器、核心文件与依赖，均仅在用户主动安装或使用时下载到本机，不随安装包分发 |
+| 运行时下载的第三方组件 | authlib-injector（AGPL-3.0）、Fabric / Quilt / Forge / NeoForge / OptiFine / LiteLoader / Cleanroom 的安装器、核心文件与依赖，以及 Horizon（Rust版MC，LGPL-3.0）官方启动器、客户端构建与模组 / 光影文件，均仅在用户主动安装或使用时下载到本机，不随安装包分发 |
 | 闭源 / 受限加载器处理 | OptiFine、LiteLoader 为闭源作品，Cleanroom 采用 CleanroomMC License Version 1.0（visible-source，非开源）；本项目仅下载并使用其官方或授权的镜像文件与官方安装器，不打包、不再分发其文件，不修改其代码；界面与声明中均已注明来源与归属 |
+| Horizon（Rust版MC）接入方式 | 下载官方 GitHub Releases 中的官方启动器运行时（校验 SHA-256）到数据目录，仅通过其公开命令行子命令下载客户端构建、创建实例、启动游戏与安装模组 / 光影；不在本程序中内嵌、打包或分发其任何文件，不修改其代码。
 | 新增加载器（LiteLoader / Cleanroom）接入方式 | LiteLoader：版本列表取自 BMCLAPI 接口（回退官方 `versions.json`），核心与依赖从官方 / BMCLAPI 镜像下载，再由本程序按公开格式写入版本 JSON 与启动参数；Cleanroom：版本列表取自官方 GitHub Releases API（回退官方下载页），本项目仅下载官方安装器并以无头子命令（`client -d <游戏目录> --version <版本> --no-gui -y`）调用其完成安装，不在本程序中内嵌、打包或分发其任何文件，不反编译、不修改其代码 |
 | 品牌与素材 | 界面视觉、应用图标与安装向导配图均为作者原创或按设计稿重绘；Minecraft 及各加载器名称仅用于兼容性说明，与官方无隶属或合作关系 |
-| 结论 | 1.1.7 未发现违反开源许可证或版权许可的功能实现；若未来需要将闭源加载器文件（OptiFine / LiteLoader 等）直接打包进发布物，须另行取得权利人许可 |
+| 结论 | 1.2.0 未发现违反开源许可证或版权许可的功能实现；若未来需要将闭源加载器文件（OptiFine / LiteLoader 等）直接打包进发布物，须另行取得权利人许可 |
 
 如对以上声明或本程序使用的第三方组件有异议，请通过官网 https://fuhua0209.top 或原作者 GitHub 联系。

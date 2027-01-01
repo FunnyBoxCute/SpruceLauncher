@@ -1148,7 +1148,7 @@ async function installModJar(filePath, { onProgress } = {}) {
   if (!mod.loader) throw new Error('无法判断该模组需要的加载器类型');
 
   const cfg0 = S.getConfig();
-  const installed = M.listInstalled().filter((v) => v.installed);
+  const installed = M.listInstalled().filter((v) => v.installed && !v.virtual);
   report(8, '查找本地兼容的 Minecraft 与加载器版本…');
   // 先只用本地已安装列表匹配，命中则无需请求网络清单
   let choice = chooseCompatibleVersion({

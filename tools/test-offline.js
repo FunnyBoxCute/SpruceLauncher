@@ -90,6 +90,7 @@ const Archive = require(path.join(ROOT, 'src/main/lib/archive'));
 const EA = require(path.join(ROOT, 'src/main/lib/erroranalyze'));
 const PackExport = require(path.join(ROOT, 'src/main/lib/packexport'));
 const Srv = require(path.join(ROOT, 'src/main/lib/server'));
+const HZ = require(path.join(ROOT, 'src/main/lib/horizon'));
 
 // ---------------- 迷你测试框架 ----------------
 const results = [];
@@ -2724,6 +2725,147 @@ group('下载 / 安装报错日志分析（erroranalyze）', () => {
       assert.equal(caught.errors.length, 3);
     } finally {
       global.fetch = origFetch;
+    }
+  });
+});
+
+
+// ---------------- Horizon（Rust版MC）接入 ----------------
+group('Horizon（Rust版MC）接入', () => {
+  test('版本识别：带 horizon 字段或 Rust- / Rust版MC 名称都识别为 horizon 加载器', () => {
+    assert.equal(M.detectLoader({ horizon: { tag: 'nightly-2026-12-31-b7fad5b', instance: 'x' } }, 'whatever'), 'horizon');
+    assert.equal(M.detectLoader({}, 'Rust-2026-12-31'), 'horizon');
+    assert.equal(M.detectLoader({}, 'Rust版MC 2026-12-31'), 'horizon');
+    assert.equal(M.detectLoader({}, 'Horizon 2026-12-30'), 'horizon');
+    assert.equal(M.detectLoader({}, 'Bedrock-1.26.7101.0'), 'bedrock');
+    assert.equal(M.detectLoader({ mainClass: 'net.minecraft.client.main.Main' }, '1.21.11'), 'vanilla');
+  });
+
+  test('加载器版本解析：Rust-2026-12-31 / Bedrock-1.26.7101.0 → 版本号', () => {
+    assert.equal(M.parseLoaderVersion('Rust-2026-12-31', 'horizon'), '2026-12-31');
+    assert.equal(M.parseLoaderVersion('Rust版MC 2026-12-31', 'horizon'), '2026-12-31');
+    assert.equal(M.parseLoaderVersion('Rust版MC_2026-12-30', 'horizon'), '2026-12-30');
+    assert.equal(M.parseLoaderVersion('Bedrock-1.26.7101.0', 'bedrock'), '1.26.7101.0');
+    assert.equal(M.parseLoaderVersion('1.21.11-Fabric 0.20.1', 'fabric'), '0.20.1');
+  });
+
+  test('游戏版本推断：优先使用 marker 里的 horizon.game，版本命名 Rust-日期', () => {
+    assert.equal(M.inferGameVersionFast('Rust-2026-12-31', { horizon: { game: '26.4.1' } }), '26.4.1');
+    assert.equal(HZ.GAME_BASE, '26.4.1');
+    assert.equal(HZ.horizonVersionId('2026-12-31'), 'Rust-2026-12-31');
+  });
+
+  test('模组分类映射：kindGroup 把界面分类映射到目录 kind', () => {
+    assert.deepEqual(HZ.kindGroup('mod'), ['mod', 'native-mod']);
+    assert.deepEqual(HZ.kindGroup('shader'), ['shader', 'shaderpack']);
+    assert.deepEqual(HZ.kindGroup('resourcepack'), ['resourcepack']);
+    assert.deepEqual(HZ.kindGroup('modpack'), ['modpack']);
+    assert.deepEqual(HZ.kindGroup('anything-else'), ['mod', 'native-mod']);
+  });
+
+  test('卡片映射：cardOf 汇总作者、分类标签、下载量与最新版本', () => {
+    const p = {
+      id: 'blockseed', kind: 'native-mod', name: 'Blockseed', summary: '种子查看',
+      authors: ['A', 'B', 'C', 'D'], owners: [], tags: ['seed', 'utility'], categories: [],
+      downloads: 1234, stars: 56, icon: 'https://x/i.png',
+      versions: [
+        { version: '1.0.2', published: '2026-12-01T00:00:00Z' },
+        { version: '1.0.3', published: '2026-12-20T00:00:00Z' },
+        { version: '1.0.1', published: '2026-11-01T00:00:00Z' },
+      ],
+    };
+    const c = HZ.cardOf(p);
+    assert.equal(c.id, 'blockseed');
+    assert.equal(c.title, 'Blockseed');
+    assert.match(c.author, /^A, B 等 4 人$/);
+    assert.equal(c.description, '种子查看');
+    assert.deepEqual(c.categories, ['seed', 'utility']);
+    assert.equal(c.downloads, 1234);
+    assert.equal(c.follows, 56);
+    assert.equal(c.horizonKind, 'native-mod');
+    assert.equal(c.horizonKindLabel, '原生模组');
+    assert.equal(c.latestVersion, '1.0.3');
+  });
+
+  test('卡片映射：没有版本 / 没有作者时给出安全默认值', () => {
+    const c = HZ.cardOf({ id: 'x', kind: 'shader', name: 'X' });
+    assert.equal(c.author, '未知作者');
+    assert.equal(c.latestVersion, '');
+    assert.equal(c.horizonKindLabel, '光影');
+    assert.deepEqual(c.categories, []);
+  });
+
+  test('CLI 输出解析：ANSI 清理、宽松 JSON 提取、错误取最后一行', () => {
+    const esc = String.fromCharCode(27);
+    assert.equal(HZ.cleanCliError(`${esc}[31merror:${esc}[0m 不兼容的 WebAssembly 模组\n`, ''), '不兼容的 WebAssembly 模组');
+    assert.equal(HZ.cleanCliError('', 'first\nlast line\n'), 'last line');
+    assert.deepEqual(HZ.parseJsonLoose('warning: something\n[{"a":1}]\n'), [{ a: 1 }]);
+    assert.equal(HZ.parseJsonLoose('no json here'), null);
+    assert.equal(HZ.parseJsonLoose(''), null);
+  });
+
+  test('平台运行时资产：Windows 使用 zip 与 horizon-launcher.exe', () => {
+    const a = HZ.platformAsset();
+    if (process.platform === 'win32') {
+      assert.match(a.name, /^horizon-launcher-windows-(x64|arm64)\.zip$/);
+      assert.equal(a.exe, 'horizon-launcher.exe');
+      assert.equal(a.kind, 'zip');
+    }
+    assert.equal(typeof HZ.runtimeRoot(), 'string');
+    assert.ok(HZ.runtimeRoot().endsWith(path.join('horizon', 'runtime')));
+  });
+
+  test('夜间构建列表：从 GitHub Releases 映射为日期版本并去重（同一天优先滚动 nightly）', async () => {
+    const origFetch = global.fetch;
+    try {
+      const page1 = [
+        { tag_name: 'launcher@0.2.177', name: 'Horizon Launcher 0.2.177', published_at: '2026-12-31T00:00:00Z', prerelease: false, assets: [] },
+        { tag_name: 'nightly', name: 'Nightly 2026-12-31 · b7fad5b', published_at: '2026-12-31T03:00:00Z', prerelease: false, target_commitish: 'main' },
+        { tag_name: 'nightly-2026-12-31-deadbee', name: 'Nightly 2026-12-31 · deadbee', published_at: '2026-12-31T01:00:00Z', prerelease: true, target_commitish: 'main' },
+        { tag_name: 'nightly-2026-12-30-66610a2', name: 'Nightly 2026-12-30 · 66610a2', published_at: '2026-12-30T03:00:00Z', prerelease: true, target_commitish: 'main' },
+        { tag_name: 'nightly-2026-12-29', name: 'Nightly build', published_at: '2026-12-29T03:00:00Z', prerelease: true, target_commitish: 'fbf1ec3abcdef' },
+        { tag_name: 'some-other-release', name: 'Other', published_at: '2026-12-28T00:00:00Z', prerelease: false },
+      ];
+      global.fetch = async () => new Response(JSON.stringify(page1), { status: 200, headers: { 'content-type': 'application/json' } });
+      const list = await HZ.listVersions({ force: true });
+      assert.equal(list.length, 3);
+      assert.deepEqual(list.map((v) => v.version), ['2026-12-31', '2026-12-30', '2026-12-29']);
+      assert.equal(list[0].ghTag, 'nightly');
+      assert.equal(list[0].label, 'Nightly 2026-12-31 · b7fad5b');
+      assert.equal(list[0].build, 'b7fad5b');
+      assert.equal(list[0].stable, true);
+      assert.equal(list[1].ghTag, 'nightly-2026-12-30-66610a2');
+      assert.equal(list[1].prerelease, true);
+      assert.equal(list[1].build, '66610a2');
+      assert.equal(list[2].build, 'fbf1ec3');
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  test('实验性：基岩版并入版本列表后以 Bedrock-版本号 出现，并在其它版本文件夹也显示', () => {
+    const Bedrock = require(path.join(ROOT, 'src/main/lib/bedrock'));
+    const VH = require(path.join(ROOT, 'src/main/lib/versionhub'));
+    const prev = Store.getConfig().bedrockAsVersion;
+    try {
+      Store.setConfig({ bedrockAsVersion: false });
+      assert.ok(!M.listInstalled().some((v) => /^Bedrock-/.test(v.id)), '关闭时不应出现 Bedrock 版本');
+      Store.setConfig({ bedrockAsVersion: true });
+      Bedrock.writeStatusCache({ installed: true, version: '1.26.7101.0', name: 'Microsoft.MinecraftUWP', path: 'C:/x' });
+      const list = M.listInstalled();
+      const bd = list.find((v) => v.id === 'Bedrock-1.26.7101.0');
+      assert.ok(bd, '开启后应出现 Bedrock-1.26.7101.0');
+      assert.equal(bd.loader, 'bedrock');
+      assert.equal(bd.virtual, 'bedrock');
+      assert.equal(bd.loaderVersion, '1.26.7101.0');
+      assert.equal(M.isInstalled('Bedrock-1.26.7101.0'), true);
+      const folders = VH.listFolders().folders;
+      for (const fo of folders) {
+        assert.ok(fo.versions.some((v) => v.id === 'Bedrock-1.26.7101.0'), '文件夹 ' + fo.label + ' 应显示基岩版');
+      }
+    } finally {
+      Store.setConfig({ bedrockAsVersion: prev });
+      try { Bedrock.writeStatusCache({ installed: false }); } catch { /* ignore */ }
     }
   });
 });

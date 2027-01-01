@@ -158,6 +158,25 @@ function listFolders() {
       versions: exists ? enrichVersions(readExternalVersions(root), root, false, cfg) : [],
     });
   }
+  // 实验性：基岩版虚拟版本不依附某个游戏目录，切换任何版本列表都显示
+  if (process.platform === 'win32' && cfg.bedrockAsVersion) {
+    let b = null;
+    try { b = require('./bedrock').cachedStatus(); } catch { b = null; }
+    if (b && b.installed) {
+      const ver = String(b.version || '').trim() || 'Installed';
+      const id = `Bedrock-${ver}`;
+      for (const f of folders) {
+        if (f.kind === 'main') continue; // 主目录由 M.listInstalled() 提供，避免重复
+        if (f.versions.some((v) => v.id === id)) continue;
+        f.versions = [{
+          id, gameVersion: ver, loader: 'bedrock', loaderVersion: ver, type: 'release',
+          javaMajor: null, installed: true, modifiedAt: Number(b.cachedAt) || 0,
+          path: '', virtual: 'bedrock', external: false, root: mainRoot,
+          icon: '', savesCount: 0, modsCount: 0, size: 0,
+        }].concat(f.versions);
+      }
+    }
+  }
   return { main: mainRoot, official, folders };
 }
 

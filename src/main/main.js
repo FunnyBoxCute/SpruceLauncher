@@ -13,7 +13,7 @@ const IS_MAC = Platform.isMac();
 const IS_WIN = Platform.isWindows();
 
 // 重型模块按需加载，减少启动时的主进程内存与 require 耗时
-const LIB_FILES = { J: 'java', M: 'mojang', Mem: 'memory', I: 'install', U: 'upgrade', L: 'launch', A: 'auth', MS: 'msauth', Modrinth: 'modrinth', Bedrock: 'bedrock', News: 'news', VH: 'versionhub', ET: 'terracotta', Th: 'theme', SU: 'selfupdate' };
+const LIB_FILES = { J: 'java', M: 'mojang', Mem: 'memory', I: 'install', U: 'upgrade', L: 'launch', A: 'auth', MS: 'msauth', Modrinth: 'modrinth', Bedrock: 'bedrock', News: 'news', VH: 'versionhub', ET: 'terracotta', Th: 'theme', SU: 'selfupdate', HZ: 'horizon' };
 const lib = (name) => require('./lib/' + (LIB_FILES[name] || name));
 
 const startedAt = Date.now();
@@ -830,6 +830,7 @@ function registerIpc() {
     return { ...result, taskId };
   }));
   handle('versions:delete', async (_e, versionId) => {
+    if (/^bedrock-/i.test(String(versionId || ''))) throw new Error('基岩版由系统安装管理，不能在启动器里删除');
     if (lib('L').isRunning(versionId)) throw new Error('该版本正在运行，无法删除');
     const cfg = S.getConfig();
     const meta = { ...(cfg.versionMeta || {}) };
@@ -1112,8 +1113,24 @@ function registerIpc() {
     });
   });
 
+  // Horizon（Rust版MC）：目录搜索 / 详情 / 安装模组与光影包 / 已安装列表
+  handle('horizon:targets', async () => lib('horizon').targets());
+  handle('horizon:search', async (_e, opts) => lib('horizon').searchIndex(opts || {}));
+  handle('horizon:project', async (_e, projectId) => lib('horizon').getProject(projectId));
+  handle('horizon:install', async (_e, payload) => lib('cancel').task(async () => {
+    const { projectId, versionId } = payload || {};
+    return lib('horizon').installMod({ projectId, versionId }, {
+      onProgress: (p) => send('mod:progress', { projectId, ...p }),
+    });
+  }));
+  handle('horizon:installed', async (_e, versionId) => lib('horizon').installed(versionId));
+  handle('horizon:account', async () => lib('horizon').accountStatus());
+  handle('horizon:runtime', async () => lib('horizon').runtimeInfo());
+
   // 基岩版
   handle('bedrock:detect', async () => lib('Bedrock').detect());
+  // 实验性开了「基岩版并入版本列表」时，启动后刷新一次基岩版状态缓存（列表需要同步读取）
+  if (S.getConfig().bedrockAsVersion) setTimeout(() => { lib('Bedrock').detect().catch(() => {}); }, 1500);
   handle('bedrock:latest', async () => lib('Bedrock').latest());
   handle('bedrock:open-folder', async (_e, p) => shell.openPath(p || ''));
   handle('bedrock:import-content', async () => {
@@ -1162,6 +1179,16 @@ function registerIpc() {
   handle('game:launch', async (_e, { versionId, memoryMb, javaPath, server } = {}) => {
     if (!versionId) throw new Error('请选择要启动的版本');
     if (lib('L').isRunning(versionId)) throw new Error('该版本已在运行');
+    const hzRootJson = lib('M').readVersionJson(versionId);
+    if (hzRootJson && hzRootJson.horizon) {
+      // Rust版MC（Horizon）：账号由 Horizon 自己管理，不走 Java / 微软登录流程
+      const hzResult = await lib('L').launch(versionId, null, { memoryMb, javaPath, server }, (ev) => send('game:event', ev));
+      const hzCfg = S.getConfig();
+      const hzMeta = { ...(hzCfg.versionMeta || {}) };
+      hzMeta[versionId] = { ...(hzMeta[versionId] || {}), lastLaunched: Date.now() };
+      S.setConfig({ hasLaunched: true, versionMeta: hzMeta });
+      return { ...hzResult, account: null };
+    }
     let account = activeAccount();
     if (!account) {
       const e = new Error('请先登录账号（微软正版、Authlib 或离线）');
@@ -1259,7 +1286,7 @@ function registerIpc() {
     const groups = [];
     if (cfg.versionIsolation) {
       let installed = [];
-      try { installed = lib('M').listInstalled().filter((v) => v.installed); } catch { installed = []; }
+      try { installed = lib('M').listInstalled().filter((v) => v.installed && !v.virtual); } catch { installed = []; }
       for (const v of installed) {
         const dir = path.join(cfg.gameDir, 'versions', v.id, 'saves');
         groups.push({ id: v.id, label: v.id, dir, worlds: readWorldsIn(dir).map((w) => ({ ...w, versionId: v.id, versionLabel: v.id })) });

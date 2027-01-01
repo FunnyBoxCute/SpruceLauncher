@@ -15,7 +15,7 @@
 ;   - 安装目录内写入 installed.flag，启动器据此判断为安装版，数据改存到 %APPDATA%\.spruce。
 
 #define MyAppName "云杉启动器"
-#define MyAppVersion "1.1.7"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "FunnyBoxCute"
 #define MyAppAuthor "FunnyBoxCute"
 #define MyAppGitHub "FunnyBoxCute"
@@ -49,8 +49,8 @@ AppCopyright=Copyright (C) 2026 {#MyAppAuthor}. Licensed under GNU GPL-3.0.
 VersionInfoCompany={#MyAppAuthor}
 VersionInfoDescription={#MyAppName} 安装向导
 VersionInfoProductName={#MyAppName}
-VersionInfoVersion=1.1.7.0
-VersionInfoProductVersion=1.1.7.0
+VersionInfoVersion=1.2.0.0
+VersionInfoProductVersion=1.2.0.0
 VersionInfoCopyright=Copyright (C) 2026 {#MyAppAuthor}. GNU GPL-3.0.
 DefaultDirName={#DefaultDir}
 DefaultGroupName={#MyAppName}
