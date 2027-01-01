@@ -51,6 +51,7 @@ const DEFAULT_CONFIG = {
   bedrockEngine: false,   // 实验性（默认关闭）：基岩版多版本隔离实例 + LeviLamina 加载器与模组（首次使用自动下载 LeviLauncher 引擎）
   seedmapAnyLocal: false, // 种子地图（实验性）：开启后本地版本可选任意本地版本；默认只列可启动的版本
   seedmap3d: false, // 种子地图 3D 地形预览（实验性）：默认隐藏，开启后种子地图页才出现 3D 切换；默认仍为 2D 区块地图
+  newHomeMenu: false, // 新式菜单（实验性）：主菜单改为可旋转的 3D 玩家模型 + 日历与游玩记录 + 衣柜（实例装有 YesSteveModel 时显示 YSM 模型）
   favoriteVersions: [],   // 喜欢 / 收藏的版本 ID
   versionMeta: {},        // 每个版本的独立设置 { [id]: { alias, memoryMb, javaPath, note, lastLaunched } }
   versionFolders: [],     // 版本管理里额外添加的游戏文件夹 [{ path, label }]

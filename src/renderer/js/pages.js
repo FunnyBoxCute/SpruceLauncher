@@ -21,6 +21,7 @@
 
   P.home = function (app) {
     const s = app.state;
+    if (s.settings && s.settings.newHomeMenu) return P.newHome(app);
     const news = s.news[s.newsIndex] || {
       title: '正在获取 Minecraft 新闻…',
       text: '连接 Minecraft 内容服务后，这里会显示 Java 版最新动态。',
@@ -669,7 +670,7 @@
         </div>
       </div>
       <p class="mod-desc">${esc(mod.description || '')}</p>
-      <div class="mod-cats">${(mod.categories || []).slice(0, 3).map((c) => `<span class="mod-cat">${esc(c)}</span>`).join('')}</div>
+      <div class="mod-cats">${mod.horizonKind === 'native-mod' ? '<span class="mod-cat" style="color:#a4443e;background:rgba(190,83,76,.12);border-color:rgba(190,83,76,.35)">原生模组 · 非沙箱</span>' : ''}${(mod.categories || []).slice(0, 3).map((c) => `<span class="mod-cat">${esc(c)}</span>`).join('')}</div>
       <div class="mod-foot">
         <span class="mod-stat">下载 ${window.U.formatNumber(mod.downloads)}</span>
         <span class="mod-stat">关注 ${window.U.formatNumber(mod.follows)}</span>
@@ -1642,6 +1643,7 @@
     const anyLocalOn = Boolean(s.settings && s.settings.seedmapAnyLocal);
     const sm3dOn = Boolean(s.settings && s.settings.seedmap3d);
     const vinylSize = Number.isFinite(Number(s.settings && s.settings.vinylSize)) ? Math.max(40, Math.min(160, Math.round(Number(s.settings.vinylSize)))) : 68;
+    const newHomeOn = Boolean(s.settings && s.settings.newHomeMenu);
     // 节日彩蛋：文案与贴图来自 festivals.js 注册表（如 4 月 1 日 → 标题「惊喜！」/ 卡片贴图）
     const festival = (() => { try { return (window.SpruceFestivals && window.SpruceFestivals.getActive()) || null; } catch { return null; } })();
     const expTitle = (festival && festival.experimentalTitle) || '实验性';
@@ -1649,6 +1651,13 @@
     return `<div class="settings-card">
       <div class="settings-head"><span class="settings-title">${expTitle}</span><span class="settings-sub">节省内存</span></div>
       ${expImg ? `<div class="festival-deco"><img src="${attr(expImg)}" alt=""></div>` : ''}
+      <div class="setting-row">
+        <div class="setting-label">新式菜单<div class="setting-desc">${newHomeOn ? '已开启：主菜单改为可旋转的 3D 玩家模型、日历与游玩记录、衣柜（可导入皮肤 PNG）。当前实例装有 YesSteveModel 时显示 YSM 模型，切到没有 YSM 的实例会恢复普通皮肤。' : '实验性：把主菜单换成新式主页——可旋转的 3D 玩家模型、日历与游玩记录、衣柜；实例装了 YesSteveModel 时显示 YSM 模型。'}</div></div>
+        <div class="setting-control" style="justify-content:flex-end">
+          <span class="setting-value">${newHomeOn ? '开启 · 3D 玩家模型 / 日历 / 衣柜' : '关闭（默认）'}</span>
+          <button type="button" class="toggle ${newHomeOn ? 'on' : ''}" data-act="toggle-newhome" aria-label="新式菜单"></button>
+        </div>
+      </div>
       <div class="setting-row">
         <div class="setting-label">Beta模式<div class="setting-desc">${betaOn ? '已开启：只允许启动 1.8 以下版本与使用 Java 8 及以下（更高版本已隐藏并被拒绝）；旧版本会把 64×64 皮肤转换成 64×32。' : '远古版本兼容；开启后只允许启动 1.8 以下版本、只使用 Java 8 及以下，旧版本会把 64×64 皮肤转换成 64×32。'}</div></div>
         <div class="setting-control" style="justify-content:flex-end">
@@ -2055,6 +2064,113 @@
           </button>
         </div>
 
+      </div>
+    </section>`;
+  };
+
+  // ---------------- 新式菜单（实验性：主菜单 3D 玩家模型 / 日历 / 衣柜） ----------------
+
+  const nhPad = (n) => String(n).padStart(2, '0');
+
+  P.newHomeCalendar = function (app) {
+    const s = app.state;
+    const nh = (s.newHome = s.newHome || {});
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${nhPad(now.getMonth() + 1)}-${nhPad(now.getDate())}`;
+    if (!nh.selectedDate || !/^\d{4}-\d{2}-\d{2}$/.test(nh.selectedDate)) nh.selectedDate = todayKey;
+    if (!nh.month || !/^\d{4}-\d{2}$/.test(nh.month)) nh.month = todayKey.slice(0, 7);
+    const [yy, mm] = nh.month.split('-').map(Number);
+    const first = new Date(yy, mm - 1, 1);
+    const daysInMonth = new Date(yy, mm, 0).getDate();
+    const lead = (first.getDay() + 6) % 7; // 周一为第一列
+    const cells = [];
+    for (let i = 0; i < lead; i += 1) cells.push('<span class="nh-cal-day nh-off" aria-hidden="true"></span>');
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const key = `${yy}-${nhPad(mm)}-${nhPad(d)}`;
+      const cls = ['nh-cal-day'];
+      if (key === todayKey) cls.push('today');
+      if (key === nh.selectedDate) cls.push('selected');
+      cells.push(`<button type="button" class="${cls.join(' ')}" data-act="nh-cal-day" data-date="${key}">${d}</button>`);
+    }
+    while (cells.length % 7 !== 0) cells.push('<span class="nh-cal-day nh-off" aria-hidden="true"></span>');
+    const sel = nh.selectedDate;
+    const [sy, sm, sd] = sel.split('-').map(Number);
+    const days = (nh.playLog && nh.playLog.days) || {};
+    const rec = days[sel];
+    let recordText = '这一天没有游玩记录。';
+    if (rec && Number(rec.seconds) > 0) {
+      const n = Number(rec.seconds);
+      const h = Math.floor(n / 3600);
+      const m = Math.floor((n % 3600) / 60);
+      const sec = n % 60;
+      const dur = h > 0 ? `${h} 小时 ${m} 分钟` : (m > 0 ? `${m} 分钟` : `${Math.max(1, sec)} 秒`);
+      const cnt = Array.isArray(rec.sessions) ? rec.sessions.length : 0;
+      recordText = `游玩了 ${dur}${cnt > 1 ? ` · 启动 ${cnt} 次` : ''}`;
+    } else if (sel === todayKey && s.runningId) {
+      recordText = `正在游玩 ${s.runningId}（退出游戏后会记录时长）`;
+    }
+    return `<div class="nh-cal-head">
+        <div class="nh-cal-title"><span class="nh-cal-ic" data-icon="calendar" data-icon-size="18"></span>日历</div>
+        <div class="nh-cal-nav">
+          <button type="button" class="nh-cal-arrow" data-act="nh-cal-prev" aria-label="上个月"><span data-icon="chevronLeft" data-icon-size="15"></span></button>
+          <span class="nh-cal-month">${yy}年${mm}月</span>
+          <button type="button" class="nh-cal-arrow" data-act="nh-cal-next" aria-label="下个月"><span data-icon="chevronRight" data-icon-size="15"></span></button>
+        </div>
+      </div>
+      <div class="nh-cal-week">${['一', '二', '三', '四', '五', '六', '日'].map((w) => `<span>${w}</span>`).join('')}</div>
+      <div class="nh-cal-grid">${cells.join('')}</div>
+      <div class="nh-cal-record">
+        <div class="nh-cal-record-title">${sm}月${sd}日你游玩了：</div>
+        <div class="nh-cal-record-text">${esc(recordText)}</div>
+      </div>`;
+  };
+
+  P.newHomeActions = function (app) {
+    const s = app.state;
+    const nh = s.newHome || {};
+    const ysm = Boolean(nh.ctx && nh.ctx.ysm && nh.ctx.ysm.hasYsm);
+    const count = ysm ? ((nh.ctx.ysm.models || []).length) : ((nh.ctx && Array.isArray(nh.ctx.skins)) ? nh.ctx.skins.length : 0);
+    // 添加衣服 / 模型只能从衣柜里进行，这里只保留更换皮肤与打开衣柜
+    return `<button type="button" class="btn btn-soft nh-action" data-act="nh-change-skin"><span data-icon="shirt" data-icon-size="15"></span><span>更换皮肤</span></button>
+        <button type="button" class="btn btn-ghost nh-action" data-act="nh-open-wardrobe"><span data-icon="hanger" data-icon-size="15"></span><span>打开衣柜${count ? `（${count}）` : ''}</span></button>
+        ${ysm ? `<div class="nh-ysm-note">当前实例已安装 YesSteveModel：衣柜显示 YSM 模型，添加模型请点「打开衣柜」里的「添加 YSM 模型」。</div>` : (count ? `<div class="nh-ysm-note nh-ysm-off">衣柜里已有 ${count} 件皮肤，点「打开衣柜」切换或继续添加。</div>` : '<div class="nh-ysm-note nh-ysm-off">还没有衣柜衣服？点「打开衣柜」，在衣柜里点「添加衣柜衣服」导入皮肤 PNG（64×64 或 64×32）。</div>')}`;
+  };
+
+  P.newHome = function (app) {
+    const s = app.state;
+    const nh = (s.newHome = s.newHome || {});
+    const acc = s.accounts && s.accounts.active;
+    const ysm = Boolean(nh.ctx && nh.ctx.ysm && nh.ctx.ysm.hasYsm);
+    const name = (acc && acc.name) || (nh.ctx && nh.ctx.accountName) || (s.selectedVersion || '玩家');
+    let sub = '正在读取玩家模型…';
+    if (nh.ctx) {
+      if (ysm) {
+        const models = nh.ctx.ysm.models || [];
+        const m = models.find((x) => x.id === nh.ctx.ysm.selected) || models[0];
+        sub = m ? `YesSteveModel · ${m.name}` : 'YesSteveModel · 还没有 YSM 模型';
+      } else if (nh.ctx.currentSkin) {
+        sub = nh.ctx.currentSkin.source === 'account' ? '账号当前皮肤' : `衣柜 · ${nh.ctx.currentSkin.name || '我的皮肤'}`;
+      } else {
+        sub = '默认皮肤（可在衣柜里导入皮肤 PNG）';
+      }
+    } else if (nh.error) {
+      sub = nh.error;
+    }
+    return `<section class="page home newhome">
+      <div class="nh-grid">
+        <aside class="nh-side">
+          <div class="nh-card nh-cal" id="nhCalendar">${P.newHomeCalendar(app)}</div>
+          <div class="nh-card nh-actions" id="nhActions">${P.newHomeActions(app)}</div>
+        </aside>
+        <div class="nh-card nh-stage">
+          <canvas id="nhCanvas" class="nh-canvas" aria-label="玩家模型，按住拖动旋转"></canvas>
+          <div class="nh-fallback" id="nhFallback" hidden></div>
+          <div class="nh-player">
+            <div class="nh-player-name" id="nhPlayerName">${esc(name)}</div>
+            <div class="nh-player-sub" id="nhPlayerSub">${esc(sub)}</div>
+          </div>
+          <div class="nh-drag-hint"><span data-icon="refresh" data-icon-size="13"></span>按住拖动旋转模型</div>
+        </div>
       </div>
     </section>`;
   };

@@ -162,6 +162,8 @@ contextBridge.exposeInMainWorld('api', {
     project: (id) => invoke('horizon:project', id),
     install: (payload) => invoke('horizon:install', payload),
     installed: (versionId) => invoke('horizon:installed', versionId),
+    pendingMods: (versionId) => invoke('horizon:pendingMods', versionId),
+    enableMods: (payload) => invoke('horizon:enableMods', payload),
     account: () => invoke('horizon:account'),
     runtime: () => invoke('horizon:runtime'),
   },
@@ -199,6 +201,18 @@ contextBridge.exposeInMainWorld('api', {
     importFiles: (name) => invoke('bedrock-engine:import-files', name),
     onProgress: (cb) => on('bedrock-engine:progress', cb),
     onDownload: (cb) => on('bedrock-engine:download', cb),
+  },
+  wardrobe: {
+    context: (versionId) => invoke('wardrobe:context', versionId),
+    importSkin: (payload) => invoke('wardrobe:import-skin', payload),
+    selectSkin: (file) => invoke('wardrobe:select-skin', file),
+    removeSkin: (file) => invoke('wardrobe:remove-skin', file),
+    ysmData: (versionId, id) => invoke('wardrobe:ysm-data', { versionId, id }),
+    selectYsm: (versionId, id) => invoke('wardrobe:select-ysm', { versionId, id }),
+    importYsm: (payload) => invoke('wardrobe:import-ysm', payload),
+  },
+  playlog: {
+    summary: () => invoke('playlog:summary'),
   },
   game: {
     launch: (payload) => invoke('game:launch', payload),

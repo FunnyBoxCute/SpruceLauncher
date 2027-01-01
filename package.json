@@ -1,7 +1,7 @@
 {
   "name": "spruce-launcher",
   "productName": "云杉启动器",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "homepage": "https://fuhua0209.top",
   "description": "Minecraft Java 启动器 · 支持 Fabric/Forge/NeoForge/Quilt、微软正版与 Authlib 登录、Modrinth / CurseForge 模组下载、基岩版与服务器一键加入",
   "main": "src/main/main.js",

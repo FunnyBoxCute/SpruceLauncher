@@ -962,6 +962,279 @@ async function installPackViaMirror(proj, target, report) {
   return { items, enabled, mirror: Boolean(got.mirror), version: (ver && ver.version) || '' };
 }
 
+// ---------------- 实例文件夹里的模组（安装 / 启用 / 启动前检测） ----------------
+
+function horizonDataRoot() {
+  return process.env.APPDATA ? path.join(process.env.APPDATA, 'horizon') : '';
+}
+
+/** 某个 Horizon 实例的目录（%APPDATA%/horizon/instances/<instance>） */
+function instanceDir(instance) {
+  const root = horizonDataRoot();
+  const id = String(instance || '').trim();
+  if (!root || !id || id.includes('..') || /[\\/]/.test(id)) return '';
+  return path.join(root, 'instances', id);
+}
+
+function modsTxtPath(instance) {
+  const dir = instanceDir(instance);
+  return dir ? path.join(dir, 'horizon-mods.txt') : '';
+}
+
+/** 读取 horizon-mods.txt：mod.<id>:true / false */
+function readModsTxt(instance) {
+  const file = modsTxtPath(instance);
+  const map = new Map();
+  if (!file) return map;
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return map; }
+  for (const raw of text.split(/\r?\n/)) {
+    const m = /^mod\.([A-Za-z0-9_.-]+)\s*:\s*(true|false)\s*$/i.exec(raw.trim());
+    if (m) map.set(m[1], m[2].toLowerCase() === 'true');
+  }
+  return map;
+}
+
+/** 写入某模组的开关（保留其它行与注释） */
+function setModEnabled(instance, id, enabled) {
+  const file = modsTxtPath(instance);
+  const key = String(id || '').trim();
+  if (!file || !key) throw new Error('模组信息无效');
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch { text = ''; }
+  const lines = text ? text.replace(/\r\n/g, '\n').split('\n') : [];
+  while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+  const re = new RegExp('^mod\\.' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:', 'i');
+  const out = [];
+  let replaced = false;
+  for (const raw of lines) {
+    if (re.test(raw.trim())) {
+      if (!replaced) { out.push(`mod.${key}:${enabled ? 'true' : 'false'}`); replaced = true; }
+      continue;
+    }
+    out.push(raw);
+  }
+  if (!replaced) out.push(`mod.${key}:${enabled ? 'true' : 'false'}`);
+  P.ensureDir(path.dirname(file));
+  fs.writeFileSync(file, out.join('\n') + '\n');
+  return true;
+}
+
+/** 解析 .hmod / horizon-mod.toml 里的清单字段 */
+function parseModManifest(text) {
+  const src = String(text || '');
+  const pick = (key) => {
+    const m = new RegExp('^\\s*' + key + '\\s*=\\s*"([^"]*)"', 'm').exec(src);
+    return m ? m[1] : '';
+  };
+  const authorsM = /^\s*authors\s*=\s*\[([^\]]*)\]/m.exec(src);
+  const authors = authorsM ? (authorsM[1].match(/"([^"]+)"/g) || []).map((s) => s.slice(1, -1)) : [];
+  return {
+    id: pick('id'),
+    name: pick('name'),
+    version: pick('version'),
+    authors,
+    api: pick('api'),
+    native: /^\s*\[native(?:\.|\]|\s)/m.test(src),
+  };
+}
+
+/** 从 .hmod 文件或带 horizon-mod.toml 的文件夹读取清单（无清单返回 null） */
+function readModManifestFromFile(file) {
+  const lower = String(file || '').toLowerCase();
+  try {
+    if (lower.endsWith('.hmod') || lower.endsWith('.zip')) {
+      const zip = new AdmZip(file);
+      const entry = zip.getEntry('horizon-mod.toml');
+      if (!entry) return null;
+      return parseModManifest(zip.readAsText(entry));
+    }
+    const st = fs.statSync(file);
+    if (st.isDirectory()) {
+      const toml = path.join(file, 'horizon-mod.toml');
+      if (fs.existsSync(toml)) return parseModManifest(fs.readFileSync(toml, 'utf8'));
+    }
+  } catch { /* 损坏的包按无清单处理 */ }
+  return null;
+}
+
+/** 扫描实例两个模组文件夹：返回 [{id,name,version,native,folder,file,enabled}] */
+function scanInstanceMods(instance) {
+  const dir = instanceDir(instance);
+  if (!dir || !fs.existsSync(dir)) return [];
+  const enabledMap = readModsTxt(instance);
+  const out = [];
+  const seen = new Set();
+  const scanFolder = (folderName, nativeFolder) => {
+    const root = path.join(dir, folderName);
+    let entries = [];
+    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      if (ent.name.startsWith('.')) continue;
+      const full = path.join(root, ent.name);
+      let manifest = null;
+      if (ent.isDirectory()) manifest = readModManifestFromFile(full);
+      else if (/\.hmod$/i.test(ent.name)) manifest = readModManifestFromFile(full);
+      else continue;
+      if (!manifest || !manifest.id || seen.has(manifest.id)) continue;
+      seen.add(manifest.id);
+      out.push({
+        id: manifest.id,
+        name: manifest.name || manifest.id,
+        version: manifest.version || '',
+        authors: manifest.authors || [],
+        native: Boolean(manifest.native || nativeFolder),
+        folder: folderName,
+        file: `${folderName}/${ent.name}`,
+        enabled: enabledMap.get(manifest.id) === true,
+      });
+    }
+  };
+  scanFolder('horizon-mods', false);
+  scanFolder('horizon-native-mods', true);
+  return out;
+}
+
+/** 把一条模组记录合并进实例的 mod-browser.json（官方 mods list 能看见） */
+function upsertBrowserEntry(instance, entry) {
+  const dir = instanceDir(instance);
+  if (!dir || !entry || !entry.project) return;
+  const file = path.join(dir, 'mod-browser.json');
+  let data = { entries: [] };
+  try {
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (j && Array.isArray(j.entries)) data = j;
+  } catch { /* 没有就新建 */ }
+  const idx = data.entries.findIndex((e) => e && e.project === entry.project);
+  if (idx >= 0) data.entries[idx] = { ...data.entries[idx], ...entry };
+  else data.entries.push(entry);
+  try { fs.writeFileSync(file, JSON.stringify(data, null, 2)); } catch { /* ignore */ }
+}
+
+/** 把校验过的模组文件放进实例并启用（原生 → horizon-native-mods，内容 → horizon-mods） */
+function placeModFile(instance, { proj, manifest, sourcePath, fileName, version, sha256 }) {
+  const dir = instanceDir(instance);
+  if (!dir) throw new Error('找不到 Horizon 实例目录，请确认已安装 Horizon 实例');
+  const id = manifest.id;
+  const isNative = Boolean(manifest.native || (proj && proj.kind === 'native-mod'));
+  const folder = isNative ? 'horizon-native-mods' : 'horizon-mods';
+  const base = String(fileName || '').replace(/[\\/]/g, '_');
+  const outName = isNative
+    ? (/^[\w.+-]+\.hmod$/i.test(base) ? base : `${id}-${version || manifest.version || '0'}.hmod`)
+    : `${id}.hmod`;
+  const targetDir = P.ensureDir(path.join(dir, folder));
+  const targetFile = path.join(targetDir, outName);
+  const cacheResolved = path.resolve(sourcePath);
+  if (path.resolve(targetFile) !== cacheResolved) {
+    const tmp = `${targetFile}.tmp`;
+    fs.copyFileSync(sourcePath, tmp);
+    fs.renameSync(tmp, targetFile);
+  }
+  setModEnabled(instance, id, true);
+  upsertBrowserEntry(instance, {
+    source: 'horizon',
+    project: proj ? proj.id : id,
+    slug: proj ? proj.id : id,
+    title: (proj && proj.name) || manifest.name || id,
+    kind: 'mod',
+    version: version || manifest.version || '',
+    number: version || manifest.version || '',
+    file: `${folder}/${outName}`,
+    checksum: sha256 ? `SHA-256:${sha256}` : '',
+    page: `https://playhorizon.dev/mods/${proj ? proj.id : id}`,
+    dependency: false,
+    verdict: proj && proj.key ? 'Signed' : 'Unsigned',
+  });
+  return { id, file: `${folder}/${outName}`, title: (proj && proj.name) || manifest.name || id, native: isNative };
+}
+
+/** 镜像下载 + 本地安装内容 / 原生模组（原生模组随后走官方 native-build 编译） */
+async function installModFromMirror(proj, target, report) {
+  const kind = proj && proj.kind;
+  if (kind !== 'mod' && kind !== 'native-mod') return null;
+  const ver = latestVersionOf(proj);
+  const f = ver && ver.file;
+  if (!f || !f.url || !f.name) return null;
+  const title = proj.name || proj.id || '';
+  const safe = String(f.name).replace(/[^\w.\-+@]/g, '_');
+  const dir = path.join(P.cacheDir(), 'horizon', 'mods');
+  P.ensureDir(dir);
+  const dest = path.join(dir, safe);
+  const total = Number(f.size) || 0;
+  const hasMirror = mirrorCandidates(f.url).length > 1;
+  report({ phase: 'fetch', percent: 6, name: title, message: `下载 ${f.name}${hasMirror ? '（镜像优先）' : ''}…` });
+  const got = await downloadWithMirrors(f.url, dest, {
+    expectedSha: String(f.sha256 || '').toLowerCase(),
+    label: ` ${title}`,
+    timeout: 600000,
+    attempts: 2,
+    onProgress: (p) => {
+      const tot = p.total || total || 0;
+      const pct = tot ? 6 + Math.floor((p.received / tot) * 60) : 20;
+      report({ phase: 'fetch', percent: Math.min(70, pct), name: title, message: `下载 ${f.name} ${mb(p.received)} / ${mb(tot)} MB${hasMirror ? '（镜像优先）' : ''}` });
+    },
+  });
+  Cancel.check();
+  const manifest = readModManifestFromFile(dest);
+  if (!manifest || !manifest.id) throw new Error('下载的模组包缺少 horizon-mod.toml，无法安装');
+  if (proj.id && manifest.id !== proj.id) throw new Error(`模组包 id（${manifest.id}）与目录项目（${proj.id}）不一致`);
+  const placed = placeModFile(target.instance, { proj, manifest, sourcePath: dest, fileName: safe, version: (ver && ver.version) || manifest.version || '', sha256: String(f.sha256 || '').toLowerCase() });
+  try { fs.rmSync(dest, { force: true }); } catch { /* ignore */ }
+  report({ phase: 'install', percent: 78, name: title, message: `已安装到 ${placed.file} 并启用` });
+  let built = null;
+  let buildNote = '';
+  if (placed.native) {
+    report({ phase: 'build', percent: 82, name: title, message: '正在编译原生模组（官方 native-build，首次会下载工具链，可能较慢）…' });
+    try {
+      const r = await runCli(['native-build', '--instance', target.instance, '--trust-native-code'], { timeout: 45 * 60 * 1000 });
+      built = r.code === 0;
+      if (!built) buildNote = cleanCliError(r.stderr, r.stdout) || `编译失败（退出码 ${r.code}）`;
+    } catch (err) {
+      built = false;
+      buildNote = (err && err.message) || String(err);
+    }
+  }
+  report({ phase: 'done', percent: 100, name: title, message: built === false ? '已安装，但原生模组编译失败' : '安装完成' });
+  return {
+    projectId: proj.id, title, target, mirror: Boolean(got.mirror), version: (ver && ver.version) || manifest.version || '',
+    items: [{ file: placed.file, title, kind: placed.native ? 'native-mod' : 'mod', version: (ver && ver.version) || manifest.version || '', dependency: false }],
+    enabled: [], native: placed.native, built, buildNote,
+  };
+}
+
+/** 启动前检查：实例模组文件夹里存在但还没启用（mod.<id>:true）的模组 */
+function pendingMods(versionId) {
+  const target = targetOf(versionId);
+  if (!target) return { target: null, mods: [] };
+  return { target, mods: scanInstanceMods(target.instance).filter((m) => !m.enabled) };
+}
+
+/** 启用文件夹里的模组（写入 horizon-mods.txt）；含原生模组时调用官方 native-build 编译 */
+async function enableFolderMods(versionId, ids, { onProgress } = {}) {
+  const target = targetOf(versionId);
+  if (!target) throw new Error('请先安装并选择一个 Horizon 版本');
+  const all = scanInstanceMods(target.instance);
+  const want = Array.isArray(ids) && ids.length ? ids.map(String) : all.filter((m) => !m.enabled).map((m) => m.id);
+  const picked = all.filter((m) => want.includes(m.id));
+  if (!picked.length) return { enabled: [], native: false, built: true, buildNote: '' };
+  for (const m of picked) setModEnabled(target.instance, m.id, true);
+  const hasNative = picked.some((m) => m.native);
+  let built = true;
+  let buildNote = '';
+  if (hasNative) {
+    if (onProgress) onProgress({ phase: 'build', percent: 40, message: '正在编译原生模组（官方 native-build）…' });
+    try {
+      const r = await runCli(['native-build', '--instance', target.instance, '--trust-native-code'], { timeout: 45 * 60 * 1000 });
+      built = r.code === 0;
+      if (!built) buildNote = cleanCliError(r.stderr, r.stdout) || `编译失败（退出码 ${r.code}）`;
+    } catch (err) {
+      built = false;
+      buildNote = (err && err.message) || String(err);
+    }
+  }
+  return { enabled: picked.map((m) => m.id), native: hasNative, built, buildNote };
+}
+
 async function installMod({ projectId, versionId } = {}, { onProgress } = {}) {
   const report = (p) => { if (onProgress) onProgress(p); };
   const target = targetOf(versionId);
@@ -983,6 +1256,17 @@ async function installMod({ projectId, versionId } = {}, { onProgress } = {}) {
         report({ phase: 'done', percent: 100, name: title, message: '安装完成' });
         return { projectId, title, target, items: viaMirror.items, enabled: viaMirror.enabled, mirror: viaMirror.mirror, version: viaMirror.version };
       }
+    } catch (err) {
+      if (Cancel.isCancelError && Cancel.isCancelError(err)) throw err;
+      report({ phase: 'fetch', percent: 5, name: title, message: '镜像下载未成功，改由 Horizon 官方 CLI 尝试…' });
+    }
+  }
+  // 内容 / 原生模组：镜像下载（GitHub 官方地址走加速前缀并校验大小与 SHA-256）+ 写入实例官方目录
+  if (proj && (proj.kind === 'mod' || proj.kind === 'native-mod')) {
+    try {
+      report({ phase: 'fetch', percent: 4, name: title, message: '准备下载…' });
+      const viaMirror = await installModFromMirror(proj, target, report);
+      if (viaMirror) return viaMirror;
     } catch (err) {
       if (Cancel.isCancelError && Cancel.isCancelError(err)) throw err;
       report({ phase: 'fetch', percent: 5, name: title, message: '镜像下载未成功，改由 Horizon 官方 CLI 尝试…' });
@@ -1027,5 +1311,7 @@ module.exports = {
   registryList, registryUpsert, registryRemove, markerFor, isHorizonVersion, instanceSavesDir,
   accountStatus, buildLaunchSpec, runCli, cliJson,
   loadIndex, searchIndex, getProject, kindGroup, cardOf, installMod, installed,
+  instanceDir, readModsTxt, setModEnabled, parseModManifest, readModManifestFromFile,
+  scanInstanceMods, placeModFile, installModFromMirror, pendingMods, enableFolderMods,
   cleanCliError, parseJsonLoose, kindLabels: KIND_LABELS,
 };
