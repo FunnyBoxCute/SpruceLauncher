@@ -19,6 +19,7 @@ function sleep(ms) {
 }
 
 const BMCLAPI = 'https://bmclapi2.bangbang93.com';
+const MCIM = 'https://mod.mcimirror.top';
 const ALIYUN_MAVEN = 'https://maven.aliyun.com/repository/public';
 const TENCENT_MAVEN = 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public';
 
@@ -45,6 +46,23 @@ function bmclapiUrl(url) {
     .replace(/^https:\/\/maven\.quiltmc\.org\/repository\/release/, `${BMCLAPI}/maven`);
 }
 
+// 将 Modrinth / CurseForge 的文件地址改写为 MCIM 镜像地址（cdn.modrinth.com / edge.forgecdn.net 等 → mod.mcimirror.top）
+function mcimUrl(url) {
+  if (!url) return url;
+  return String(url)
+    .replace(/^https:\/\/cdn\.modrinth\.com\//i, `${MCIM}/`)
+    .replace(/^https:\/\/cdn-raw\.modrinth\.com\//i, `${MCIM}/`)
+    .replace(/^https:\/\/(?:edge|mediafilez)\.forgecdn\.net\//i, `${MCIM}/`);
+}
+
+function hostOf(url) {
+  try { return new URL(String(url)).hostname.toLowerCase(); } catch { return ''; }
+}
+
+// 这些源使用专用镜像：Forge / NeoForge Maven 走 BMCLAPI，Modrinth / CurseForge 文件走 MCIM
+const FORGE_MAVEN_HOSTS = new Set(['maven.minecraftforge.net', 'files.minecraftforge.net', 'maven.neoforged.net']);
+const MOD_CDN_HOSTS = new Set(['cdn.modrinth.com', 'cdn-raw.modrinth.com', 'edge.forgecdn.net', 'mediafilez.forgecdn.net']);
+
 // 通用 Maven 公共库（Mojang 官方库地址中大量构件同时发布在 Maven Central）可额外走阿里云 / 腾讯云镜像兜底
 function mavenCentralPath(url) {
   const s = String(url || '');
@@ -54,21 +72,31 @@ function mavenCentralPath(url) {
 }
 
 // 按当前下载源返回候选地址（按优先级排列，失败时依次回退）
+// Forge / NeoForge Maven 与 Modrinth / CurseForge 文件：即使选择官方源也会把镜像作为失败回退
 function mirrorCandidates(url, mode = currentSource()) {
-  if (!url || !/^https?:\/\//i.test(String(url))) return url ? [String(url)] : [];
-  const s = String(url);
+  const s = String(url || '');
+  if (!s || !/^https?:\/\//i.test(s)) return s ? [s] : [];
   // 已经是镜像地址的不再改写，避免二次替换
   if (/^https:\/\/(?:bmclapi2\.bangbang93\.com|mod\.mcimirror\.top)\//i.test(s)) return [s];
   const list = [];
   const push = (u) => { if (u && !list.includes(u)) list.push(u); };
+  const host = hostOf(s);
+  const forgeHost = FORGE_MAVEN_HOSTS.has(host);
+  const modHost = MOD_CDN_HOSTS.has(host);
+  const pushMirrors = () => {
+    if (forgeHost) push(bmclapiUrl(s));
+    if (modHost) push(mcimUrl(s));
+  };
   if (mode === 'bmclapi') {
-    push(bmclapiUrl(s));
+    pushMirrors();
     push(s);
   } else if (mode === 'smart') {
     push(s);
-    push(bmclapiUrl(s));
+    pushMirrors();
   } else {
+    // 官方源：Forge / NeoForge Maven 与 Modrinth / CurseForge 文件附带镜像作为失败回退
     push(s);
+    pushMirrors();
   }
   if (mode !== 'official') {
     const rel = mavenCentralPath(s);
@@ -154,7 +182,7 @@ async function text(url, opts = {}) {
   return res.text();
 }
 
-async function download(url, dest, { sha1, sha256, sha512, md5, size, onProgress, retries = 3, source, timeout = 60000, errorContext } = {}) {
+async function download(url, dest, { sha1, sha256, sha512, md5, size, onProgress, retries = 3, source, candidates: candOpt, timeout = 60000, errorContext } = {}) {
   Cancel.check();
   P.ensureDir(path.dirname(dest));
   if (fs.existsSync(dest)) {
@@ -172,7 +200,7 @@ async function download(url, dest, { sha1, sha256, sha512, md5, size, onProgress
     } catch { /* redownload */ }
   }
 
-  const candidates = mirrorCandidates(url, source);
+  const candidates = Array.isArray(candOpt) && candOpt.length ? candOpt : mirrorCandidates(url, source);
   let lastErr;
   for (const finalUrl of candidates) {
     for (let attempt = 0; attempt <= retries; attempt += 1) {
@@ -299,4 +327,4 @@ async function pool(items, limit, worker, { onProgress } = {}) {
   return results;
 }
 
-module.exports = { request, json, text, download, hashFile, pool, mirrorUrl, mirrorCandidates, bmclapiUrl, sleep, UA, BMCLAPI };
+module.exports = { request, json, text, download, hashFile, pool, mirrorUrl, mirrorCandidates, bmclapiUrl, mcimUrl, sleep, UA, BMCLAPI, MCIM };

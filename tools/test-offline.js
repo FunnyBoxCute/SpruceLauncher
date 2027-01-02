@@ -3948,6 +3948,67 @@ group('新式菜单（衣柜皮肤 / YesSteveModel 模型 / 游玩记录 / 3D �
     assert.ok(mainSrc.includes("BL: 'bedrocklevi'"));
   });
 
+
+  test('镜像候选：Modrinth / CurseForge 文件走 MCIM，Forge / NeoForge Maven 走 BMCLAPI', () => {
+    const H = require(path.join(ROOT, 'src/main/lib/http'));
+    const mod = 'https://cdn.modrinth.com/data/AANobbMI/versions/abc/sodium.jar';
+    assert.deepEqual(H.mirrorCandidates(mod, 'official'), [mod, 'https://mod.mcimirror.top/data/AANobbMI/versions/abc/sodium.jar']);
+    assert.deepEqual(H.mirrorCandidates(mod, 'smart'), [mod, 'https://mod.mcimirror.top/data/AANobbMI/versions/abc/sodium.jar']);
+    assert.equal(H.mirrorCandidates(mod, 'bmclapi')[0], 'https://mod.mcimirror.top/data/AANobbMI/versions/abc/sodium.jar');
+    const cf = 'https://mediafilez.forgecdn.net/files/1234/567/mod.jar';
+    assert.deepEqual(H.mirrorCandidates(cf, 'official'), [cf, 'https://mod.mcimirror.top/files/1234/567/mod.jar']);
+    assert.equal(H.mirrorCandidates('https://edge.forgecdn.net/files/1234/567/mod.jar', 'bmclapi')[0], 'https://mod.mcimirror.top/files/1234/567/mod.jar');
+    const forge = 'https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar';
+    assert.deepEqual(H.mirrorCandidates(forge, 'official'), [forge, 'https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar']);
+    assert.equal(H.mirrorCandidates(forge, 'bmclapi')[0], 'https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar');
+    const neo = 'https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.0/neoforge-21.1.0-installer.jar';
+    assert.deepEqual(H.mirrorCandidates(neo, 'official'), [neo, 'https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/21.1.0/neoforge-21.1.0-installer.jar']);
+    // 已是镜像地址不再改写；未匹配的地址保持原样
+    assert.deepEqual(H.mirrorCandidates('https://mod.mcimirror.top/data/a/b.jar', 'official'), ['https://mod.mcimirror.top/data/a/b.jar']);
+    assert.deepEqual(H.mirrorCandidates('https://example.com/a.jar', 'smart'), ['https://example.com/a.jar']);
+  });
+
+  test('Modrinth 接口镜像：官方与 MCIM 双候选，BMCLAPI 下载源优先 MCIM', () => {
+    assert.equal(Modrinth.MCIM, 'https://mod.mcimirror.top/modrinth/v2');
+    const prev = Store.getConfig().downloadSource;
+    try {
+      Store.setConfig({ downloadSource: 'official' });
+      assert.deepEqual(Modrinth.apiBases(), ['https://api.modrinth.com/v2', 'https://mod.mcimirror.top/modrinth/v2']);
+      Store.setConfig({ downloadSource: 'smart' });
+      assert.equal(Modrinth.apiBases()[0], 'https://api.modrinth.com/v2');
+      Store.setConfig({ downloadSource: 'bmclapi' });
+      assert.deepEqual(Modrinth.apiBases(), ['https://mod.mcimirror.top/modrinth/v2', 'https://api.modrinth.com/v2']);
+    } finally {
+      Store.setConfig({ downloadSource: prev });
+    }
+  });
+
+  test('源码接线：多模组下载队列、后台运行不弹下载界面、Forge / NeoForge 镜像', () => {
+    const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const appSrc = read('src/renderer/js/app.js');
+    const cssSrc = read('src/renderer/css/app.css');
+    const installSrc = read('src/main/lib/install.js');
+    const httpSrc = read('src/main/lib/http.js');
+    const modrinthSrc = read('src/main/lib/modrinth.js');
+    // 队列：安装入口入队 + 队列按顺序执行 + 安装界面显示队列进度
+    assert.ok(appSrc.includes('App.installMod = function') && appSrc.includes('App.installModNow = async function'));
+    assert.ok(appSrc.includes('App.pumpModQueue = async function') && appSrc.includes('State.modQueueRunning') && appSrc.includes('State.installQueue'));
+    assert.ok(appSrc.includes('已加入下载队列') && appSrc.includes('下载队列：第 ') && cssSrc.includes('.is-queue'));
+    assert.ok(appSrc.includes('if (State.install.active && !State.modQueueRunning)'));
+    // 后台运行：进度胶囊模式不弹出安装界面，等队列全部结束统一提示
+    assert.ok(appSrc.includes('if (State.installBg)') && appSrc.includes('State.installBg = true'));
+    assert.ok(appSrc.includes('if (State.installBg && State.modQueueRunning)'));
+    assert.ok(appSrc.includes("title: bg ? '后台下载完成' : '队列下载完成'"));
+    assert.ok(appSrc.includes('queue: pos || null') && appSrc.includes('queue: opts._queue || null'));
+    // 镜像
+    assert.ok(httpSrc.includes('function mcimUrl') && httpSrc.includes("const MCIM = 'https://mod.mcimirror.top'"));
+    assert.ok(httpSrc.includes('FORGE_MAVEN_HOSTS') && httpSrc.includes('MOD_CDN_HOSTS') && httpSrc.includes('candidates: candOpt'));
+    assert.ok(modrinthSrc.includes('function apiBases') && modrinthSrc.includes("const MCIM = 'https://mod.mcimirror.top/modrinth/v2'"));
+    assert.ok(installSrc.includes('function loaderInstallerCandidates') && installSrc.includes('function prefetchInstallerLibraries'));
+    assert.ok(installSrc.includes("'--mirror'") && installSrc.includes('candidates: loaderInstallerCandidates'));
+  });
+
+
 });
 
 // ---------------- 汇总 ----------------

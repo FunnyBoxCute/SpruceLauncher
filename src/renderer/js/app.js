@@ -72,6 +72,11 @@
     installToast: null,
     installScreen: null,
     installDocked: false,
+    installQueue: [],        // 模组下载队列：可连续点多个安装，按顺序依次下载
+    modQueueRunning: false,  // 队列是否正在执行
+    modQueueCanceled: false, // 用户取消了整个队列
+    modBatch: null,          // 当前队列批次 { total, done, ok, titles, failed, failNotes }
+    installBg: false,        // 后台运行：队列全部完成前不弹出下载界面，只保留左下角进度胶囊
     modToast: null,
     runningId: '',
     launching: false,
@@ -2023,12 +2028,15 @@
     begin(kind, opts = {}) {
       const meta = INSTALL_KINDS[kind] || INSTALL_KINDS.version;
       if (State.installScreen && State.installScreen.closeTimer) clearTimeout(State.installScreen.closeTimer);
+      const q = opts.queue || null;
       State.installScreen = {
         kind,
         status: 'running',
         title: opts.title || (kind === 'launch' ? '正在启动' : '正在安装'),
         kicker: opts.kicker || meta.kicker,
-        sub: '',
+        sub: q && q.total > 1 ? modQueueSub() : '',
+        queueIndex: q ? q.index : 0,
+        queueTotal: q ? q.total : 0,
         returnPage: opts.returnPage || ((kind === 'mod' || kind === 'pack') ? 'downloads' : 'home'),
         launchId: opts.launchId || '',
         steps: (opts.steps || meta.steps).slice(),
@@ -2042,6 +2050,13 @@
         closeTimer: null,
         autoClose: opts.autoClose !== false,
       };
+      // 后台运行：队列里的多个模组还没全部下载完之前，不弹出下载界面，只保留左下角进度胶囊
+      if (State.installBg) {
+        State.installDocked = true;
+        this.render();
+        this.hide();
+        return;
+      }
       State.installDocked = false;
       const mini = $('#installMini');
       if (mini) { mini.classList.remove('show'); mini.hidden = true; }
@@ -2222,10 +2237,11 @@
       const v = State.installScreen;
       if (!v) return;
       if (State.installDocked) {
-        // 用户选择了后台运行：完成后收起进度胶囊并给出完成通知
+        // 后台运行：队列里还有任务时保持安静（不弹出下载界面），全部结束后由队列统一提示
+        const inQueue = State.modQueueRunning;
         const msg = v.kind === 'launch' ? '游戏已启动' : `${v.title.replace(/^正在/, '')}已完成`;
         this.close();
-        window.Components.toast({ type: 'success', title: msg, text: v.launchId ? '' : '' });
+        if (!inQueue) window.Components.toast({ type: 'success', title: msg, text: v.launchId ? '' : '' });
         return;
       }
       v.status = 'success';
@@ -2248,6 +2264,15 @@
       if (!v) return;
       if (v.closeTimer) { clearTimeout(v.closeTimer); v.closeTimer = null; }
       const canceled = Boolean(err && (err.code === 'CANCELED' || /已取消/.test(String(err.message || ''))));
+      if (State.installBg && State.modQueueRunning) {
+        // 后台运行的多模组队列：单个失败也不弹出下载界面，等整条队列结束后统一汇总提示
+        v.status = 'error';
+        v.stageText = canceled ? '已取消' : '下载失败';
+        v.message = canceled ? '已取消本次操作。' : window.U.errText(err);
+        v.launchId = '';
+        this.close();
+        return;
+      }
       v.status = 'error';
       v.stageText = canceled ? '已取消' : (v.kind === 'launch' ? '启动失败' : v.kind === 'update' ? '更新失败' : '安装失败');
       v.message = canceled ? '已取消本次操作。' : window.U.errText(err);
@@ -2277,6 +2302,7 @@
               <span class="is-stage" id="isStage">${esc(v.stageText)}</span>
               <span class="is-percent" id="isPercent">${Math.max(0, Math.min(100, Math.round(v.percent || 0)))}%</span>
             </div>
+            <div class="is-queue" id="isQueue"${v.sub ? '' : ' hidden'}>${esc(v.sub || '')}</div>
             <div class="is-bar"><span class="is-bar-fill" id="isBarFill" style="width:${Math.max(0, Math.min(100, Math.round(v.percent || 0)))}%"></span></div>
             ${v.status === 'error' ? `<div class="is-msg" id="isMsg">${esc(v.message || '')}</div>` : ''}
             <div class="is-steps" id="isSteps">
@@ -2304,6 +2330,12 @@
       if (pctEl) pctEl.textContent = `${pct}%`;
       const stageEl = el.querySelector('#isStage');
       if (stageEl) stageEl.textContent = v.stageText;
+      const queueEl = el.querySelector('#isQueue');
+      if (queueEl) {
+        const subText = v.sub || '';
+        queueEl.hidden = !subText;
+        queueEl.textContent = subText;
+      }
       $$('.is-step', el).forEach((row, i) => {
         const done = v.status === 'success' || i < v.step;
         const state = done ? 'done'
@@ -2340,7 +2372,7 @@
         <span class="is-mini-ico" data-icon="${v.kind === 'launch' ? 'power' : 'download'}" data-icon-size="14"></span>
         <span class="is-mini-copy">
           <span class="is-mini-title">${esc(v.title)}</span>
-          <span class="is-mini-msg">${esc(v.stageText)} · ${pct}%</span>
+          <span class="is-mini-msg">${esc(v.stageText)}${v.queueTotal > 1 ? ` · ${Math.min(v.queueIndex || 1, v.queueTotal)}/${v.queueTotal}` : ''} · ${pct}%</span>
         </span>
         <span class="is-mini-bar"><span style="width:${pct}%"></span></span>`;
       window.mountIcons(mini);
@@ -2960,6 +2992,7 @@
       sub: `Horizon（RUST MC）· ${typeLabel} · ${target}`,
       stageText: '向 Horizon 官方目录请求下载',
       message: '正在向 Horizon 官方目录请求下载并校验 SHA-256…',
+      queue: opts._queue || null,
     });
     try {
       const result = await api.horizon.install({ projectId, versionId: target, projectType });
@@ -2973,6 +3006,9 @@
       if (buildNote) window.Components.toast({ type: 'error', title: '原生模组编译失败', text: result.buildNote || '请稍后在模组页重试' });
       return true;
     } catch (err) {
+      if (State.modBatch && !(err && (err.code === 'CANCELED' || /已取消/.test(String(err.message || ''))))) {
+        State.modBatch.failNotes.push(window.U.errText(err));
+      }
       InstallUI.fail(err);
       return false;
     } finally {
@@ -2982,13 +3018,10 @@
     }
   };
 
-  App.installMod = async function (projectId, title, versionId = null, opts = {}) {
-    if (State.install.active) {
-      window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
-      return false;
-    }
-    if (State.modProvider === 'horizon') return App.installHorizonMod(projectId, title, opts);
-    const isCf = State.modProvider === 'curseforge';
+  App.installModNow = async function (task, pos) {
+    const { provider, projectId, title, versionId, opts } = task;
+    if (provider === 'horizon') return App.installHorizonMod(projectId, title, { ...opts, _queue: pos });
+    const isCf = provider === 'curseforge';
     const projectType = isCf ? 'mod' : (opts.projectType || State.modProjectType || 'mod');
     let worldDir = '';
     if (projectType === 'datapack') {
@@ -3003,6 +3036,7 @@
       sub: `${isCf ? 'CurseForge' : 'Modrinth'} · ${typeLabel} · ${State.modFilters.gameVersion}`,
       stageText: '获取下载地址',
       message: '正在获取下载地址…',
+      queue: pos || null,
     });
     try {
       const withDependencies = opts.withDependencies !== undefined
@@ -3041,12 +3075,108 @@
       }
       return true;
     } catch (err) {
+      if (State.modBatch && !(err && (err.code === 'CANCELED' || /已取消/.test(String(err.message || ''))))) {
+        State.modBatch.failNotes.push(window.U.errText(err));
+      }
       InstallUI.fail(err);
       return false;
     } finally {
       State.install.active = false;
       State.installToast = null;
       State.modToast = null;
+    }
+  };
+
+  // ---------------- 模组下载队列 ----------------
+  // 连续点多个「安装」时任务进入队列依次下载；选择「后台运行」后，整条队列下载完之前不再弹出下载界面。
+
+  function modQueueSub() {
+    const b = State.modBatch;
+    if (!b || b.total <= 1) return '';
+    const cur = Math.min(b.total, b.done + 1);
+    const restNames = State.installQueue.slice(0, 3).map((t) => t.title || t.projectId).join('、');
+    const more = State.installQueue.length > 3 ? ` 等 ${State.installQueue.length} 个` : '';
+    return `下载队列：第 ${cur}/${b.total} 个${State.installBg ? '（后台运行）' : ''}${restNames ? ` · 等待：${restNames}${more}` : ''}`;
+  }
+
+  App.installMod = function (projectId, title, versionId = null, opts = {}) {
+    if (State.install.active && !State.modQueueRunning) {
+      window.Components.toast({ type: 'info', title: '已有安装任务', text: '请等待当前安装完成。' });
+      return Promise.resolve(false);
+    }
+    const provider = State.modProvider || 'modrinth';
+    const key = `${provider}:${projectId}:${versionId || ''}`;
+    if (State.modQueueRunning && State.installQueue.some((t) => t.key === key)) {
+      window.Components.toast({ type: 'info', title: '已在下载队列中', text: title || projectId });
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      const task = { key, provider, projectId, versionId, title: title || projectId, opts: { ...opts }, resolve };
+      State.installQueue.push(task);
+      if (State.modBatch) State.modBatch.total += 1;
+      if (State.modQueueRunning) {
+        window.Components.toast({
+          type: 'info',
+          title: '已加入下载队列',
+          text: `${task.title} · 队列第 ${State.modBatch ? State.modBatch.total : State.installQueue.length} 个${State.installBg ? '（后台运行，全部完成后统一提示）' : ''}`,
+        });
+        if (State.installScreen && State.installScreen.kind === 'mod') {
+          State.installScreen.sub = modQueueSub();
+          InstallUI.update();
+        }
+        return;
+      }
+      App.pumpModQueue();
+    });
+  };
+
+  App.pumpModQueue = async function () {
+    if (State.modQueueRunning) return;
+    State.modQueueRunning = true;
+    const batch = { total: State.installQueue.length, done: 0, ok: 0, titles: [], failed: [], failNotes: [] };
+    State.modBatch = batch;
+    State.modQueueCanceled = false;
+    try {
+      while (State.installQueue.length) {
+        const task = State.installQueue.shift();
+        let ok = false;
+        try {
+          ok = await App.installModNow(task, { index: batch.done + 1, total: batch.total });
+        } catch (err) {
+          ok = false;
+        }
+        batch.done += 1;
+        if (ok) {
+          batch.ok += 1;
+          batch.titles.push(task.title);
+        } else if (!State.modQueueCanceled) {
+          batch.failed.push(task.title);
+        }
+        try { task.resolve(Boolean(ok)); } catch { /* ignore */ }
+        if (State.modQueueCanceled) {
+          const rest = State.installQueue.splice(0);
+          for (const t of rest) { try { t.resolve(false); } catch { /* ignore */ } }
+          break;
+        }
+      }
+    } finally {
+      const bg = State.installBg;
+      const canceled = State.modQueueCanceled;
+      State.modQueueRunning = false;
+      State.installQueue = [];
+      State.modBatch = null;
+      State.modQueueCanceled = false;
+      State.installBg = false;
+      if (canceled) {
+        window.Components.toast({ type: 'info', title: '已取消下载', text: batch.done > 1 ? `已完成 ${batch.ok} 个，其余已取消。` : '已取消本次下载。' });
+      } else if (batch.total > 1 || bg) {
+        if (batch.failed.length) {
+          const detail = batch.failNotes.length ? `：${batch.failNotes[0]}` : '';
+          window.Components.toast({ type: 'error', title: '队列下载结束（部分失败）', text: `成功 ${batch.ok} 个，失败 ${batch.failed.length} 个（${batch.failed.slice(0, 3).join('、')}）${detail}` });
+        } else if (batch.ok > 0) {
+          window.Components.toast({ type: 'success', title: bg ? '后台下载完成' : '队列下载完成', text: `共 ${batch.ok} 个：${batch.titles.slice(0, 4).join('、')}${batch.titles.length > 4 ? ` 等 ${batch.titles.length} 个` : ''}` });
+        }
+      }
     }
   };
 
@@ -8268,6 +8398,13 @@
       const act = btn.dataset.installui;
       if (act === 'dock') {
         State.installDocked = true;
+        if (State.modQueueRunning || State.installQueue.length) {
+          State.installBg = true;
+          if (State.installScreen && State.installScreen.kind === 'mod') {
+            State.installScreen.sub = modQueueSub();
+            InstallUI.update();
+          }
+        }
         InstallUI.hide();
       } else if (act === 'cancel') {
         const v = State.installScreen;
@@ -8276,6 +8413,14 @@
         btn.textContent = '正在取消…';
         v.stageText = '正在取消';
         InstallUI.update();
+        if (State.modQueueRunning) {
+          // 取消整条下载队列：清空等待中的任务，当前任务由主进程取消
+          State.modQueueCanceled = true;
+          State.installBg = false;
+          const rest = State.installQueue.splice(0);
+          if (State.modBatch) State.modBatch.total = State.modBatch.done + 1;
+          for (const t of rest) { try { t.resolve(false); } catch { /* ignore */ } }
+        }
         window.api.install.cancel().catch(() => {});
         if (v.kind === 'launch') {
           if (State.runningId) window.api.game.stop(State.runningId).catch(() => {});
@@ -8291,6 +8436,12 @@
     });
     $('#installMini').addEventListener('click', () => {
       if (!State.installScreen) return;
+      // 用户主动点开进度胶囊：回到正常安装界面显示（退出后台运行模式）
+      State.installBg = false;
+      if (State.installScreen.kind === 'mod') {
+        State.installScreen.sub = modQueueSub();
+        InstallUI.update();
+      }
       InstallUI.open();
     });
 

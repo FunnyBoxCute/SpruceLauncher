@@ -524,6 +524,55 @@ async function fetchLoaderVersions(gameVersion, loader) {
   throw new Error(`不支持的加载器：${loader}`);
 }
 
+/** Forge / NeoForge 安装器下载候选：按当前下载源在官方 Maven 与 BMCLAPI 镜像之间排序回退 */
+function loaderInstallerCandidates(loader, gameVersion, entry) {
+  const out = [];
+  const push = (u) => { if (u && !out.includes(u)) out.push(u); };
+  if (loader === 'forge') {
+    const full = (entry && entry.full) || `${gameVersion}-${entry && entry.version}`;
+    const official = `https://maven.minecraftforge.net/net/minecraftforge/forge/${full}/forge-${full}-installer.jar`;
+    for (const u of H.mirrorCandidates(official)) push(u);
+  } else {
+    const v = encodeURIComponent(entry && entry.version);
+    const official = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${v}/neoforge-${v}-installer.jar`;
+    for (const u of H.mirrorCandidates(official)) push(u);
+  }
+  if (entry && entry.url) push(entry.url);
+  return out.length ? out : [entry.url];
+}
+
+/** 从 Forge / NeoForge 安装器 jar 里读取依赖库清单并先用当前下载源（含镜像）预下载到 libraries，减少安装器直连官方 Maven */
+async function prefetchInstallerLibraries(jar, label) {
+  let zip;
+  try { zip = new AdmZip(jar); } catch { return 0; }
+  const readJson = (name) => {
+    try {
+      const e = zip.getEntry(name);
+      return e ? JSON.parse(zip.readAsText(e)) : null;
+    } catch { return null; }
+  };
+  const libs = [];
+  const profile = readJson('install_profile.json');
+  if (profile && Array.isArray(profile.libraries)) libs.push(...profile.libraries);
+  if (profile && profile.versionInfo && Array.isArray(profile.versionInfo.libraries)) libs.push(...profile.versionInfo.libraries);
+  const versionJson = readJson('version.json');
+  if (versionJson && Array.isArray(versionJson.libraries)) libs.push(...versionJson.libraries);
+  if (!libs.length) return 0;
+  const seen = new Set();
+  const uniq = libs.filter((l) => {
+    const k = l && (l.name || JSON.stringify(l));
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  try {
+    return await downloadLibraries(uniq, null);
+  } catch {
+    // 预下载只是加速：个别文件失败时交给安装器自行继续下载
+    return 0;
+  }
+}
+
 function ensureLauncherProfiles(root) {
   const file = path.join(root, 'launcher_profiles.json');
   if (!fs.existsSync(file)) {
@@ -734,8 +783,10 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
     report(onProgress, { stage: 'loader', percent: 5, message: `下载 ${loader} ${entry.version} 安装器` });
     const installerDir = P.ensureDir(path.join(P.dataRoot(), 'installers'));
     const jar = path.join(installerDir, `${loader}-${entry.version}-installer.jar`);
+    // Forge / NeoForge 安装器文件：按下载源优先级在官方 Maven 与 BMCLAPI 镜像之间回退
     await H.download(entry.url, jar, {
       timeout: 900000,
+      candidates: loaderInstallerCandidates(loader, gameVersion, entry),
       errorContext: { action: '下载安装器', label: loader },
       onProgress: (p) => report(onProgress, {
         stage: 'loader', percent: 5 + Math.round(((p && p.received ? p.received : 0) / Math.max((p && p.total) || 1, 1)) * 20),
@@ -743,9 +794,18 @@ async function installLoader(gameVersion, loader, loaderVersion, { onProgress, j
       }),
     });
     Cancel.check();
+    // 先按当前下载源把安装器用到的依赖库预下载到 libraries（Forge / NeoForge 走 BMCLAPI 镜像加速）
+    report(onProgress, { stage: 'loader', percent: 27, message: `从镜像预下载 ${label === 'forge' ? 'Forge' : 'NeoForge'} 依赖库` });
+    try { await prefetchInstallerLibraries(jar, loader); } catch { /* 预下载失败不阻断 */ }
+    Cancel.check();
     const before = new Set(M.listInstalled().map((v) => v.id));
     report(onProgress, { stage: 'installer', percent: 30, message: '运行安装器（可能需要几分钟）' });
-    await runInstaller(jar, root, java.path, onProgress, loader, undefined, { gameVersion, loader });
+    // NeoForge 安装器支持 --mirror：非官方下载源时让安装器自身也走 BMCLAPI 镜像
+    const useMirror = String((getConfig() || {}).downloadSource || 'official') !== 'official';
+    const args = loader === 'neoforge' && useMirror
+      ? ['-Djava.awt.headless=true', '-jar', jar, '--installClient', root, '--mirror', `${H.BMCLAPI}/maven`]
+      : undefined;
+    await runInstaller(jar, root, java.path, onProgress, loader, args, { gameVersion, loader });
     Cancel.check();
     // 找到安装器新建的版本
     const after = M.listInstalled();

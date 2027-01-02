@@ -8,16 +8,27 @@ const H = require('./http');
 const { getConfig } = require('./store');
 
 const API = 'https://api.modrinth.com/v2';
-// MCIM 镜像：官方接口连不上时作为后备
+// MCIM 镜像：Modrinth 接口与文件下载的国内加速（官方接口失败时作为后备）
 const MCIM = 'https://mod.mcimirror.top/modrinth/v2';
 
+// 接口候选顺序：选择 BMCLAPI 镜像时优先走 MCIM，其余情况官方优先、失败回退 MCIM
+function apiBases() {
+  let source = 'official';
+  try { source = (getConfig() || {}).downloadSource || 'official'; } catch { /* ignore */ }
+  return source === 'bmclapi' ? [MCIM, API] : [API, MCIM];
+}
+
 async function apiJson(pathAndQuery) {
-  try {
-    return await H.json(`${API}${pathAndQuery}`, { retries: 1 });
-  } catch (err) {
-    if (Cancel.isCancelled() || Cancel.isCancelError(err)) throw Cancel.makeError();
-    return H.json(`${MCIM}${pathAndQuery}`, { retries: 1 });
+  let lastErr = null;
+  for (const base of apiBases()) {
+    try {
+      return await H.json(`${base}${pathAndQuery}`, { retries: 1 });
+    } catch (err) {
+      if (Cancel.isCancelled() || Cancel.isCancelError(err)) throw Cancel.makeError();
+      lastErr = err;
+    }
   }
+  throw lastErr || new Error('Modrinth 请求失败');
 }
 
 function cleanLoader(loader) {
@@ -329,6 +340,6 @@ async function deleteMod(filename) {
 
 module.exports = {
   search, getProject, getVersions, install, downloadVersion, versionByFileHash,
-  listInstalledMods, deleteMod, pickFile,
+  listInstalledMods, deleteMod, pickFile, apiBases, MCIM,
   mapVersion,
 };
