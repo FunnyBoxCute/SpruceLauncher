@@ -1,6 +1,6 @@
 # 云杉启动器 · Spruce Launcher
 
-Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，**Horizon**，以及 **基岩版** 检测、启动、历史版本下载与内容导入（可在「设置 → 更多」开启实验性的基岩版多版本隔离实例与 LeviLamina 加载器 / 模组支持）。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.2.6**（正式版）。
+Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt / OptiFine / LiteLoader / Cleanroom** 加载器，**Horizon**，以及 **基岩版** 检测、启动、历史版本下载与内容导入（可在「设置 → 更多」开启实验性的基岩版多版本隔离实例与 LeviLamina 加载器 / 模组支持）。界面按 `启动器.pptx` 设计稿独立原创实现，未 fork 任何第三方启动器代码。当前版本 **1.2.6.1**（正式版）。
 
 ## 功能一览
 
@@ -12,12 +12,13 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 | 版本选择排序 | ✅ | 版本管理页支持按最近使用、修改日期、版本先后（按发布日期）、名称先后与占用大小排序 |
 | 列表分页 | ✅ | Java 版本列表、模组搜索结果与基岩版版本列表改为页码分页（上一页 / 页码 / 下一页，超过 9 页折叠省略号）：Java 版本列表与基岩版版本列表每页 40 条，模组搜索每页 20 条，翻页后列表自动滚回顶部 |
 | 版本组件管理 | ✅ | 每个版本可单独查看并管理 Minecraft 本体、Forge / NeoForge / Fabric / Quilt / OptiFine / LiteLoader / Cleanroom 与 Fabric API：安装、更换版本或移除 |
-| 下载源与镜像 | ✅ | 官方 / BMCLAPI / 智能多源三档；版本清单、依赖库、资源文件、Java、模组接口均可自动回退到备用镜像 |
+| 下载源与镜像 | ✅ | 官方 / BMCLAPI / 智能多源三档；版本清单、依赖库、资源文件、Java、模组接口均可自动回退到备用镜像；Modrinth / CurseForge 文件走 MCIM 镜像，Forge / NeoForge 安装器与依赖库走 BMCLAPI 镜像（官方源下也会在失败时自动回退） |
 | 微软正版登录 | ✅ | 默认**内嵌登录窗口**（授权码流程），支持**邮箱验证码 / 免密码**与账号密码；设备码登录作备用 |
 | Authlib 外置登录 | ✅ | Yggdrasil 账号密码登录，自动下载并注入 authlib-injector |
 | 离线账号 | ✅ | 标准 OfflinePlayer UUID，可用于单机与离线服务器 |
 | 皮肤 / 披风 | ✅ | 微软正版账号右键头像更换皮肤与披风 |
 | Modrinth 资源下载 | ✅ | 五个分类菜单：**模组、整合包、资源包 / 材质包、光影、数据包**（见下文规则） |
+| 多模组下载队列 | ✅ | 连续点击多个「安装」会按队列依次下载，安装界面显示「下载队列：第 x/y 个」与等待中的模组名；下载中随时可继续加入队列（自动跳过重复项），取消时清空整条队列；点「后台运行」后，整条队列全部下载完之前不再弹出下载界面，只在左下角进度胶囊显示进度，全部结束后统一提示成功 / 失败汇总 |
 | Horizon | ✅ | 「下载 → Horizon」独立标签：下载/校验官方 Horizon 启动器运行时，列出官方 Nightly 构建并一键安装，自动创建 Horizon 实例并在「版本选择」里以 `Horizon-游戏版本号`（如 `Horizon-26.4.1`）与 Java 版本一起显示、选中启动，换任何版本文件夹都能看到；模组 / 光影在「模组 → Horizon」里下载与自动启用 |
 | Horizon 模组安装 | ✅ | 在「模组 → Horizon」安装原生模组（native 模组）前会先弹出红字警告，说明非沙箱代码与风险，确认后才下载、安装并在本机编译；启动 Horizon 实例前自动检查实例模组文件夹里已有但还没安装（未启用）的模组，弹窗列出清单并询问是否安装，确认后直接安装并启用（原生模组同时编译） |
 | 基岩版并入版本列表（实验性） | ✅ | 实验性开关默认开启：本机已安装的基岩版以 `Bedrock`（正式版）与 `BedrockPre`（预览版）出现在版本列表（切换任何版本文件夹都会显示），可与 Java 版本一样选中后点「启动游戏」启动对应版本；不适用导出 / 开服 / 删除等按钮会自动隐藏；世界管理的版本栏同样会列出基岩版与 Horizon 版本 |
@@ -70,8 +71,8 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 - 默认更新源：`FunnyBoxCute/SpruceLauncher` 的 GitHub Releases（无需任何第三方依赖或服务器）。
 - **发版流程（浏览器即可）**：
   1. 用 `tools/release-assets.py`（或打包产物）准备 3 个文件：Windows `云杉启动器-<版本>-安装程序.exe`、macOS `spruce-launcher-<版本>-macos-<arch>.tar.gz`、`SHA256SUMS.txt`。
-  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.2.6` 或 `v1.2.6`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
-- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.2.6` / `v1.2.6` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
+  2. 在 GitHub 仓库网页进入 **Releases → Draft a new release**：Tag 填与 `package.json` `version` 一致的标签（如 `1.2.6.1` 或 `v1.2.6.1`），上传上述文件后 **Publish release**（勾选 Pre-release 也能识别）。
+- **客户端行为**：启动后约 9 秒自动检查一次（可在「设置 → 关于」关闭「自动检查更新」），拉取 `releases?per_page=10` 跳过草稿取最新一条，与当前版本比较（支持 `1.2.6.1` / `v1.2.6.1` / 旧 BETA 标签）。发现新版本弹出更新窗口，可查看更新说明并「下载并安装」。
 - **检查更新网络层**：优先使用 Electron 的 Chromium 网络栈（`net.fetch`，跟随系统代理并自动处理 IPv4/IPv6 回退），失败自动重试并退回 Node fetch；静默检查因网络失败时 30 秒后自动再试一次，网络错误会翻译成中文提示。
   - 下载支持断点文件缓存复用（同大小与 SHA-256 匹配则跳过重下），若 Release 带 `SHA256SUMS.txt` 或 `.sha256` 会自动校验 SHA-256。
   - Windows 安装版（含 `installed.flag`）：由独立的更新助手（纯 cmd 批处理，不依赖 PowerShell / VBScript，也不使用 `tasklist` / 命令管道）完成：启动器以隐藏、独立进程方式（`detached`，无控制台窗口）拉起助手后退出，助手稍等后静默运行安装包（UAC 由安装包自身弹出，残余旧进程由 `/FORCECLOSEAPPLICATIONS` 关闭），安装完成会校验安装目录里的 `package.json` 中 `"version"` 字段是否精确等于目标版本（不会把依赖项 `"7z-wasm": "^1.2.0"` 误当成版本号；失败重试一次）再通过 `explorer` 重新打开启动器，游戏与配置数据（`%APPDATA%\.spruce`）不受影响；若更新助手没能启动，界面会直接说明原因而不是悄悄退出，上次更新未完成时下次启动也会提示。Windows 便携版打开安装界面由用户确认目录。
@@ -100,13 +101,13 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ### 下载源与镜像回退
 
-- **三档下载源**（设置 → 下载）：`官方源` 仅使用 Mojang / 官方地址；`BMCLAPI 镜像` 优先走 BMCLAPI 并回退官方；`智能多源` 官方优先，失败自动切换 BMCLAPI。
+- **三档下载源**（设置 → 下载）：`官方源` 以 Mojang / 官方地址为主，Forge / NeoForge Maven 与 Modrinth / CurseForge 文件在失败时仍自动回退镜像；`BMCLAPI 镜像` 优先走 BMCLAPI / MCIM 并回退官方；`智能多源` 官方优先，失败自动切换 BMCLAPI / MCIM。
 - **依赖库与资源**：`libraries.minecraft.net` 的公共构件在官方失败时回退阿里云 / 腾讯云 Maven 镜像；版本清单、资源索引、客户端 jar 等按 BMCLAPI 规则映射。
-- **加载器与 OptiFine**：Fabric / Quilt meta 支持 BMCLAPI 回退；Forge / NeoForge 安装器支持 BMCLAPI 镜像；OptiFine 列表与安装包来自 BMCLAPI，安装时下载官方安装器并以无头方式调用 `optifine.Installer.doInstall` 为原版客户端打补丁。
+- **加载器与 OptiFine**：Fabric / Quilt meta 支持 BMCLAPI 回退；Forge / NeoForge 安装器与依赖库支持 BMCLAPI 镜像（安装器本体在官方 Maven 与 BMCLAPI 间按下载源回退，运行前先从安装器 jar 读取依赖库清单并用当前下载源预下载到 libraries，NeoForge 在非官方源下额外传 `--mirror` 让安装器自身也走镜像）；OptiFine 列表与安装包来自 BMCLAPI，安装时下载官方安装器并以无头方式调用 `optifine.Installer.doInstall` 为原版客户端打补丁。
 - **LiteLoader / Cleanroom**：LiteLoader 版本列表来自 BMCLAPI 接口（失败时回退官方 `versions.json`），核心 jar 与 Maven 依赖按 BMCLAPI → 官方 `dl.liteloader.com` / `repo.mumfrey.com` 顺序回退下载；Cleanroom 版本列表来自官方 GitHub Releases（失败时回退官方下载页），仅支持 Minecraft 1.12.2，需要 Java 25（本机没有时会自动下载 Temurin 25，也可在设置中手动指定）。
 - **大文件下载超时**：安装器与客户端等大文件采用「无数据流动才超时」的宽松判定，慢速网络下只要持续有数据就会继续下载，不会因总时长被中断。
 - **Java 运行时**：BMCLAPI / 智能多源优先使用清华 TUNA Adoptium 镜像，失败回退 Adoptium 官方，再回退另一侧。
-- **模组接口**：Modrinth 与 CurseForge（无需 API Key 时）官方接口失败会自动回退 MCIM 镜像；自填的 CurseForge API Key 只发送给原本配置的地址。
+- **模组接口与文件**：Modrinth（接口与 `cdn.modrinth.com` 文件）、CurseForge（无需 API Key 时的接口与 `edge.forgecdn.net` / `mediafilez.forgecdn.net` 文件）官方失败会自动回退 MCIM 镜像，BMCLAPI 下载源下 Modrinth 接口优先走 MCIM；自填的 CurseForge API Key 只发送给原本配置的地址。
 - **基岩版历史版本**：版本数据来自 `mcappx.com`，安装包从 Xbox CDN 节点下载，可选三个中国大陆节点或全球节点，文件带 MD5 校验并保存到 `downloads/bedrock/`。
 - **Horizon**：官方启动器运行时（`horizon-launcher` zip，约 30MB）与 `SHA256SUMS`、以及光影 / 资源包（GitHub Releases 资源）支持 GitHub 加速镜像：默认依次尝试内置镜像前缀（hk.gh-proxy.com / cdn.gh-proxy.com / edgeone.gh-proxy.com / gh-proxy.com / ghfast.top），设置项 `updateProxy` 非空时优先自定义前缀，全部失败再回退 GitHub 直连；每个候选都会校验 SHA-256，不匹配自动换下一个。光影 / 资源包下载后通过官方 CLI 的 `packs add` 本地安装并启用。Rust 构建本体与小体积模组（`.hmod`）由官方 CLI 从其官方 CDN `dl.playhorizon.dev` 下载。
 - **基岩版多版本引擎**：`LeviLauncher.exe` 来自官方 GitHub Releases（固定版本并校验 SHA-256），下载复用 Horizon 同一套 GitHub 加速镜像（内置镜像前缀，设置项 `updateProxy` 非空时优先自定义前缀），全部失败再回退 GitHub 直连；基岩版安装包与模组由引擎下载，遵循引擎自身的镜像设置。
@@ -130,11 +131,11 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ## 安装与便携使用
 
-> 当前版本 `1.2.6` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
+> 当前版本 `1.2.6.1` 为正式版，提供安装程序、便携包与源码包，并内置基于 GitHub Releases 的自动更新。
 
 ### 安装程序（推荐分享给别人）
 
-文件：`云杉启动器-1.2.6-安装程序.exe`
+文件：`云杉启动器-1.2.6.1-安装程序.exe`
 
 - 默认强制以管理员身份运行（`requireAdministrator` 清单 + `PrivilegesRequired=admin`），弹出 UAC 提权。
 - 默认安装到 `C:\Program Files\Spruce Launcher`，可在向导中自定义目录；安装向导右侧显示松树林与太阳图，内置自动卸载。
@@ -143,13 +144,13 @@ Minecraft 启动器，支持 Java 原版与 **Fabric / Forge / NeoForge / Quilt 
 
 ### 便携包（干净版 zip）
 
-解压 `云杉启动器-1.2.6-干净版.zip` 后得到文件夹 `Spruce Launcher 1.2.6\`：
+解压 `云杉启动器-1.2.6.1-干净版.zip` 后得到文件夹 `Spruce Launcher 1.2.6.1\`：
 
-- `Spruce Launcher 1.2.6.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
+- `Spruce Launcher 1.2.6.1.exe`：轻量启动入口，直接调用同目录 `runtime\SpruceLauncher.exe`，**不做首次自解压**（移动整个文件夹即可带走）。
 - `runtime\`：Electron 运行库与应用代码，其中 `SpruceLauncher.exe` 已替换为松树与太阳图标。
 - 便携模式下数据默认存放在程序目录旁的 `.spruce\`（配置、账号等），不会污染 `%APPDATA%`。
 - 未签名程序首次运行可能触发 Windows SmartScreen，选择「更多信息 → 仍要运行」。
-- 源码包：`云杉启动器-1.2.6-干净源码.zip`，解压后为 `spruce-launcher-1.2.6\`。
+- 源码包：`云杉启动器-1.2.6.1-干净源码.zip`，解压后为 `spruce-launcher-1.2.6.1\`。
 
 ## 平台支持
 
@@ -168,7 +169,7 @@ npm install                  # 安装依赖（含 adm-zip、7z-wasm 与 Electron
 npm run package:mac          # 默认当前架构（Apple Silicon 为 arm64），可加 -- --arch x64 生成 Intel 版
 ```
 
-- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.2.6-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
+- 输出：`dist/macos-<arch>/云杉启动器.app` 与 `dist/spruce-launcher-1.2.6.1-macos-<arch>.tar.gz`（归档保留可执行权限，解压后可直接运行）。
 - 首次打包会从 npmmirror 镜像下载官方 Electron macOS 发行包（约 100 MB，缓存在 `tools/build/.cache/`），也可用 `-- --electron-zip <本地 zip>` 指定离线包。
 - 脚本会自动重命名主程序与 `SpruceLauncher Helper*.app`、生成 `Info.plist` 与 `icon.icns`、写入 Bundle ID `top.fuhua0209.spruce-launcher`；在 macOS 主机上还会自动做 ad-hoc 签名。
 - 分发给其他 Mac 用户前需要 Apple Developer ID 签名与公证（否则 Gatekeeper 会拦截）；临时本机运行可执行 `xattr -dr com.apple.quarantine "云杉启动器.app"`。完整命令见 `tools/README.md`。
